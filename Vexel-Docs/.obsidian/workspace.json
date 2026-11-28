@@ -1,0 +1,214 @@
+{
+  "main": {
+    "id": "d7066207c0a9e466",
+    "type": "split",
+    "children": [
+      {
+        "id": "df2c8e719996c13a",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "defe9c550e24a38d",
+            "type": "leaf",
+            "state": {
+              "type": "empty",
+              "state": {},
+              "icon": "lucide-file",
+              "title": "New tab"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "vertical"
+  },
+  "left": {
+    "id": "2a2d25fb556e1f05",
+    "type": "split",
+    "children": [
+      {
+        "id": "c07ee2339881a923",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "4c4ec5e2a791aba1",
+            "type": "leaf",
+            "state": {
+              "type": "file-explorer",
+              "state": {
+                "sortOrder": "alphabetical",
+                "autoReveal": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-folder-closed",
+              "title": "Files"
+            }
+          },
+          {
+            "id": "7a240564a29cc31b",
+            "type": "leaf",
+            "state": {
+              "type": "search",
+              "state": {
+                "query": "",
+                "matchingCase": false,
+                "explainSearch": false,
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical"
+              },
+              "icon": "lucide-search",
+              "title": "Search"
+            }
+          },
+          {
+            "id": "6b4b47d8b718f7b3",
+            "type": "leaf",
+            "state": {
+              "type": "bookmarks",
+              "state": {
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-bookmark",
+              "title": "Bookmarks"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300
+  },
+  "right": {
+    "id": "344c213a2551e95d",
+    "type": "split",
+    "children": [
+      {
+        "id": "260bc8337a00312d",
+        "type": "tabs",
+        "children": [
+          {
+            "id": "86565737a3d1c2c8",
+            "type": "leaf",
+            "state": {
+              "type": "backlink",
+              "state": {
+                "collapseAll": false,
+                "extraContext": false,
+                "sortOrder": "alphabetical",
+                "showSearch": false,
+                "searchQuery": "",
+                "backlinkCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-coming-in",
+              "title": "Backlinks"
+            }
+          },
+          {
+            "id": "4535fd46b63a60c1",
+            "type": "leaf",
+            "state": {
+              "type": "outgoing-link",
+              "state": {
+                "linksCollapsed": false,
+                "unlinkedCollapsed": true
+              },
+              "icon": "links-going-out",
+              "title": "Outgoing links"
+            }
+          },
+          {
+            "id": "f70f789be6b27720",
+            "type": "leaf",
+            "state": {
+              "type": "tag",
+              "state": {
+                "sortOrder": "frequency",
+                "useHierarchy": true,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-tags",
+              "title": "Tags"
+            }
+          },
+          {
+            "id": "e4253bee37dd24cc",
+            "type": "leaf",
+            "state": {
+              "type": "all-properties",
+              "state": {
+                "sortOrder": "frequency",
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-archive",
+              "title": "All properties"
+            }
+          },
+          {
+            "id": "c9f80435c1cca0f5",
+            "type": "leaf",
+            "state": {
+              "type": "outline",
+              "state": {
+                "file": "Welcome.md",
+                "followCursor": false,
+                "showSearch": false,
+                "searchQuery": ""
+              },
+              "icon": "lucide-list",
+              "title": "Outline"
+            }
+          }
+        ]
+      }
+    ],
+    "direction": "horizontal",
+    "width": 300,
+    "collapsed": true
+  },
+  "left-ribbon": {
+    "hiddenItems": {
+      "switcher:Open quick switcher": false,
+      "graph:Open graph view": false,
+      "canvas:Create new canvas": false,
+      "daily-notes:Open today's daily note": false,
+      "templates:Insert template": false,
+      "command-palette:Open command palette": false,
+      "bases:Create new base": false
+    }
+  },
+  "active": "defe9c550e24a38d",
+  "lastOpenFiles": [
+    "00-Home.md",
+    "05-ADR/ADR-0004-Capability-Share-Links-and-Session-Auth.md",
+    "05-ADR/ADR-0003-Single-Container-Bun-Hono-RPC.md",
+    "05-ADR/ADR-0002-Managed-Blob-Storage-and-Materialized-Path.md",
+    "05-ADR/ADR-0001-Dual-Dialect-Database-Seam.md",
+    "02-How-To-Guides/Security-Audit-and-Verification.md",
+    "02-How-To-Guides/Deploy-Cloud-Postgres-S3.md",
+    "02-How-To-Guides/Deploy-Homelab-CasaOS-ZimaOS.md",
+    "02-How-To-Guides",
+    "01-Tutorials/Quickstart-Development-Setup.md",
+    "01-Tutorials",
+    "ARCHITECTURE.md",
+    "03-Reference/UI-UX-and-Astryx-Design-System.md",
+    "03-Reference/Security-and-Access-Control.md",
+    "03-Reference/REST-API-and-RPC-Contract.md",
+    "03-Reference/Storage-Adapter-Specification.md",
+    "03-Reference/Database-Schema-and-Repositories.md",
+    "03-Reference/Monorepo-and-Tech-Stack.md",
+    "03-Reference",
+    "05-ADR/ADR-0005-Astryx-Design-System-and-Fluid-UI.md",
+    "05-ADR",
+    "04-Explanation/Implementation-Roadmap.md",
+    "04-Explanation/Vision-and-Architecture-Overview.md",
+    "04-Explanation",
+    "GLOSSARY.md",
+    "Welcome.md"
+  ]
+}

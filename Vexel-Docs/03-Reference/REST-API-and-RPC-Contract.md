@@ -1,0 +1,127 @@
+---
+title: REST API & Hono RPC Contract
+description: Complete endpoint specification, request/response contracts, error codes, and pagination rules for Vexel API.
+type: reference
+quadrant: reference
+status: active
+updated: 2026-11-28
+tags:
+  - vexel/reference
+  - vexel/api
+aliases:
+  - API Specification
+  - REST API
+  - Hono RPC
+related:
+  - "[[00-Home]]"
+  - "[[ADR-0003-Single-Container-Bun-Hono-RPC]]"
+  - "[[Security-and-Access-Control]]"
+---
+
+# REST API & Hono RPC Contract
+
+## 1. Standard Response & Error Envelope
+
+All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404`, `409`, `410`, `413`, `429`, `500`) with a deterministic machine-readable `code`:
+
+```json
+{
+  "error": {
+    "code": "QUOTA_EXCEEDED",
+    "message": "Storage quota exceeded. Free up space or contact your administrator.",
+    "details": {}
+  }
+}
+```
+
+### Canonical Error Codes (`packages/shared/src/errors.ts`)
+- **System / Setup:** `SETUP_ALREADY_COMPLETED` (`403`), `SETUP_REQUIRED` (`403`), `VALIDATION_ERROR` (`400`), `RATE_LIMITED` (`429`), `INTERNAL_ERROR` (`500`)
+- **Auth:** `INVALID_CREDENTIALS` (`401`), `UNAUTHORIZED` (`401`), `ACCOUNT_SUSPENDED` (`403`), `FORBIDDEN` (`403`), `CSRF_ORIGIN_MISMATCH` (`403`), `REGISTRATION_CLOSED` (`403`), `INVALID_INVITE_TOKEN` (`400`)
+- **Nodes & Quota:** `NODE_NOT_FOUND` (`404`), `NAME_CONFLICT` (`409`), `INVALID_NODE_MOVE` (`400`), `QUOTA_EXCEEDED` (`413`), `FILE_TOO_LARGE` (`413`), `RANGE_NOT_SATISFIABLE` (`416`)
+- **Sharing:** `SHARE_NOT_FOUND` (`404`), `SHARE_EXPIRED` (`410`), `SHARE_DOWNLOAD_LIMIT_REACHED` (`410`), `SHARE_PASSWORD_REQUIRED` (`401`), `SHARE_INVALID_PASSWORD` (`401`), `NODE_OUT_OF_SHARE_SCOPE` (`403`), `SHARE_ROOT_IMMUTABLE` (`403`)
+- **Uploads:** `UPLOAD_SESSION_NOT_FOUND` (`404`), `UPLOAD_SESSION_EXPIRED` (`410`), `UPLOAD_PART_MISMATCH` (`400`)
+
+---
+
+## 2. System & Onboarding (`/api`)
+
+| Method & Path | Auth | Description |
+| :--- | :--- | :--- |
+| `GET /api/health` | Public | Container liveness check: `{ status: "ok", db: "ok", storage: "local" \| "s3" }` |
+| `GET /api/system/status` | Public | Boot metadata: `{ needsSetup, instanceName, registrationMode, maxUploadSizeBytes }` |
+| `POST /api/setup` | Public (Once) | Creates the initial `ADMIN` account (`storageQuota = -1`), sets `setup_completed = true`, and issues session cookie in a single DB transaction. Permanently returns `403 SETUP_ALREADY_COMPLETED` once `COUNT(users) > 0`. |
+
+---
+
+## 3. Authentication (`/api/auth`)
+
+| Method & Path | Auth | Rate Limit | Description |
+| :--- | :--- | :--- | :--- |
+| `POST /api/auth/register` | Public | 10 / 5m / IP | Creates `USER` account according to `registrationMode` (`OPEN`, `INVITE_ONLY`, `CLOSED`). |
+| `POST /api/auth/login` | Public | 10 / 5m / IP | Verifies Argon2id hash, creates `sessions` row, sets `HttpOnly` `vexel_session` cookie. |
+| `POST /api/auth/logout` | `requireAuth` | — | Deletes active `sessions` row and clears `vexel_session` cookie. |
+| `GET /api/auth/me` | `requireAuth` | — | Returns `{ id, email, name, role, storageQuota, storageUsed }`. |
+| `POST /api/auth/reset-password` | Public | 5 / 5m / IP | Consumes one-time admin-issued `PASSWORD_RESET` token, updates `password_hash`, and revokes all prior sessions for that user. |
+
+---
+
+## 4. Drive Nodes (`/api/nodes` — `requireAuth`)
+
+| Method & Path | Description |
+| :--- | :--- |
+| `GET /api/nodes` | Lists nodes scoped to `owner_id = user.id`. Query: `parentId?`, `sortBy` (`name`\|`size`\|`updatedAt`), `sortDir` (`asc`\|`desc`), `starred?`, `trashed?`, `cursor?`, `limit` (default `100`, max `250`). Folders sort before files. Returns `{ items, breadcrumbs, nextCursor }`. |
+| `GET /api/nodes/search` | Searches active (non-trashed) nodes owned by user. Query: `q`, `type?` (`FILE`\|`FOLDER`), `limit`. |
+| `POST /api/nodes/folder` | Creates folder `{ parentId: string \| null, name: string }`. |
+| `PATCH /api/nodes/:id/rename` | Renames file or folder `{ name: string }`. |
+| `PATCH /api/nodes/move` | Moves one or more nodes `{ nodeIds: string[], targetParentId: string \| null }` with circular-ancestry protection and transactional `path` rewrite. |
+| `PATCH /api/nodes/:id/star` | Toggles favorite status `{ isStarred: boolean }`. |
+| `POST /api/nodes/trash` | Soft-deletes `{ nodeIds: string[] }` (`deleted_at = Date.now()`). |
+| `POST /api/nodes/restore` | Restores `{ nodeIds: string[] }` from Trash (falls back to root if parent was purged). |
+| `DELETE /api/nodes/permanent` | Permanently deletes `{ nodeIds: string[] }` + all descendant blobs & thumbnails, atomically decrementing `storage_used`. |
+| `GET /api/nodes/:id/content` | Streams file (`200` or `206 Partial Content` on `Range`) or `302` redirects to Presigned GET URL (`S3_DIRECT_TRANSFER=true`). Supports `?download=1` to force `attachment`. |
+| `GET /api/nodes/:id/thumbnail` | Serves `thumbs/<id>.webp` with `Cache-Control: private, max-age=86400`. |
+| `POST /api/nodes/archive` | Streams on-the-fly ZIP archive (`fflate`) of `{ nodeIds: string[] }` preserving relative folder hierarchy. |
+
+---
+
+## 5. Resumable & Multipart Uploads (`/api/uploads`)
+
+Accessible via either `requireAuth` OR `requireShareAccess('EDITOR')` when `shareToken` is supplied.
+
+| Method & Path | Description |
+| :--- | :--- |
+| `POST /api/uploads/init` | Input: `{ parentId, fileName, mimeType, totalSize, shareToken? }`. Validates quota & `maxFileSizeBytes` (against `owner_id`), normalizes `parentId` to `rootSharedNode.id` when `shareToken` + `parentId === null`, initializes adapter multipart upload, returns `{ uploadId, chunkSize, totalParts, directUpload }`. |
+| `GET /api/uploads/:uploadId/part-url/:partNumber` | Returns `{ url, expiresInSec }` Presigned PUT URL (`directUpload === true`). |
+| `PUT /api/uploads/:uploadId/part/:partNumber` | Streams binary chunk (`directUpload === false`), stores part, returns `{ partNumber, etag }`. |
+| `POST /api/uploads/:uploadId/complete` | Input: `{ parts: [{ partNumber, etag }] }`. Completes multipart upload, verifies actual blob size via `stat()`, atomically increments `storage_used` (conditional on quota), inserts `nodes` row, enqueues thumbnail job if image, returns created `Node`. |
+| `DELETE /api/uploads/:uploadId` | Aborts multipart upload and cleans up temporary part files / S3 multipart state. |
+
+---
+
+## 6. Share Management (`/api/shares` — `requireAuth`) & Public Access (`/api/s/:token`)
+
+### Owner Endpoints (`/api/shares`)
+- `GET /api/shares` — Lists shares created by current user.
+- `POST /api/shares` — Creates share `{ nodeId, permission, password?, expiresAt?, allowDownload?, maxDownloads? }`.
+- `PATCH /api/shares/:id` — Updates share permissions, password, expiry, or download cap.
+- `DELETE /api/shares/:id` — Immediately revokes share link.
+
+### Public Capability Endpoints (`/api/s/:token`)
+- `GET /api/s/:token/info` — Public metadata `{ id, name, type, permission, requiresPassword, isUnlocked, allowDownload, expiresAt }`.
+- `POST /api/s/:token/unlock` — Rate-limited (`5 / 5m / IP+token`); verifies password and sets HMAC-signed `HttpOnly` cookie `vexel_share_<shareId>`.
+- `GET /api/s/:token/nodes` — Lists children within `ShareScope` (`?parentId=...`).
+- `GET /api/s/:token/nodes/:nodeId/content` — Streams or presign-redirects file within `ShareScope` (enforces `allowDownload` and atomic `max_downloads` check).
+- `GET /api/s/:token/nodes/:nodeId/thumbnail` — Serves thumbnail within `ShareScope`.
+- `POST /api/s/:token/folder` — Creates subfolder within `ShareScope` (`EDITOR` only).
+- `PATCH /api/s/:token/nodes/:nodeId/rename` — Renames descendant item (`EDITOR` only; **forbidden on `rootSharedNode`**).
+- `DELETE /api/s/:token/nodes/:nodeId` — Soft-deletes descendant item to owner's Trash (`EDITOR` only; **forbidden on `rootSharedNode`**).
+
+---
+
+## 7. Admin Console (`/api/admin` — `requireAuth` + `requireAdmin`)
+
+- `GET /api/admin/overview` — Instance metrics (`totalUsers`, `totalFiles`, `totalStorageUsed`, `dbDriver`, `storageDriver`, `thumbnailQueueDepth`).
+- `GET /api/admin/users` & `PATCH /api/admin/users/:id` — Manage user `role`, `storageQuota`, and `isActive`.
+- `POST /api/admin/users/:id/reset-link` — Generates one-time password reset URL (`/reset-password?token=...`, valid 1 hour).
+- `GET /api/admin/settings` & `PATCH /api/admin/settings` — Configure `instanceName`, `registrationMode`, `defaultQuotaBytes`, `maxFileSizeBytes`.
+- `GET /api/admin/invites`, `POST /api/admin/invites`, `DELETE /api/admin/invites/:id` — Manage invite tokens.

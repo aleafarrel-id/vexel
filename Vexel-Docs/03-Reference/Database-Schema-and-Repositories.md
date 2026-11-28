@@ -1,0 +1,206 @@
+---
+title: Database Schema, Cross-DB Rules & Drizzle Patterns
+description: Complete 7-table schema specification, index requirements, Materialized Path rules, and Drizzle ORM builder conventions.
+type: reference
+quadrant: reference
+status: active
+updated: 2026-11-28
+tags:
+  - vexel/reference
+  - vexel/database
+aliases:
+  - Database Schema
+  - ERD
+  - Drizzle Patterns
+related:
+  - "[[00-Home]]"
+  - "[[ADR-0001-Dual-Dialect-Database-Seam]]"
+  - "[[ADR-0002-Managed-Blob-Storage-and-Materialized-Path]]"
+---
+
+# Database Schema, Cross-DB Rules & Drizzle Patterns
+
+> [!important] Drizzle & Repository Rules (Mandatory)
+> 1. **Repository Isolation:** Services never import `sqlite.ts` or `pg.ts`. All SQL lives inside `apps/api/src/db/repositories/*.repo.ts`.
+> 2. **Builder API Only:** Always use `db.select()`, `db.insert()`, `db.update()`, and `db.delete()`. **Never use `db.query.*` (`findFirst`, `findMany`, `with:`)**.
+> 3. **No Native DB Enums:** Never declare `pgEnum`. Use `text().$type<UnionType>()` backed by shared Zod unions.
+> 4. **Surrogate UUIDv7 PKs:** Generate every primary key in application code via `Bun.randomUUIDv7()`. Never use auto-increment sequences or composite primary keys (enforce multi-column uniqueness via `uniqueIndex`).
+> 5. **Sibling Tests:** Every repository under `apps/api/src/db/repositories/` must ship with a sibling test in `apps/api/src/db/repositories/__tests__/<name>.repo.test.ts` verifying cross-user isolation and atomic invariants.
+
+---
+
+## 1. Entity-Relationship Diagram
+
+```mermaid
+erDiagram
+    users ||--o{ sessions : "has active"
+    users ||--o{ nodes : "owns"
+    nodes ||--o{ nodes : "parent of"
+    nodes ||--o{ shares : "shared via"
+    users ||--o{ upload_sessions : "initiates"
+    users ||--o{ invites : "issues"
+```
+
+---
+
+## 2. Core Tables Specification
+
+### 2.1 `users`
+Stores both `ADMIN` and regular `USER` accounts.
+
+| Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
+| :--- | :--- | :--- | :--- |
+| `id` | `TEXT` | `TEXT` | PK (UUIDv7) |
+| `email` | `TEXT` | `TEXT` | `NOT NULL`, `uniqueIndex('users_email_unique')` (normalized lowercase & trimmed) |
+| `name` | `TEXT` | `TEXT` | `NOT NULL` |
+| `password_hash` | `TEXT` | `TEXT` | `NOT NULL` (Argon2id via `Bun.password.hash`) |
+| `role` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'USER'` (`'ADMIN' \| 'USER'`) |
+| `is_active` | `INTEGER` (bool) | `BOOLEAN` | `NOT NULL DEFAULT true` (suspended users fail `requireAuth` immediately) |
+| `storage_quota` | `INTEGER` | `BIGINT` (number) | `NOT NULL` (bytes; `-1` = unlimited) |
+| `storage_used` | `INTEGER` | `BIGINT` (number) | `NOT NULL DEFAULT 0` (updated atomically via conditional SQL increment/decrement) |
+| `created_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` (Unix epoch ms) |
+| `updated_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` (Unix epoch ms) |
+
+---
+
+### 2.2 `sessions`
+Stateful device sessions allowing instant per-device or full-account revocation.
+
+| Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
+| :--- | :--- | :--- | :--- |
+| `id` | `TEXT` | `TEXT` | PK (UUIDv7) |
+| `user_id` | `TEXT` | `TEXT` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE`, Indexed |
+| `token_hash` | `TEXT` | `TEXT` | `NOT NULL`, `uniqueIndex('sessions_token_hash_unique')` (SHA-256 hex of 32B cookie token) |
+| `ip_address` | `TEXT` | `TEXT` | Nullable |
+| `user_agent` | `TEXT` | `TEXT` | Nullable |
+| `expires_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL`, Indexed |
+| `created_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+
+---
+
+### 2.3 `nodes`
+Unified file and folder hierarchy table.
+
+| Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
+| :--- | :--- | :--- | :--- |
+| `id` | `TEXT` | `TEXT` | PK (UUIDv7) |
+| `owner_id` | `TEXT` | `TEXT` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` |
+| `parent_id` | `TEXT` | `TEXT` | Nullable (`NULL` = root drive), FK -> `nodes.id ON DELETE CASCADE` |
+| `type` | `TEXT` | `TEXT` | `NOT NULL` (`'FOLDER' \| 'FILE'`) |
+| `name` | `TEXT` | `TEXT` | `NOT NULL` (sanitized display name, 1–255 chars) |
+| `path` | `TEXT` | `TEXT` | `NOT NULL` (**Materialized Path**: `/<ancestor_id>/<id>/`) |
+| `size` | `INTEGER` | `BIGINT` (number) | `NOT NULL DEFAULT 0` (bytes; `0` for `FOLDER`) |
+| `mime_type` | `TEXT` | `TEXT` | Nullable (`NULL` for `FOLDER`) |
+| `storage_key` | `TEXT` | `TEXT` | Nullable (`NULL` for `FOLDER`; e.g., `blobs/<uuidv7>`) |
+| `thumbnail_key` | `TEXT` | `TEXT` | Nullable (e.g., `thumbs/<node_id>.webp`) |
+| `thumbnail_status` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'NONE'` (`'NONE' \| 'PENDING' \| 'READY' \| 'FAILED'`) |
+| `checksum_sha256` | `TEXT` | `TEXT` | Nullable (hex SHA-256 of assembled blob) |
+| `is_starred` | `INTEGER` (bool) | `BOOLEAN` | `NOT NULL DEFAULT false` |
+| `deleted_at` | `INTEGER` | `BIGINT` (number) | Nullable (non-null = soft-deleted in Trash) |
+| `created_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+| `updated_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+
+**Required Indexes on `nodes`:**
+- `idx_nodes_owner_parent_deleted` on `(owner_id, parent_id, deleted_at)` — Primary folder listing query.
+- `idx_nodes_owner_path` on `(owner_id, path)` — Subtree ancestry check, bulk subtree move, and recursive permanent delete.
+- `idx_nodes_owner_name` on `(owner_id, name)` — User-scoped search.
+- `idx_nodes_deleted_at` on `(deleted_at)` — Hourly Trash retention purge.
+
+> [!tip] Materialized Path Invariants
+> - Root-level node `R` has `parent_id = NULL` and `path = '/<R.id>/'`.
+> - Child `C` inside `R` has `parent_id = R.id` and `path = '/<R.id>/<C.id>/'`.
+> - **Move Validation:** Before moving `source` into `targetParent`, verify `targetParent === null || (!targetParent.path.startsWith(source.path) && targetParent.deletedAt === null)`.
+> - **Subtree Prefix Rewrite:** Inside a single transaction, replace leading `source.path` with `newSourcePath` for all rows matching `owner_id = userId AND path LIKE `${source.path}%``.
+> - **Restore Fallback:** When restoring a trashed node whose `parent_id` no longer exists or is still trashed, set `parent_id = NULL` and rewrite its subtree `path` to root `/<node.id>/...`.
+
+---
+
+### 2.4 `shares`
+Capability-based public links for files and folders.
+
+| Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
+| :--- | :--- | :--- | :--- |
+| `id` | `TEXT` | `TEXT` | PK (UUIDv7) |
+| `token` | `TEXT` | `TEXT` | `NOT NULL`, `uniqueIndex('shares_token_unique')` ($\ge 21$-char CSPRNG base64url) |
+| `node_id` | `TEXT` | `TEXT` | `NOT NULL`, FK -> `nodes.id ON DELETE CASCADE`, Indexed |
+| `created_by` | `TEXT` | `TEXT` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` |
+| `permission` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'VIEWER'` (`'VIEWER' \| 'EDITOR'`) |
+| `password_hash` | `TEXT` | `TEXT` | Nullable (Argon2id hash when password-protected) |
+| `expires_at` | `INTEGER` | `BIGINT` (number) | Nullable |
+| `allow_download` | `INTEGER` (bool) | `BOOLEAN` | `NOT NULL DEFAULT true` |
+| `download_count` | `INTEGER` | `INTEGER` | `NOT NULL DEFAULT 0` |
+| `max_downloads` | `INTEGER` | `INTEGER` | Nullable |
+| `created_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+
+---
+
+### 2.5 `upload_sessions`
+Tracks active multipart/chunked uploads and enforces quota & cleanup.
+
+| Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
+| :--- | :--- | :--- | :--- |
+| `id` | `TEXT` | `TEXT` | PK (UUIDv7) |
+| `owner_id` | `TEXT` | `TEXT` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` (quota owner) |
+| `parent_id` | `TEXT` | `TEXT` | Nullable (target `FOLDER` `nodes.id`; normalized to `rootSharedNode.id` for guest share uploads) |
+| `share_id` | `TEXT` | `TEXT` | Nullable, FK -> `shares.id ON DELETE CASCADE` |
+| `file_name` | `TEXT` | `TEXT` | `NOT NULL` (sanitized filename) |
+| `mime_type` | `TEXT` | `TEXT` | `NOT NULL` |
+| `total_size` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+| `chunk_size` | `INTEGER` | `INTEGER` | `NOT NULL` |
+| `total_parts` | `INTEGER` | `INTEGER` | `NOT NULL` |
+| `uploaded_parts_json` | `TEXT` | `TEXT` | `NOT NULL DEFAULT '[]'` (JSON serialized `UploadedPartRecord[]`) |
+| `storage_key` | `TEXT` | `TEXT` | `NOT NULL` (`blobs/<uuidv7>`) |
+| `provider_upload_id` | `TEXT` | `TEXT` | Nullable (S3 Multipart `UploadId` or local upload UUID) |
+| `status` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'ACTIVE'` (`'ACTIVE' \| 'COMPLETED' \| 'ABORTED'`) |
+| `expires_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL`, Indexed (default `+24h`) |
+| `created_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+
+---
+
+### 2.6 `system_settings`
+Key-value instance configuration table.
+
+| Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
+| :--- | :--- | :--- | :--- |
+| `key` | `TEXT` | `TEXT` | PK (`'setup_completed' \| 'instance_name' \| 'registration_mode' \| 'default_quota_bytes' \| 'max_file_size_bytes'`) |
+| `value` | `TEXT` | `TEXT` | `NOT NULL` (JSON-serialized typed setting value) |
+| `updated_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+
+---
+
+### 2.7 `invites`
+Admin-generated invite tokens and SMTP-free one-time password reset tokens.
+
+| Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
+| :--- | :--- | :--- | :--- |
+| `id` | `TEXT` | `TEXT` | PK (UUIDv7) |
+| `token_hash` | `TEXT` | `TEXT` | `NOT NULL`, `uniqueIndex('invites_token_hash_unique')` (SHA-256 hex) |
+| `type` | `TEXT` | `TEXT` | `NOT NULL` (`'REGISTRATION_INVITE' \| 'PASSWORD_RESET'`) |
+| `target_user_id` | `TEXT` | `TEXT` | Nullable, FK -> `users.id ON DELETE CASCADE` (required for `PASSWORD_RESET`) |
+| `created_by` | `TEXT` | `TEXT` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` |
+| `max_uses` | `INTEGER` | `INTEGER` | `NOT NULL DEFAULT 1` |
+| `used_count` | `INTEGER` | `INTEGER` | `NOT NULL DEFAULT 0` |
+| `expires_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+| `created_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+
+---
+
+## 3. Startup Auto-Migration Sequence
+
+On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listener**:
+1. Inspect `env.DB_DRIVER` (`sqlite` vs `postgres`).
+2. When `sqlite`: ensure parent directory exists and execute:
+   ```sql
+   PRAGMA journal_mode = WAL;
+   PRAGMA synchronous = NORMAL;
+   PRAGMA foreign_keys = ON;
+   PRAGMA busy_timeout = 5000;
+   PRAGMA temp_store = MEMORY;
+   ```
+3. Run Drizzle `migrate(db, { migrationsFolder })` for the active dialect.
+4. Seed default `system_settings` with `onConflictDoNothing`:
+   - `instance_name`: `"Vexel"`
+   - `registration_mode`: `"INVITE_ONLY"`
+   - `default_quota_bytes`: `10737418240` (10 GiB)
+   - `max_file_size_bytes`: `5368709120` (5 GiB)
+   - `setup_completed`: `false`
