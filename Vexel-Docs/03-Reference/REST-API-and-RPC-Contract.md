@@ -60,7 +60,9 @@ All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404
 | `POST /api/auth/register` | Public | 10 / 5m / IP | Creates `USER` account according to `registrationMode` (`OPEN`, `INVITE_ONLY`, `CLOSED`). |
 | `POST /api/auth/login` | Public | 10 / 5m / IP | Verifies Argon2id hash, creates `sessions` row, sets `HttpOnly` `vexel_session` cookie. |
 | `POST /api/auth/logout` | `requireAuth` | — | Deletes active `sessions` row and clears `vexel_session` cookie. |
-| `GET /api/auth/me` | `requireAuth` | — | Returns `{ id, email, name, role, storageQuota, storageUsed }`. |
+| `GET /api/auth/me` | `requireAuth` | — | Returns `{ user: { id, email, name, role, storageQuota, storageUsed, createdAt } }`. |
+| `PATCH /api/auth/profile` | `requireAuth` | — | Updates authenticated user's display `{ name }` (`{ user }`). |
+| `POST /api/auth/change-password` | `requireAuth` | — | Verifies `{ currentPassword }`, hashes `{ newPassword }`, and revokes all other active device sessions while preserving the caller's session. |
 | `POST /api/auth/reset-password` | Public | 5 / 5m / IP | Consumes one-time admin-issued `PASSWORD_RESET` token, updates `password_hash`, and revokes all prior sessions for that user. |
 
 ---
@@ -78,6 +80,7 @@ All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404
 | `POST /api/nodes/trash` | Soft-deletes `{ nodeIds: string[] }` (`deleted_at = Date.now()`). |
 | `POST /api/nodes/restore` | Restores `{ nodeIds: string[] }` from Trash (falls back to root if parent was purged). |
 | `DELETE /api/nodes/permanent` | Permanently deletes `{ nodeIds: string[] }` + all descendant blobs & thumbnails, atomically decrementing `storage_used`. |
+| `DELETE /api/nodes/trash/empty` | Permanently deletes all trashed nodes owned by the caller + descendant blobs & thumbnails, atomically decrementing `storage_used` and returning `{ deletedCount, freedBytes }`. |
 | `GET /api/nodes/:id/content` | Streams file (`200` or `206 Partial Content` on `Range`) or `302` redirects to Presigned GET URL (`S3_DIRECT_TRANSFER=true`). Supports `?download=1` to force `attachment`. |
 | `GET /api/nodes/:id/thumbnail` | Serves `thumbs/<id>.webp` with `Cache-Control: private, max-age=86400`. |
 | `POST /api/nodes/archive` | Streams on-the-fly ZIP archive (`fflate`) of `{ nodeIds: string[] }` preserving relative folder hierarchy. |
@@ -112,9 +115,10 @@ Accessible via either `requireAuth` (`vexel_session` cookie) OR `requireShareAcc
 ### Public Capability Endpoints (`/api/s/:token`)
 - `GET /api/s/:token/info` — Public metadata `{ info: { id, name, type, permission, requiresPassword, isUnlocked, allowDownload, expiresAt } }`.
 - `POST /api/s/:token/unlock` — Rate-limited (`5 / 5m / IP+token`, honoring `TRUST_PROXY` with `Retry-After`); verifies Argon2id password and sets HMAC-signed `HttpOnly` cookie `vexel_share_<shareId>` with `Path=/api` (enabling both `/api/s/:token/*` and guest `/api/uploads/*`).
-- `GET /api/s/:token/nodes` — Lists active children within `ShareScope` (`?parentId=...`, folders first, sorted case-insensitively by name; single-file shares return the shared file node).
+- `GET /api/s/:token/nodes` — Lists active children within `ShareScope` (`?parentId=...`, folders first, sorted case-insensitively by name) plus scoped `{ breadcrumbs }` starting at `rootSharedNode` (never exposing ancestor folders above the share root). Single-file shares return the shared file node.
 - `GET /api/s/:token/nodes/:nodeId/content` — Streams (`200`/`206`) or presign-redirects (`302`, `Cache-Control: private, no-store`) file within `ShareScope`. Enforces `allowDownload` (blocking `?download=1` and non-inline attachments when `allowDownload=false`) and atomic `max_downloads` increment (mid-stream Range seeks with `start > 0` do not consume additional download quota).
 - `GET /api/s/:token/nodes/:nodeId/thumbnail` — Serves `thumbs/<id>.webp` (`Cache-Control: private, max-age=86400`) or presigned redirect within `ShareScope`.
+- `POST /api/s/:token/archive` — Streams an on-the-fly ZIP archive (`{ nodeIds?: string[] }`, defaults to full shared root when omitted/empty) enforced by `allowDownload === true`, `ShareScope`, and atomic `max_downloads` increment.
 - `POST /api/s/:token/folder` — Creates subfolder `{ name, parentId? }` within `ShareScope` (`EDITOR` only; forbidden on single-file shares).
 - `PATCH /api/s/:token/nodes/:nodeId/rename` — Renames descendant item (`EDITOR` only; **forbidden on `rootSharedNode`** -> `403 SHARE_ROOT_IMMUTABLE`).
 - `DELETE /api/s/:token/nodes/:nodeId` — Soft-deletes descendant item to owner's Trash (`EDITOR` only; **forbidden on `rootSharedNode`** -> `403 SHARE_ROOT_IMMUTABLE`).

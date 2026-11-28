@@ -48,6 +48,11 @@ export const CreateShareFolderSchema = z.object({
 });
 export type CreateShareFolderRequest = z.infer<typeof CreateShareFolderSchema>;
 
+export const ShareArchiveRequestSchema = z.object({
+  nodeIds: z.array(z.string().regex(UUID_V7_REGEX, "Invalid item ID.")).max(500).optional(),
+});
+export type ShareArchiveRequest = z.infer<typeof ShareArchiveRequestSchema>;
+
 // ---------------------------------------------------------------------------
 // DTOs returned to callers
 // ---------------------------------------------------------------------------

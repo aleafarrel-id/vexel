@@ -5,22 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1795852420898,
-      "tag": "0000_conscious_khan",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1795855510915,
-      "tag": "0001_modern_giant_girl",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1795869426055,
-      "tag": "0002_loving_cable",
+      "when": 1795873906839,
+      "tag": "0000_friendly_kabuki",
       "breakpoints": true
     }
   ]

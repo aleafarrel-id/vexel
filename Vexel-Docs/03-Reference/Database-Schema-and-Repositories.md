@@ -50,16 +50,16 @@ Stores both `ADMIN` and regular `USER` accounts.
 
 | Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
 | :--- | :--- | :--- | :--- |
-| `id` | `TEXT` | `TEXT` | PK (UUIDv7) |
+| `id` | `TEXT` | `uuid` | PK (UUIDv7) |
 | `email` | `TEXT` | `TEXT` | `NOT NULL`, `uniqueIndex('users_email_unique')` (normalized lowercase & trimmed) |
 | `name` | `TEXT` | `TEXT` | `NOT NULL` |
 | `password_hash` | `TEXT` | `TEXT` | `NOT NULL` (Argon2id via `Bun.password.hash`) |
-| `role` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'USER'` (`'ADMIN' \| 'USER'`) |
+| `role` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'USER'`, `CHECK (role IN ('ADMIN', 'USER'))` |
 | `is_active` | `INTEGER` (bool) | `BOOLEAN` | `NOT NULL DEFAULT true` (suspended users fail `requireAuth` immediately) |
-| `storage_quota` | `INTEGER` | `BIGINT` (number) | `NOT NULL` (bytes; `-1` = unlimited) |
-| `storage_used` | `INTEGER` | `BIGINT` (number) | `NOT NULL DEFAULT 0` (updated atomically via conditional SQL increment/decrement) |
-| `created_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` (Unix epoch ms) |
-| `updated_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` (Unix epoch ms) |
+| `storage_quota` | `INTEGER` | `BIGINT` (number) | `NOT NULL`, `CHECK (storage_quota >= -1)` (bytes; `-1` = unlimited) |
+| `storage_used` | `INTEGER` | `BIGINT` (number) | `NOT NULL DEFAULT 0`, `CHECK (storage_used >= 0)` (updated atomically via conditional SQL) |
+| `created_at` | `INTEGER` | `timestamptz` | `NOT NULL` (mapped to epoch ms at PG seam) |
+| `updated_at` | `INTEGER` | `timestamptz` | `NOT NULL` (mapped to epoch ms at PG seam) |
 
 ---
 
@@ -68,13 +68,13 @@ Stateful device sessions allowing instant per-device or full-account revocation.
 
 | Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
 | :--- | :--- | :--- | :--- |
-| `id` | `TEXT` | `TEXT` | PK (UUIDv7) |
-| `user_id` | `TEXT` | `TEXT` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE`, Indexed |
+| `id` | `TEXT` | `uuid` | PK (UUIDv7) |
+| `user_id` | `TEXT` | `uuid` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE`, Indexed |
 | `token_hash` | `TEXT` | `TEXT` | `NOT NULL`, `uniqueIndex('sessions_token_hash_unique')` (SHA-256 hex of 32B cookie token) |
 | `ip_address` | `TEXT` | `TEXT` | Nullable |
 | `user_agent` | `TEXT` | `TEXT` | Nullable |
-| `expires_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL`, Indexed |
-| `created_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+| `expires_at` | `INTEGER` | `timestamptz` | `NOT NULL`, Indexed |
+| `created_at` | `INTEGER` | `timestamptz` | `NOT NULL` |
 
 ---
 
@@ -83,22 +83,22 @@ Unified file and folder hierarchy table.
 
 | Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
 | :--- | :--- | :--- | :--- |
-| `id` | `TEXT` | `TEXT` | PK (UUIDv7) |
-| `owner_id` | `TEXT` | `TEXT` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` |
-| `parent_id` | `TEXT` | `TEXT` | Nullable (`NULL` = root drive), FK -> `nodes.id ON DELETE CASCADE` |
-| `type` | `TEXT` | `TEXT` | `NOT NULL` (`'FOLDER' \| 'FILE'`) |
+| `id` | `TEXT` | `uuid` | PK (UUIDv7) |
+| `owner_id` | `TEXT` | `uuid` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` |
+| `parent_id` | `TEXT` | `uuid` | Nullable (`NULL` = root drive), FK -> `nodes.id ON DELETE CASCADE` |
+| `type` | `TEXT` | `TEXT` | `NOT NULL`, `CHECK (type IN ('FILE', 'FOLDER'))` |
 | `name` | `TEXT` | `TEXT` | `NOT NULL` (sanitized display name, 1–255 chars) |
 | `path` | `TEXT` | `TEXT` | `NOT NULL` (**Materialized Path**: `/<ancestor_id>/<id>/`) |
-| `size` | `INTEGER` | `BIGINT` (number) | `NOT NULL DEFAULT 0` (bytes; `0` for `FOLDER`) |
+| `size` | `INTEGER` | `BIGINT` (number) | `NOT NULL DEFAULT 0`, `CHECK (size >= 0)` (bytes; `0` for `FOLDER`) |
 | `mime_type` | `TEXT` | `TEXT` | Nullable (`NULL` for `FOLDER`) |
 | `storage_key` | `TEXT` | `TEXT` | Nullable (`NULL` for `FOLDER`; e.g., `blobs/<uuidv7>`) |
 | `thumbnail_key` | `TEXT` | `TEXT` | Nullable (e.g., `thumbs/<node_id>.webp`) |
-| `thumbnail_status` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'NONE'` (`'NONE' \| 'PENDING' \| 'READY' \| 'FAILED'`) |
+| `thumbnail_status` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'NONE'`, `CHECK (thumbnail_status IN ('NONE', 'PENDING', 'READY', 'FAILED'))` |
 | `checksum_sha256` | `TEXT` | `TEXT` | Nullable (hex SHA-256 of assembled blob) |
 | `is_starred` | `INTEGER` (bool) | `BOOLEAN` | `NOT NULL DEFAULT false` |
-| `deleted_at` | `INTEGER` | `BIGINT` (number) | Nullable (non-null = soft-deleted in Trash) |
-| `created_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
-| `updated_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+| `deleted_at` | `INTEGER` | `timestamptz` | Nullable (non-null = soft-deleted in Trash) |
+| `created_at` | `INTEGER` | `timestamptz` | `NOT NULL` |
+| `updated_at` | `INTEGER` | `timestamptz` | `NOT NULL` |
 
 **Required Indexes on `nodes`:**
 - `idx_nodes_owner_parent_deleted` on `(owner_id, parent_id, deleted_at)` — Primary folder listing query.
@@ -125,17 +125,17 @@ Capability-based public links for files and folders.
 
 | Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
 | :--- | :--- | :--- | :--- |
-| `id` | `TEXT` | `TEXT` | PK (UUIDv7) |
+| `id` | `TEXT` | `uuid` | PK (UUIDv7) |
 | `token` | `TEXT` | `TEXT` | `NOT NULL`, `uniqueIndex('shares_token_unique')` ($\ge 21$-char CSPRNG base64url) |
-| `node_id` | `TEXT` | `TEXT` | `NOT NULL`, FK -> `nodes.id ON DELETE CASCADE`, Indexed |
-| `created_by` | `TEXT` | `TEXT` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` |
-| `permission` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'VIEWER'` (`'VIEWER' \| 'EDITOR'`) |
+| `node_id` | `TEXT` | `uuid` | `NOT NULL`, FK -> `nodes.id ON DELETE CASCADE`, Indexed |
+| `created_by` | `TEXT` | `uuid` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` |
+| `permission` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'VIEWER'`, `CHECK (permission IN ('VIEWER', 'EDITOR'))` |
 | `password_hash` | `TEXT` | `TEXT` | Nullable (Argon2id hash when password-protected) |
-| `expires_at` | `INTEGER` | `BIGINT` (number) | Nullable |
+| `expires_at` | `INTEGER` | `timestamptz` | Nullable |
 | `allow_download` | `INTEGER` (bool) | `BOOLEAN` | `NOT NULL DEFAULT true` |
-| `download_count` | `INTEGER` | `INTEGER` | `NOT NULL DEFAULT 0` |
-| `max_downloads` | `INTEGER` | `INTEGER` | Nullable |
-| `created_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+| `download_count` | `INTEGER` | `INTEGER` | `NOT NULL DEFAULT 0`, `CHECK (download_count >= 0)` |
+| `max_downloads` | `INTEGER` | `INTEGER` | Nullable, `CHECK (max_downloads IS NULL OR max_downloads > 0)` |
+| `created_at` | `INTEGER` | `timestamptz` | `NOT NULL` |
 
 ---
 
@@ -144,21 +144,21 @@ Tracks active multipart/chunked uploads and enforces quota & cleanup.
 
 | Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
 | :--- | :--- | :--- | :--- |
-| `id` | `TEXT` | `TEXT` | PK (UUIDv7) |
-| `owner_id` | `TEXT` | `TEXT` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` (quota owner) |
-| `parent_id` | `TEXT` | `TEXT` | Nullable (target `FOLDER` `nodes.id`; normalized to `rootSharedNode.id` for guest share uploads) |
-| `share_id` | `TEXT` | `TEXT` | Nullable, FK -> `shares.id ON DELETE CASCADE` |
+| `id` | `TEXT` | `uuid` | PK (UUIDv7) |
+| `owner_id` | `TEXT` | `uuid` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` (quota owner) |
+| `parent_id` | `TEXT` | `uuid` | Nullable, FK -> `nodes.id ON DELETE SET NULL` (normalized to `rootSharedNode.id` for guest uploads) |
+| `share_id` | `TEXT` | `uuid` | Nullable, FK -> `shares.id ON DELETE CASCADE` |
 | `file_name` | `TEXT` | `TEXT` | `NOT NULL` (sanitized filename) |
 | `mime_type` | `TEXT` | `TEXT` | `NOT NULL` |
-| `total_size` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
-| `chunk_size` | `INTEGER` | `INTEGER` | `NOT NULL` |
-| `total_parts` | `INTEGER` | `INTEGER` | `NOT NULL` |
-| `uploaded_parts_json` | `TEXT` | `TEXT` | `NOT NULL DEFAULT '[]'` (JSON serialized `UploadedPartRecord[]`) |
+| `total_size` | `INTEGER` | `BIGINT` (number) | `NOT NULL`, `CHECK (total_size > 0)` |
+| `chunk_size` | `INTEGER` | `INTEGER` | `NOT NULL`, `CHECK (chunk_size > 0)` |
+| `total_parts` | `INTEGER` | `INTEGER` | `NOT NULL`, `CHECK (total_parts > 0)` |
+| `uploaded_parts_json` / `uploaded_parts` | `TEXT` (`uploaded_parts_json`) | `jsonb` (`uploaded_parts`) | `NOT NULL DEFAULT '[]'` (`UploadedPartRecord[]`, mapped seamlessly by PG seam) |
 | `storage_key` | `TEXT` | `TEXT` | `NOT NULL` (`blobs/<uuidv7>`) |
 | `provider_upload_id` | `TEXT` | `TEXT` | Nullable (S3 Multipart `UploadId` or local upload UUID) |
-| `status` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'ACTIVE'` (`'ACTIVE' \| 'COMPLETED' \| 'ABORTED'`) |
-| `expires_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL`, Indexed (default `+24h`) |
-| `created_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+| `status` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'ACTIVE'`, `CHECK (status IN ('ACTIVE', 'COMPLETED', 'ABORTED'))` |
+| `expires_at` | `INTEGER` | `timestamptz` | `NOT NULL`, Indexed (default `+24h`) |
+| `created_at` | `INTEGER` | `timestamptz` | `NOT NULL` |
 
 ---
 
@@ -168,8 +168,8 @@ Key-value instance configuration table.
 | Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
 | :--- | :--- | :--- | :--- |
 | `key` | `TEXT` | `TEXT` | PK (`'setup_completed' \| 'instance_name' \| 'registration_mode' \| 'default_quota_bytes' \| 'max_file_size_bytes'`) |
-| `value` | `TEXT` | `TEXT` | `NOT NULL` (JSON-serialized typed setting value) |
-| `updated_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+| `value` | `TEXT` | `jsonb` | `NOT NULL` (typed JSON setting value) |
+| `updated_at` | `INTEGER` | `timestamptz` | `NOT NULL` |
 
 ---
 
@@ -178,15 +178,15 @@ Admin-generated invite tokens and SMTP-free one-time password reset tokens.
 
 | Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
 | :--- | :--- | :--- | :--- |
-| `id` | `TEXT` | `TEXT` | PK (UUIDv7) |
+| `id` | `TEXT` | `uuid` | PK (UUIDv7) |
 | `token_hash` | `TEXT` | `TEXT` | `NOT NULL`, `uniqueIndex('invites_token_hash_unique')` (SHA-256 hex) |
-| `type` | `TEXT` | `TEXT` | `NOT NULL` (`'REGISTRATION_INVITE' \| 'PASSWORD_RESET'`) |
-| `target_user_id` | `TEXT` | `TEXT` | Nullable, FK -> `users.id ON DELETE CASCADE` (required for `PASSWORD_RESET`) |
-| `created_by` | `TEXT` | `TEXT` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` |
-| `max_uses` | `INTEGER` | `INTEGER` | `NOT NULL DEFAULT 1` |
-| `used_count` | `INTEGER` | `INTEGER` | `NOT NULL DEFAULT 0` |
-| `expires_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
-| `created_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` |
+| `type` | `TEXT` | `TEXT` | `NOT NULL`, `CHECK (type IN ('REGISTRATION_INVITE', 'PASSWORD_RESET'))` |
+| `target_user_id` | `TEXT` | `uuid` | Nullable, FK -> `users.id ON DELETE CASCADE` (required for `PASSWORD_RESET`) |
+| `created_by` | `TEXT` | `uuid` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` |
+| `max_uses` | `INTEGER` | `INTEGER` | `NOT NULL DEFAULT 1`, `CHECK (max_uses > 0)` |
+| `used_count` | `INTEGER` | `INTEGER` | `NOT NULL DEFAULT 0`, `CHECK (used_count >= 0)` |
+| `expires_at` | `INTEGER` | `timestamptz` | `NOT NULL` |
+| `created_at` | `INTEGER` | `timestamptz` | `NOT NULL` |
 
 ---
 
@@ -223,11 +223,12 @@ On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listene
 ## 4. Repository Seam Additions (`UserRepository`, `NodeRepository`, `InviteRepository`, `ShareRepository`, `UploadSessionRepository`)
 
 - **`UserRepository` (`user.repo.ts`):**
-  - `countActiveAdmins()`, `getAdminStats()` (single SQL aggregate), `listUsers({ search, limit, offset })` (escaped LIKE), and `updateUserAdmin()` (atomic transaction that revokes all user sessions when `isActive: false`).
+  - `countActiveAdmins()`, `getAdminStats()` (single SQL aggregate), `listUsers({ search, limit, offset })` (escaped LIKE), `updateUserAdmin()` (atomic transaction that revokes all user sessions when `isActive: false`), `updateProfileName()`, and `updatePasswordAndRevokeOtherSessions()` (keeps active session while purging other device tokens).
 - **`NodeRepository` (`node.repo.ts`):**
   - `findById(nodeId)` *(unscoped)* — Used exclusively by `ShareService` and guest `UploadService` flows immediately followed by `assertNodeWithinShareScope()`. All private `/api/nodes/*` flows continue using `findByIdForOwner(ownerId, nodeId)`.
   - `listChildrenForShare(ownerId, parentId)` — Returns active (`deleted_at IS NULL`) direct children ordered deterministically (folders first, case-insensitive name, ID tie-break).
   - `insertFileNodeWithQuota(input)` — Used by `UploadService.completeUpload()` to atomically verify sibling conflict, increment `users.storage_used` conditionally against `storage_quota`, and insert the `FILE` node in one transaction.
+  - `permanentlyDeleteAllTrashed(ownerId)` — Atomically removes all trashed items for `ownerId`, returns blob/thumbnail keys to delete from storage, and refunds `users.storage_used`.
   - `getAdminNodeStats()`, `updateThumbnailState()` (active-only update for `ThumbnailService`), and `listExpiredTrashedRoots(cutoffMs)` (leveraging partial index `idx_nodes_deleted_at` for hourly `HousekeepingJob`).
 - **`InviteRepository` (`invite.repo.ts`):**
   - `listByType(type)` and `deleteById(id)` supporting `/api/admin/invites`.

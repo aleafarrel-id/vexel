@@ -82,7 +82,7 @@ Configure this exact CORS policy on Cloudflare R2 / AWS S3:
 ```
 
 > [!danger] Missing `ExposeHeaders: ["ETag"]` Breaks Direct Uploads
-> Without `ETag` in `ExposeHeaders`, the browser's Fetch API blocks JavaScript from reading the uploaded part's ETag, causing `POST /api/uploads/:uploadId/complete` to fail.
+> Without `ETag` in `ExposeHeaders`, the browser's Fetch API blocks JavaScript from reading the uploaded part's ETag, causing `POST /api/uploads/:uploadId/complete` to fail. On **Supabase Storage (S3 Protocol)**, `Access-Control-Allow-Origin: *` and `Access-Control-Expose-Headers: etag` are already configured out of the box (verified live against presigned multipart `PUT`s), so `S3_DIRECT_TRANSFER=true` works without manual CORS edits.
 
 ---
 

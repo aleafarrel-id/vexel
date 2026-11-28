@@ -410,18 +410,90 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
       expect(restoredSubC?.path).toBe(`/${subCId}/`);
       expect(restoredFileD?.deletedAt).toBeNull();
       expect(restoredFileD?.path).toBe(`/${subCId}/${fileDId}/`);
+
+      // Keyset cursor pagination sorted by updatedAt DESC (exercises PG timestamptz + uuid cursor casts)
+      const byDatePage1 = await db.repos.nodes.listNodes({
+        ownerId,
+        parentId: null,
+        sortBy: "updatedAt",
+        sortDir: "desc",
+        limit: 2,
+      });
+      expect(byDatePage1.items.length).toBe(2);
+      expect(byDatePage1.nextCursor).toBeTruthy();
+
+      const byDatePage2 = await db.repos.nodes.listNodes({
+        ownerId,
+        parentId: null,
+        sortBy: "updatedAt",
+        sortDir: "desc",
+        cursor: byDatePage1.nextCursor ?? undefined,
+        limit: 2,
+      });
+      expect(byDatePage2.items.length).toBeGreaterThanOrEqual(1);
+    });
+
+    it("permanently deletes only trashed items via permanentlyDeleteAllTrashed and refunds quota", async () => {
+      const setup = await db.repos.users.createFirstAdminWithSession({
+        user: {
+          email: "trash-admin@vexel.local",
+          name: "Trash Admin",
+          passwordHash: "hash",
+          role: "ADMIN",
+          storageQuota: -1,
+        },
+        session: { tokenHash: "s-trash-admin", expiresAt: Date.now() + 60_000 },
+      });
+      if (!setup.ok) throw new Error("Setup failed");
+      const ownerId = setup.user.id;
+
+      const activeId = Bun.randomUUIDv7();
+      const trashId = Bun.randomUUIDv7();
+
+      await db.repos.nodes.insertFileNodeWithQuota({
+        id: activeId,
+        ownerId,
+        parentId: null,
+        type: "FILE",
+        name: "keep.txt",
+        path: `/${activeId}/`,
+        size: 300,
+        storageKey: `blobs/${activeId}`,
+      });
+      await db.repos.nodes.insertFileNodeWithQuota({
+        id: trashId,
+        ownerId,
+        parentId: null,
+        type: "FILE",
+        name: "discard.txt",
+        path: `/${trashId}/`,
+        size: 500,
+        storageKey: `blobs/${trashId}`,
+        thumbnailKey: `thumbs/${trashId}`,
+      });
+
+      await db.repos.nodes.trashSubtrees({ ownerId, rootPaths: [`/${trashId}/`] });
+
+      const outcome = await db.repos.nodes.permanentlyDeleteAllTrashed(ownerId);
+      expect(outcome.deletedCount).toBe(1);
+      expect(outcome.freedBytes).toBe(500);
+      expect(outcome.blobKeysToDelete.sort()).toEqual([`blobs/${trashId}`, `thumbs/${trashId}`]);
+
+      expect(await db.repos.nodes.findByIdForOwner(ownerId, activeId)).not.toBeNull();
+      expect(await db.repos.nodes.findByIdForOwner(ownerId, trashId)).toBeNull();
+      expect((await db.repos.users.findById(ownerId))?.storageUsed).toBe(300);
     });
   },
 );
 
 describe("PostgreSQL / Supabase Production Hardening", () => {
-  it("enables Row-Level Security on all 7 public tables and auto-enables TLS for cloud Postgres hosts", async () => {
+  it("uses native uuid/timestamptz/jsonb columns, enforces CHECK constraints, enables RLS on 7 tables, and auto-enables TLS", async () => {
     const pglite = new PGlite();
     try {
       const pgDb = drizzlePglite(pglite);
       await migratePglite(pgDb, { migrationsFolder: PG_MIGRATIONS_FOLDER });
 
-      const res = await pglite.query<{ relname: string; relrowsecurity: boolean }>(
+      const rlsRes = await pglite.query<{ relname: string; relrowsecurity: boolean }>(
         `SELECT c.relname, c.relrowsecurity
          FROM pg_class c
          JOIN pg_namespace n ON n.oid = c.relnamespace
@@ -430,10 +502,51 @@ describe("PostgreSQL / Supabase Production Hardening", () => {
            AND c.relname IN ('users','sessions','nodes','shares','upload_sessions','system_settings','invites')
          ORDER BY c.relname`,
       );
-      expect(res.rows).toHaveLength(7);
-      for (const row of res.rows) {
+      expect(rlsRes.rows).toHaveLength(7);
+      for (const row of rlsRes.rows) {
         expect(row.relrowsecurity).toBe(true);
       }
+
+      const colsRes = await pglite.query<{
+        table_name: string;
+        column_name: string;
+        data_type: string;
+      }>(
+        `SELECT table_name, column_name, data_type
+         FROM information_schema.columns
+         WHERE table_schema = 'public'
+           AND (
+             (table_name = 'users' AND column_name IN ('id', 'created_at', 'updated_at'))
+             OR (table_name = 'nodes' AND column_name IN ('id', 'owner_id', 'parent_id', 'deleted_at'))
+             OR (table_name = 'upload_sessions' AND column_name IN ('id', 'uploaded_parts', 'expires_at'))
+             OR (table_name = 'system_settings' AND column_name IN ('value', 'updated_at'))
+           )
+         ORDER BY table_name, column_name`,
+      );
+      const colTypeMap = new Map(
+        colsRes.rows.map((r) => [`${r.table_name}.${r.column_name}`, r.data_type]),
+      );
+      expect(colTypeMap.get("users.id")).toBe("uuid");
+      expect(colTypeMap.get("users.created_at")).toBe("timestamp with time zone");
+      expect(colTypeMap.get("users.updated_at")).toBe("timestamp with time zone");
+      expect(colTypeMap.get("nodes.id")).toBe("uuid");
+      expect(colTypeMap.get("nodes.owner_id")).toBe("uuid");
+      expect(colTypeMap.get("nodes.parent_id")).toBe("uuid");
+      expect(colTypeMap.get("nodes.deleted_at")).toBe("timestamp with time zone");
+      expect(colTypeMap.get("upload_sessions.id")).toBe("uuid");
+      expect(colTypeMap.get("upload_sessions.uploaded_parts")).toBe("jsonb");
+      expect(colTypeMap.get("upload_sessions.expires_at")).toBe("timestamp with time zone");
+      expect(colTypeMap.get("system_settings.value")).toBe("jsonb");
+      expect(colTypeMap.get("system_settings.updated_at")).toBe("timestamp with time zone");
+
+      // CHECK constraint rejects invalid role or negative quota/size
+      await expect(
+        pglite.query(
+          `INSERT INTO users (id, email, name, password_hash, role, storage_quota, created_at, updated_at)
+           VALUES ($1, 'bad@example.com', 'Bad', 'h', 'SUPERADMIN', -1, now(), now())`,
+          [Bun.randomUUIDv7()],
+        ),
+      ).rejects.toThrow();
     } finally {
       await pglite.close();
     }

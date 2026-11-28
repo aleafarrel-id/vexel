@@ -1,11 +1,12 @@
 import type { UserRole } from "@vexel/shared";
-import { and, count, desc, eq, gt, lt, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, lt, ne, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { invitesPg, sessionsPg, systemSettingsPg, usersPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
 import { invitesSqlite, sessionsSqlite, systemSettingsSqlite, usersSqlite } from "../schema/sqlite";
 import type { NewSessionInput, NewUserInput, SessionRow, UserRow } from "../schema/types";
 import { escapeLikePattern } from "./node.repo";
+import { mapPgSessionRow, mapPgUserRow, toPgDate } from "./pg-mappers";
 
 export type SetupFirstAdminOutcome =
   | { readonly ok: true; readonly user: UserRow; readonly session: SessionRow }
@@ -53,6 +54,13 @@ export interface UserRepository {
     inviteTokenHash?: string | undefined;
   }): Promise<RegisterUserOutcome>;
   updateUserAdmin(params: UpdateUserAdminParams): Promise<UserRow | null>;
+  updateProfileName(userId: string, name: string, now?: number): Promise<UserRow | null>;
+  updatePasswordAndRevokeOtherSessions(params: {
+    userId: string;
+    newPasswordHash: string;
+    keepSessionId?: string | undefined;
+    now?: number;
+  }): Promise<boolean>;
   tryIncrementStorageUsed(userId: string, deltaBytes: number): Promise<boolean>;
   decrementStorageUsed(userId: string, deltaBytes: number): Promise<void>;
 }
@@ -231,7 +239,6 @@ export function createSqliteUserRepository(db: BunSQLiteDatabase): UserRepositor
           .all();
 
         if (existingEmail) {
-          // Roll back invite consumption if email already exists
           if (params.inviteTokenHash) {
             tx.update(invitesSqlite)
               .set({ usedCount: sql`${invitesSqlite.usedCount} - 1` })
@@ -302,12 +309,47 @@ export function createSqliteUserRepository(db: BunSQLiteDatabase): UserRepositor
 
         if (!updated) return null;
 
-        // Immediately revoke all active sessions when an account is suspended
         if (params.isActive === false) {
           tx.delete(sessionsSqlite).where(eq(sessionsSqlite.userId, params.userId)).run();
         }
 
         return updated;
+      });
+    },
+
+    async updateProfileName(userId, name, now = Date.now()) {
+      const [updated] = await db
+        .update(usersSqlite)
+        .set({ name, updatedAt: now })
+        .where(eq(usersSqlite.id, userId))
+        .returning();
+      return updated ?? null;
+    },
+
+    async updatePasswordAndRevokeOtherSessions(params) {
+      const now = params.now ?? Date.now();
+      return db.transaction((tx): boolean => {
+        const updated = tx
+          .update(usersSqlite)
+          .set({ passwordHash: params.newPasswordHash, updatedAt: now })
+          .where(eq(usersSqlite.id, params.userId))
+          .returning({ id: usersSqlite.id })
+          .all();
+        if (updated.length === 0) return false;
+
+        if (params.keepSessionId) {
+          tx.delete(sessionsSqlite)
+            .where(
+              and(
+                eq(sessionsSqlite.userId, params.userId),
+                ne(sessionsSqlite.id, params.keepSessionId),
+              ),
+            )
+            .run();
+        } else {
+          tx.delete(sessionsSqlite).where(eq(sessionsSqlite.userId, params.userId)).run();
+        }
+        return true;
       });
     },
 
@@ -403,22 +445,22 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
             .limit(params.limit)
             .offset(params.offset);
 
-      return { users, total: Number(countRow?.total ?? 0) };
+      return { users: users.map(mapPgUserRow), total: Number(countRow?.total ?? 0) };
     },
 
     async findById(id) {
       const [row] = await db.select().from(usersPg).where(eq(usersPg.id, id)).limit(1);
-      return row ?? null;
+      return row ? mapPgUserRow(row) : null;
     },
 
     async findByEmail(email) {
       const normalized = email.trim().toLowerCase();
       const [row] = await db.select().from(usersPg).where(eq(usersPg.email, normalized)).limit(1);
-      return row ?? null;
+      return row ? mapPgUserRow(row) : null;
     },
 
     async createFirstAdminWithSession(params) {
-      const now = Date.now();
+      const nowDate = new Date();
       return db.transaction(async (tx): Promise<SetupFirstAdminOutcome> => {
         await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('vexel_first_run_setup'))`);
         const [existing] = await tx.select({ total: count() }).from(usersPg);
@@ -438,8 +480,8 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
             isActive: true,
             storageQuota: -1,
             storageUsed: 0,
-            createdAt: now,
-            updatedAt: now,
+            createdAt: nowDate,
+            updatedAt: nowDate,
           })
           .returning();
 
@@ -451,12 +493,12 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
           .insert(systemSettingsPg)
           .values({
             key: "setup_completed",
-            value: JSON.stringify(true),
-            updatedAt: now,
+            value: true,
+            updatedAt: nowDate,
           })
           .onConflictDoUpdate({
             target: systemSettingsPg.key,
-            set: { value: JSON.stringify(true), updatedAt: now },
+            set: { value: true, updatedAt: nowDate },
           });
 
         const [createdSession] = await tx
@@ -467,8 +509,8 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
             tokenHash: params.session.tokenHash,
             ipAddress: params.session.ipAddress ?? null,
             userAgent: params.session.userAgent ?? null,
-            expiresAt: params.session.expiresAt,
-            createdAt: now,
+            expiresAt: toPgDate(params.session.expiresAt),
+            createdAt: nowDate,
           })
           .returning();
 
@@ -476,12 +518,16 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
           throw new Error("Failed to insert initial administrator session.");
         }
 
-        return { ok: true, user: createdUser, session: createdSession };
+        return {
+          ok: true,
+          user: mapPgUserRow(createdUser),
+          session: mapPgSessionRow(createdSession),
+        };
       });
     },
 
     async registerUserWithSession(params) {
-      const now = Date.now();
+      const nowDate = new Date();
       const normalizedEmail = params.user.email.trim().toLowerCase();
 
       return db.transaction(async (tx): Promise<RegisterUserOutcome> => {
@@ -503,7 +549,7 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
               and(
                 eq(invitesPg.tokenHash, params.inviteTokenHash),
                 eq(invitesPg.type, "REGISTRATION_INVITE"),
-                gt(invitesPg.expiresAt, now),
+                gt(invitesPg.expiresAt, nowDate),
                 lt(invitesPg.usedCount, invitesPg.maxUses),
               ),
             )
@@ -526,8 +572,8 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
             isActive: params.user.isActive ?? true,
             storageQuota: params.user.storageQuota,
             storageUsed: 0,
-            createdAt: now,
-            updatedAt: now,
+            createdAt: nowDate,
+            updatedAt: nowDate,
           })
           .returning();
 
@@ -543,8 +589,8 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
             tokenHash: params.session.tokenHash,
             ipAddress: params.session.ipAddress ?? null,
             userAgent: params.session.userAgent ?? null,
-            expiresAt: params.session.expiresAt,
-            createdAt: now,
+            expiresAt: toPgDate(params.session.expiresAt),
+            createdAt: nowDate,
           })
           .returning();
 
@@ -552,14 +598,18 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
           throw new Error("Failed to create user session.");
         }
 
-        return { ok: true, user: createdUser, session: createdSession };
+        return {
+          ok: true,
+          user: mapPgUserRow(createdUser),
+          session: mapPgSessionRow(createdSession),
+        };
       });
     },
 
     async updateUserAdmin(params) {
-      const now = params.now ?? Date.now();
+      const nowDate = toPgDate(params.now ?? Date.now());
       return db.transaction(async (tx): Promise<UserRow | null> => {
-        const setClause: Partial<typeof usersPg.$inferInsert> = { updatedAt: now };
+        const setClause: Partial<typeof usersPg.$inferInsert> = { updatedAt: nowDate };
         if (params.role !== undefined) setClause.role = params.role;
         if (params.storageQuota !== undefined) setClause.storageQuota = params.storageQuota;
         if (params.isActive !== undefined) setClause.isActive = params.isActive;
@@ -576,18 +626,50 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
           await tx.delete(sessionsPg).where(eq(sessionsPg.userId, params.userId));
         }
 
-        return updated;
+        return mapPgUserRow(updated);
+      });
+    },
+
+    async updateProfileName(userId, name, now = Date.now()) {
+      const [updated] = await db
+        .update(usersPg)
+        .set({ name, updatedAt: toPgDate(now) })
+        .where(eq(usersPg.id, userId))
+        .returning();
+      return updated ? mapPgUserRow(updated) : null;
+    },
+
+    async updatePasswordAndRevokeOtherSessions(params) {
+      const nowDate = toPgDate(params.now ?? Date.now());
+      return db.transaction(async (tx): Promise<boolean> => {
+        const updated = await tx
+          .update(usersPg)
+          .set({ passwordHash: params.newPasswordHash, updatedAt: nowDate })
+          .where(eq(usersPg.id, params.userId))
+          .returning({ id: usersPg.id });
+        if (updated.length === 0) return false;
+
+        if (params.keepSessionId) {
+          await tx
+            .delete(sessionsPg)
+            .where(
+              and(eq(sessionsPg.userId, params.userId), ne(sessionsPg.id, params.keepSessionId)),
+            );
+        } else {
+          await tx.delete(sessionsPg).where(eq(sessionsPg.userId, params.userId));
+        }
+        return true;
       });
     },
 
     async tryIncrementStorageUsed(userId, deltaBytes) {
       if (deltaBytes <= 0) return true;
-      const now = Date.now();
+      const nowDate = new Date();
       const updated = await db
         .update(usersPg)
         .set({
           storageUsed: sql`${usersPg.storageUsed} + CAST(${deltaBytes} AS BIGINT)`,
-          updatedAt: now,
+          updatedAt: nowDate,
         })
         .where(
           and(
@@ -601,12 +683,12 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
 
     async decrementStorageUsed(userId, deltaBytes) {
       if (deltaBytes <= 0) return;
-      const now = Date.now();
+      const nowDate = new Date();
       await db
         .update(usersPg)
         .set({
           storageUsed: sql`CASE WHEN ${usersPg.storageUsed} > CAST(${deltaBytes} AS BIGINT) THEN ${usersPg.storageUsed} - CAST(${deltaBytes} AS BIGINT) ELSE 0 END`,
-          updatedAt: now,
+          updatedAt: nowDate,
         })
         .where(eq(usersPg.id, userId));
     },

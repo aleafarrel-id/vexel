@@ -6,6 +6,7 @@ import { sharesPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
 import { sharesSqlite } from "../schema/sqlite";
 import type { ShareRow } from "../schema/types";
+import { mapPgShareRow, toPgDate, toPgNullableDate } from "./pg-mappers";
 
 // ---------------------------------------------------------------------------
 // Token generation — 24-byte (32-char) CSPRNG base64url capability token
@@ -41,23 +42,12 @@ export interface UpdateShareInput {
 }
 
 export interface ShareRepository {
-  /** Find a share by its public capability token. */
   findByToken(token: string): Promise<ShareRow | null>;
-  /** Find a share by its database primary key (owner operations). */
   findById(id: string): Promise<ShareRow | null>;
-  /** List all shares created by a given user. */
   listByCreatedBy(createdBy: string): Promise<ShareRow[]>;
-  /** Create a new share link. Returns the generated row. */
   create(input: CreateShareInput): Promise<ShareRow>;
-  /** Update share settings. Returns `null` if the share was not found. */
   update(id: string, createdBy: string, input: UpdateShareInput): Promise<ShareRow | null>;
-  /** Delete a share (revoke). Returns true if deleted, false if not found. */
   deleteById(id: string, createdBy: string): Promise<boolean>;
-  /**
-   * Atomically increment `download_count` and return true when the new count
-   * does not exceed `max_downloads` (or `max_downloads` is null).
-   * Returns false if the limit is already hit (should respond 410).
-   */
   atomicIncrementDownload(id: string): Promise<boolean>;
 }
 
@@ -148,8 +138,6 @@ export function createSqliteShareRepository(db: BunSQLiteDatabase): ShareReposit
     },
 
     async atomicIncrementDownload(id) {
-      // Atomic conditional increment: only increment if max_downloads is not yet reached.
-      // Returns the new count or null if limit hit.
       const rows = await db
         .update(sharesSqlite)
         .set({
@@ -175,26 +163,26 @@ export function createPgShareRepository(db: AnyPgDatabase): ShareRepository {
   return {
     async findByToken(token) {
       const rows = await db.select().from(sharesPg).where(eq(sharesPg.token, token)).limit(1);
-      return rows[0] ?? null;
+      return rows[0] ? mapPgShareRow(rows[0]) : null;
     },
 
     async findById(id) {
       const rows = await db.select().from(sharesPg).where(eq(sharesPg.id, id)).limit(1);
-      return rows[0] ?? null;
+      return rows[0] ? mapPgShareRow(rows[0]) : null;
     },
 
     async listByCreatedBy(createdBy) {
-      return db
+      const rows = await db
         .select()
         .from(sharesPg)
         .where(eq(sharesPg.createdBy, createdBy))
         .orderBy(desc(sharesPg.createdAt));
+      return rows.map(mapPgShareRow);
     },
 
     async create(input) {
       const id = Bun.randomUUIDv7();
       const token = generateShareToken();
-      const now = Date.now();
       const rows = await db
         .insert(sharesPg)
         .values({
@@ -204,23 +192,23 @@ export function createPgShareRepository(db: AnyPgDatabase): ShareRepository {
           createdBy: input.createdBy,
           permission: input.permission,
           passwordHash: input.passwordHash,
-          expiresAt: input.expiresAt,
+          expiresAt: toPgNullableDate(input.expiresAt),
           allowDownload: input.allowDownload,
           downloadCount: 0,
           maxDownloads: input.maxDownloads,
-          createdAt: now,
+          createdAt: toPgDate(Date.now()),
         })
         .returning();
       const row = rows[0];
       if (!row) throw new Error("Failed to insert share row.");
-      return row;
+      return mapPgShareRow(row);
     },
 
     async update(id, createdBy, input) {
       const setClause: Partial<typeof sharesPg.$inferInsert> = {};
       if (input.permission !== undefined) setClause.permission = input.permission;
       if ("passwordHash" in input) setClause.passwordHash = input.passwordHash;
-      if ("expiresAt" in input) setClause.expiresAt = input.expiresAt;
+      if ("expiresAt" in input) setClause.expiresAt = toPgNullableDate(input.expiresAt);
       if (input.allowDownload !== undefined) setClause.allowDownload = input.allowDownload;
       if ("maxDownloads" in input) setClause.maxDownloads = input.maxDownloads;
 
@@ -230,7 +218,7 @@ export function createPgShareRepository(db: AnyPgDatabase): ShareRepository {
           .from(sharesPg)
           .where(and(eq(sharesPg.id, id), eq(sharesPg.createdBy, createdBy)))
           .limit(1);
-        return existing[0] ?? null;
+        return existing[0] ? mapPgShareRow(existing[0]) : null;
       }
 
       const rows = await db
@@ -238,7 +226,7 @@ export function createPgShareRepository(db: AnyPgDatabase): ShareRepository {
         .set(setClause)
         .where(and(eq(sharesPg.id, id), eq(sharesPg.createdBy, createdBy)))
         .returning();
-      return rows[0] ?? null;
+      return rows[0] ? mapPgShareRow(rows[0]) : null;
     },
 
     async deleteById(id, createdBy) {

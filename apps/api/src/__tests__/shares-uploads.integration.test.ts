@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  BreadcrumbItemSchema,
   ErrorEnvelopeSchema,
   NodeDtoSchema,
   PublicUserSchema,
@@ -12,6 +13,7 @@ import {
   UploadSessionDtoSchema,
   UploadedPartDtoSchema,
 } from "@vexel/shared";
+import { unzipSync } from "fflate";
 import { z } from "zod";
 import { createApp } from "../app";
 import { parseEnv } from "../config/env";
@@ -27,7 +29,10 @@ const NodeEnvelopeSchema = z.object({ node: NodeDtoSchema });
 const ShareEnvelopeSchema = z.object({ share: ShareDtoSchema });
 const ShareListEnvelopeSchema = z.object({ shares: z.array(ShareDtoSchema) });
 const ShareInfoEnvelopeSchema = z.object({ info: SharePublicInfoDtoSchema });
-const ShareNodesEnvelopeSchema = z.object({ items: z.array(NodeDtoSchema) });
+const ShareNodesEnvelopeSchema = z.object({
+  items: z.array(NodeDtoSchema),
+  breadcrumbs: z.array(BreadcrumbItemSchema),
+});
 
 async function removeWithRetry(path: string, attempts = 10, delayMs = 150): Promise<void> {
   for (let i = 0; i < attempts; i += 1) {
@@ -501,6 +506,77 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
       },
     );
     expect(viewerFolderAttempt.status).toBe(403);
+
+    // VIEWER cannot archive when allowDownload=false
+    const blockedArchive = await app.request(`${APP_ORIGIN}/api/s/${viewOnlyShare.token}/archive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({}),
+    });
+    expect(blockedArchive.status).toBe(403);
+
+    // Scoped breadcrumbs & public folder ZIP archive on nested share
+    const innerFolder = await createFolder(aliceCookie, "InnerReports", sharedRoot.id);
+    await seedFile({
+      ownerId: alice.id,
+      parentId: innerFolder.id,
+      parentPath: `/${parentFolder.id}/${sharedRoot.id}/${innerFolder.id}/`,
+      name: "summary.txt",
+      mimeType: "text/plain",
+      content: "Q4 Report",
+    });
+
+    const dlShare = ShareEnvelopeSchema.parse(
+      await (
+        await app.request(`${APP_ORIGIN}/api/shares`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Cookie: aliceCookie, Origin: APP_ORIGIN },
+          body: JSON.stringify({
+            nodeId: sharedRoot.id,
+            permission: "VIEWER",
+            allowDownload: true,
+            maxDownloads: 1,
+          }),
+        })
+      ).json(),
+    ).share;
+
+    // Nested breadcrumbs MUST stop at rootSharedNode (PublicSubfolder) and NEVER leak Workspace
+    const nestedList = ShareNodesEnvelopeSchema.parse(
+      await (
+        await app.request(`${APP_ORIGIN}/api/s/${dlShare.token}/nodes?parentId=${innerFolder.id}`)
+      ).json(),
+    );
+    expect(nestedList.breadcrumbs.map((b) => b.name)).toEqual(["PublicSubfolder", "InnerReports"]);
+
+    // Archive rejecting out-of-scope secretFile
+    const escapeArchive = await app.request(`${APP_ORIGIN}/api/s/${dlShare.token}/archive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({ nodeIds: [secretFile.id] }),
+    });
+    expect(escapeArchive.status).toBe(403);
+
+    // Valid full shared folder ZIP download consumes 1 download count
+    const okArchive = await app.request(`${APP_ORIGIN}/api/s/${dlShare.token}/archive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({}),
+    });
+    expect(okArchive.status).toBe(200);
+    expect(okArchive.headers.get("content-type")).toBe("application/zip");
+    const zipEntries = unzipSync(new Uint8Array(await okArchive.arrayBuffer()));
+    expect(new TextDecoder().decode(zipEntries["PublicSubfolder/InnerReports/summary.txt"])).toBe(
+      "Q4 Report",
+    );
+
+    // Second archive download hits maxDownloads=1 -> 410 SHARE_DOWNLOAD_LIMIT_REACHED
+    const exhaustedArchive = await app.request(`${APP_ORIGIN}/api/s/${dlShare.token}/archive`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({}),
+    });
+    expect(exhaustedArchive.status).toBe(410);
   });
 
   it("completes multi-chunk owner uploads, enforces quota/part-size guards, and supports guest EDITOR uploads with parentId coercion", async () => {

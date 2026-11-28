@@ -5,6 +5,7 @@ import { invitesPg, sessionsPg, usersPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
 import { invitesSqlite, sessionsSqlite, usersSqlite } from "../schema/sqlite";
 import type { InviteRow, NewInviteInput } from "../schema/types";
+import { mapPgInviteRow, toPgDate } from "./pg-mappers";
 
 export type ConsumePasswordResetOutcome =
   | { readonly ok: true; readonly userId: string }
@@ -106,7 +107,6 @@ export function createSqliteInviteRepository(db: BunSQLiteDatabase): InviteRepos
           return { ok: false, reason: "INVALID_INVITE_TOKEN" };
         }
 
-        // Revoke all active sessions upon password reset
         tx.delete(sessionsSqlite).where(eq(sessionsSqlite.userId, consumed.targetUserId)).run();
 
         return { ok: true, userId: consumed.targetUserId };
@@ -136,14 +136,14 @@ export function createPgInviteRepository(db: AnyPgDatabase): InviteRepository {
           createdBy: input.createdBy,
           maxUses: input.maxUses ?? 1,
           usedCount: 0,
-          expiresAt: input.expiresAt,
-          createdAt: input.createdAt ?? Date.now(),
+          expiresAt: toPgDate(input.expiresAt),
+          createdAt: toPgDate(input.createdAt ?? Date.now()),
         })
         .returning();
       if (!created) {
         throw new Error("Failed to create invite token.");
       }
-      return created;
+      return mapPgInviteRow(created);
     },
 
     async findByTokenHash(tokenHash) {
@@ -152,15 +152,16 @@ export function createPgInviteRepository(db: AnyPgDatabase): InviteRepository {
         .from(invitesPg)
         .where(eq(invitesPg.tokenHash, tokenHash))
         .limit(1);
-      return row ?? null;
+      return row ? mapPgInviteRow(row) : null;
     },
 
     async listByType(type) {
-      return db
+      const rows = await db
         .select()
         .from(invitesPg)
         .where(eq(invitesPg.type, type))
         .orderBy(desc(invitesPg.createdAt), desc(invitesPg.id));
+      return rows.map(mapPgInviteRow);
     },
 
     async deleteById(id) {
@@ -172,7 +173,7 @@ export function createPgInviteRepository(db: AnyPgDatabase): InviteRepository {
     },
 
     async consumePasswordReset(params) {
-      const now = params.now ?? Date.now();
+      const nowDate = toPgDate(params.now ?? Date.now());
       return db.transaction(async (tx): Promise<ConsumePasswordResetOutcome> => {
         const [consumed] = await tx
           .update(invitesPg)
@@ -181,7 +182,7 @@ export function createPgInviteRepository(db: AnyPgDatabase): InviteRepository {
             and(
               eq(invitesPg.tokenHash, params.tokenHash),
               eq(invitesPg.type, "PASSWORD_RESET"),
-              gt(invitesPg.expiresAt, now),
+              gt(invitesPg.expiresAt, nowDate),
               lt(invitesPg.usedCount, invitesPg.maxUses),
             ),
           )
@@ -195,7 +196,7 @@ export function createPgInviteRepository(db: AnyPgDatabase): InviteRepository {
           .update(usersPg)
           .set({
             passwordHash: params.newPasswordHash,
-            updatedAt: now,
+            updatedAt: nowDate,
           })
           .where(eq(usersPg.id, consumed.targetUserId))
           .returning({ id: usersPg.id });
@@ -213,7 +214,7 @@ export function createPgInviteRepository(db: AnyPgDatabase): InviteRepository {
     async deleteExpired(now = Date.now()) {
       const deleted = await db
         .delete(invitesPg)
-        .where(lt(invitesPg.expiresAt, now))
+        .where(lt(invitesPg.expiresAt, toPgDate(now)))
         .returning({ id: invitesPg.id });
       return deleted.length;
     },

@@ -13,6 +13,12 @@ export const securityHeadersMiddleware: MiddlewareHandler = async (c, next) => {
   if (!c.res.headers.has("Referrer-Policy")) {
     c.res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   }
+  if (!c.res.headers.has("Cross-Origin-Opener-Policy")) {
+    c.res.headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  }
+  if (!c.res.headers.has("Permissions-Policy")) {
+    c.res.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  }
 };
 
 export function createErrorHandler(logger: Logger): ErrorHandler {

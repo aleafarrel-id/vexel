@@ -12,6 +12,34 @@ import { nodesPg, usersPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
 import { nodesSqlite, usersSqlite } from "../schema/sqlite";
 import type { NewNodeInput, NodeRow } from "../schema/types";
+import { mapPgNodeRow, toPgDate } from "./pg-mappers";
+
+interface DeletionTargetSummaryRow {
+  readonly id: string;
+  readonly type: NodeType;
+  readonly size: number;
+  readonly storageKey: string | null;
+  readonly thumbnailKey: string | null;
+}
+
+function summarizePermanentDeletion(
+  targetRows: readonly DeletionTargetSummaryRow[],
+): PermanentDeleteOutcome {
+  let freedBytes = 0;
+  const blobKeysToDelete: string[] = [];
+  for (const row of targetRows) {
+    if (row.type === "FILE") {
+      freedBytes += row.size;
+    }
+    if (row.storageKey) blobKeysToDelete.push(row.storageKey);
+    if (row.thumbnailKey) blobKeysToDelete.push(row.thumbnailKey);
+  }
+  return {
+    deletedCount: targetRows.length,
+    freedBytes,
+    blobKeysToDelete,
+  };
+}
 
 const CursorPayloadSchema = z.object({
   r: z.union([z.literal(0), z.literal(1)]),
@@ -148,6 +176,7 @@ export interface NodeRepository {
     rootPaths: readonly string[];
     now?: number;
   }): Promise<PermanentDeleteOutcome>;
+  permanentlyDeleteAllTrashed(ownerId: string, now?: number): Promise<PermanentDeleteOutcome>;
   listActiveSubtreeNodes(params: {
     ownerId: string;
     rootPaths: readonly string[];
@@ -612,35 +641,61 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
           return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
         }
 
-        let freedBytes = 0;
-        const blobKeysToDelete: string[] = [];
-        for (const row of targetRows) {
-          if (row.type === "FILE") {
-            freedBytes += row.size;
-          }
-          if (row.storageKey) blobKeysToDelete.push(row.storageKey);
-          if (row.thumbnailKey) blobKeysToDelete.push(row.thumbnailKey);
-        }
+        const summary = summarizePermanentDeletion(targetRows);
 
         tx.delete(nodesSqlite)
           .where(and(eq(nodesSqlite.ownerId, params.ownerId), or(...pathPredicates)))
           .run();
 
-        if (freedBytes > 0) {
+        if (summary.freedBytes > 0) {
           tx.update(usersSqlite)
             .set({
-              storageUsed: sql`CASE WHEN ${usersSqlite.storageUsed} > ${freedBytes} THEN ${usersSqlite.storageUsed} - ${freedBytes} ELSE 0 END`,
+              storageUsed: sql`CASE WHEN ${usersSqlite.storageUsed} > ${summary.freedBytes} THEN ${usersSqlite.storageUsed} - ${summary.freedBytes} ELSE 0 END`,
               updatedAt: now,
             })
             .where(eq(usersSqlite.id, params.ownerId))
             .run();
         }
 
-        return {
-          deletedCount: targetRows.length,
-          freedBytes,
-          blobKeysToDelete,
-        };
+        return summary;
+      });
+    },
+
+    async permanentlyDeleteAllTrashed(ownerId, now = Date.now()) {
+      return db.transaction((tx): PermanentDeleteOutcome => {
+        const targetRows = tx
+          .select({
+            id: nodesSqlite.id,
+            type: nodesSqlite.type,
+            size: nodesSqlite.size,
+            storageKey: nodesSqlite.storageKey,
+            thumbnailKey: nodesSqlite.thumbnailKey,
+          })
+          .from(nodesSqlite)
+          .where(and(eq(nodesSqlite.ownerId, ownerId), isNotNull(nodesSqlite.deletedAt)))
+          .all();
+
+        if (targetRows.length === 0) {
+          return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
+        }
+
+        const summary = summarizePermanentDeletion(targetRows);
+
+        tx.delete(nodesSqlite)
+          .where(and(eq(nodesSqlite.ownerId, ownerId), isNotNull(nodesSqlite.deletedAt)))
+          .run();
+
+        if (summary.freedBytes > 0) {
+          tx.update(usersSqlite)
+            .set({
+              storageUsed: sql`CASE WHEN ${usersSqlite.storageUsed} > ${summary.freedBytes} THEN ${usersSqlite.storageUsed} - ${summary.freedBytes} ELSE 0 END`,
+              updatedAt: now,
+            })
+            .where(eq(usersSqlite.id, ownerId))
+            .run();
+        }
+
+        return summary;
       });
     },
 
@@ -721,17 +776,17 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         .from(nodesPg)
         .where(and(eq(nodesPg.id, nodeId), eq(nodesPg.ownerId, ownerId)))
         .limit(1);
-      return row ?? null;
+      return row ? mapPgNodeRow(row) : null;
     },
 
     async findById(nodeId) {
       const [row] = await db.select().from(nodesPg).where(eq(nodesPg.id, nodeId)).limit(1);
-      return row ?? null;
+      return row ? mapPgNodeRow(row) : null;
     },
 
     async listChildrenForShare(ownerId, parentId) {
       const typeRankExpr = sql<number>`CASE WHEN ${nodesPg.type} = 'FOLDER' THEN 0 ELSE 1 END`;
-      return db
+      const rows = await db
         .select()
         .from(nodesPg)
         .where(
@@ -742,14 +797,16 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           ),
         )
         .orderBy(sql`${typeRankExpr} ASC`, sql`LOWER(${nodesPg.name}) ASC`, asc(nodesPg.id));
+      return rows.map(mapPgNodeRow);
     },
 
     async findManyByIdsForOwner(ownerId, nodeIds) {
       if (nodeIds.length === 0) return [];
-      return db
+      const rows = await db
         .select()
         .from(nodesPg)
         .where(and(eq(nodesPg.ownerId, ownerId), inArray(nodesPg.id, [...nodeIds])));
+      return rows.map(mapPgNodeRow);
     },
 
     async getBreadcrumbs(ownerId, folderPath) {
@@ -792,15 +849,19 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
       const cursor = decodeCursor(params.cursor);
       if (cursor) {
         const cmpOp = params.sortDir === "asc" ? sql`>` : sql`<`;
+        const numericVal = Number(cursor.v);
+        const safeEpochMs = Number.isFinite(numericVal) ? numericVal : 0;
         const cursorValSql =
           params.sortBy === "name"
             ? sql`CAST(${String(cursor.v)} AS TEXT)`
-            : sql`CAST(${Number(cursor.v)} AS BIGINT)`;
+            : params.sortBy === "size"
+              ? sql`CAST(${safeEpochMs} AS BIGINT)`
+              : sql`CAST(${new Date(safeEpochMs).toISOString()} AS TIMESTAMPTZ)`;
         conditions.push(
           sql`(
             (${typeRankExpr} > CAST(${cursor.r} AS INTEGER))
             OR (${typeRankExpr} = CAST(${cursor.r} AS INTEGER) AND ${sortExpr} ${cmpOp} ${cursorValSql})
-            OR (${typeRankExpr} = CAST(${cursor.r} AS INTEGER) AND ${sortExpr} = ${cursorValSql} AND ${nodesPg.id} > CAST(${cursor.i} AS TEXT))
+            OR (${typeRankExpr} = CAST(${cursor.r} AS INTEGER) AND ${sortExpr} = ${cursorValSql} AND ${nodesPg.id} > CAST(${cursor.i} AS UUID))
           )`,
         );
       }
@@ -815,7 +876,8 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         .limit(params.limit + 1);
 
       const hasMore = fetched.length > params.limit;
-      const items = hasMore ? fetched.slice(0, params.limit) : fetched;
+      const sliced = hasMore ? fetched.slice(0, params.limit) : fetched;
+      const items = sliced.map(mapPgNodeRow);
       return {
         items,
         nextCursor: buildNextCursor(items[items.length - 1], hasMore, params.sortBy),
@@ -834,12 +896,13 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         conditions.push(eq(nodesPg.type, params.type));
       }
       const typeRankExpr = sql<number>`CASE WHEN ${nodesPg.type} = 'FOLDER' THEN 0 ELSE 1 END`;
-      return db
+      const rows = await db
         .select()
         .from(nodesPg)
         .where(and(...conditions))
         .orderBy(sql`${typeRankExpr} ASC`, sql`LOWER(${nodesPg.name}) ASC`, asc(nodesPg.id))
         .limit(params.limit);
+      return rows.map(mapPgNodeRow);
     },
 
     async hasActiveSiblingConflict(params) {
@@ -879,18 +942,19 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           checksumSha256: null,
           isStarred: input.isStarred ?? false,
           deletedAt: null,
-          createdAt: now,
-          updatedAt: input.updatedAt ?? now,
+          createdAt: toPgDate(now),
+          updatedAt: toPgDate(input.updatedAt ?? now),
         })
         .returning();
       if (!created) {
         throw new Error("Failed to insert folder node.");
       }
-      return created;
+      return mapPgNodeRow(created);
     },
 
     async insertFileNodeWithQuota(input) {
       const now = input.createdAt ?? Date.now();
+      const nowDate = toPgDate(now);
       const fileSize = input.size ?? 0;
 
       return db.transaction(async (tx): Promise<InsertFileNodeOutcome> => {
@@ -919,7 +983,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
             .update(usersPg)
             .set({
               storageUsed: sql`${usersPg.storageUsed} + CAST(${fileSize} AS BIGINT)`,
-              updatedAt: now,
+              updatedAt: nowDate,
             })
             .where(
               and(
@@ -951,15 +1015,15 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
             checksumSha256: input.checksumSha256 ?? null,
             isStarred: input.isStarred ?? false,
             deletedAt: null,
-            createdAt: now,
-            updatedAt: input.updatedAt ?? now,
+            createdAt: nowDate,
+            updatedAt: toPgDate(input.updatedAt ?? now),
           })
           .returning();
 
         if (!created) {
           throw new Error("Failed to insert file node.");
         }
-        return { ok: true, node: created };
+        return { ok: true, node: mapPgNodeRow(created) };
       });
     },
 
@@ -967,7 +1031,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
       const now = params.now ?? Date.now();
       const [updated] = await db
         .update(nodesPg)
-        .set({ name: params.newName, updatedAt: now })
+        .set({ name: params.newName, updatedAt: toPgDate(now) })
         .where(
           and(
             eq(nodesPg.id, params.nodeId),
@@ -976,14 +1040,14 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           ),
         )
         .returning();
-      return updated ?? null;
+      return updated ? mapPgNodeRow(updated) : null;
     },
 
     async setStarred(params) {
       const now = params.now ?? Date.now();
       const [updated] = await db
         .update(nodesPg)
-        .set({ isStarred: params.isStarred, updatedAt: now })
+        .set({ isStarred: params.isStarred, updatedAt: toPgDate(now) })
         .where(
           and(
             eq(nodesPg.id, params.nodeId),
@@ -992,18 +1056,18 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           ),
         )
         .returning();
-      return updated ?? null;
+      return updated ? mapPgNodeRow(updated) : null;
     },
 
     async moveSubtrees(params) {
       if (params.moves.length === 0) return;
-      const now = params.now ?? Date.now();
+      const nowDate = toPgDate(params.now ?? Date.now());
 
       await db.transaction(async (tx) => {
         for (const move of params.moves) {
           await tx
             .update(nodesPg)
-            .set({ parentId: move.newParentId, updatedAt: now })
+            .set({ parentId: move.newParentId, updatedAt: nowDate })
             .where(and(eq(nodesPg.id, move.nodeId), eq(nodesPg.ownerId, params.ownerId)));
 
           const oldLenPlusOne = move.oldPath.length + 1;
@@ -1012,7 +1076,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
             .update(nodesPg)
             .set({
               path: sql`CAST(${move.newPath} AS TEXT) || SUBSTR(${nodesPg.path}, CAST(${oldLenPlusOne} AS INTEGER))`,
-              updatedAt: now,
+              updatedAt: nowDate,
             })
             .where(
               and(
@@ -1027,13 +1091,13 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
     async trashSubtrees(params) {
       const roots = deduplicateRootPaths(params.rootPaths);
       if (roots.length === 0) return 0;
-      const now = params.now ?? Date.now();
+      const nowDate = toPgDate(params.now ?? Date.now());
       const pathPredicates = roots.map(
         (p) => sql`${nodesPg.path} LIKE ${`${escapeLikePattern(p)}%`} ESCAPE '\\'`,
       );
       const updated = await db
         .update(nodesPg)
-        .set({ deletedAt: now, updatedAt: now })
+        .set({ deletedAt: nowDate, updatedAt: nowDate })
         .where(
           and(
             eq(nodesPg.ownerId, params.ownerId),
@@ -1047,7 +1111,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
 
     async restoreSubtrees(params) {
       if (params.nodesToRestore.length === 0) return 0;
-      const now = params.now ?? Date.now();
+      const nowDate = toPgDate(params.now ?? Date.now());
 
       return db.transaction(async (tx): Promise<number> => {
         let restoredTotal = 0;
@@ -1070,7 +1134,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
 
             await tx
               .update(nodesPg)
-              .set({ parentId: null, updatedAt: now })
+              .set({ parentId: null, updatedAt: nowDate })
               .where(and(eq(nodesPg.id, node.id), eq(nodesPg.ownerId, params.ownerId)));
 
             const updated = await tx
@@ -1078,7 +1142,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
               .set({
                 deletedAt: null,
                 path: sql`CAST(${newRootPath} AS TEXT) || SUBSTR(${nodesPg.path}, CAST(${oldLenPlusOne} AS INTEGER))`,
-                updatedAt: now,
+                updatedAt: nowDate,
               })
               .where(
                 and(
@@ -1091,7 +1155,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           } else {
             const updated = await tx
               .update(nodesPg)
-              .set({ deletedAt: null, updatedAt: now })
+              .set({ deletedAt: null, updatedAt: nowDate })
               .where(
                 and(
                   eq(nodesPg.ownerId, params.ownerId),
@@ -1111,7 +1175,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
       if (roots.length === 0) {
         return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
       }
-      const now = params.now ?? Date.now();
+      const nowDate = toPgDate(params.now ?? Date.now());
 
       return db.transaction(async (tx): Promise<PermanentDeleteOutcome> => {
         const pathPredicates = roots.map(
@@ -1133,35 +1197,61 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
         }
 
-        let freedBytes = 0;
-        const blobKeysToDelete: string[] = [];
-        for (const row of targetRows) {
-          if (row.type === "FILE") {
-            freedBytes += row.size;
-          }
-          if (row.storageKey) blobKeysToDelete.push(row.storageKey);
-          if (row.thumbnailKey) blobKeysToDelete.push(row.thumbnailKey);
-        }
+        const summary = summarizePermanentDeletion(targetRows);
 
         await tx
           .delete(nodesPg)
           .where(and(eq(nodesPg.ownerId, params.ownerId), or(...pathPredicates)));
 
-        if (freedBytes > 0) {
+        if (summary.freedBytes > 0) {
           await tx
             .update(usersPg)
             .set({
-              storageUsed: sql`CASE WHEN ${usersPg.storageUsed} > CAST(${freedBytes} AS BIGINT) THEN ${usersPg.storageUsed} - CAST(${freedBytes} AS BIGINT) ELSE 0 END`,
-              updatedAt: now,
+              storageUsed: sql`CASE WHEN ${usersPg.storageUsed} > CAST(${summary.freedBytes} AS BIGINT) THEN ${usersPg.storageUsed} - CAST(${summary.freedBytes} AS BIGINT) ELSE 0 END`,
+              updatedAt: nowDate,
             })
             .where(eq(usersPg.id, params.ownerId));
         }
 
-        return {
-          deletedCount: targetRows.length,
-          freedBytes,
-          blobKeysToDelete,
-        };
+        return summary;
+      });
+    },
+
+    async permanentlyDeleteAllTrashed(ownerId, now = Date.now()) {
+      const nowDate = toPgDate(now);
+      return db.transaction(async (tx): Promise<PermanentDeleteOutcome> => {
+        const targetRows = await tx
+          .select({
+            id: nodesPg.id,
+            type: nodesPg.type,
+            size: nodesPg.size,
+            storageKey: nodesPg.storageKey,
+            thumbnailKey: nodesPg.thumbnailKey,
+          })
+          .from(nodesPg)
+          .where(and(eq(nodesPg.ownerId, ownerId), isNotNull(nodesPg.deletedAt)));
+
+        if (targetRows.length === 0) {
+          return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
+        }
+
+        const summary = summarizePermanentDeletion(targetRows);
+
+        await tx
+          .delete(nodesPg)
+          .where(and(eq(nodesPg.ownerId, ownerId), isNotNull(nodesPg.deletedAt)));
+
+        if (summary.freedBytes > 0) {
+          await tx
+            .update(usersPg)
+            .set({
+              storageUsed: sql`CASE WHEN ${usersPg.storageUsed} > CAST(${summary.freedBytes} AS BIGINT) THEN ${usersPg.storageUsed} - CAST(${summary.freedBytes} AS BIGINT) ELSE 0 END`,
+              updatedAt: nowDate,
+            })
+            .where(eq(usersPg.id, ownerId));
+        }
+
+        return summary;
       });
     },
 
@@ -1171,7 +1261,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
       const pathPredicates = roots.map(
         (p) => sql`${nodesPg.path} LIKE ${`${escapeLikePattern(p)}%`} ESCAPE '\\'`,
       );
-      return db
+      const rows = await db
         .select()
         .from(nodesPg)
         .where(
@@ -1182,6 +1272,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           ),
         )
         .orderBy(asc(nodesPg.path));
+      return rows.map(mapPgNodeRow);
     },
 
     async getAdminNodeStats() {
@@ -1198,10 +1289,10 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
     },
 
     async updateThumbnailState(params) {
-      const now = params.now ?? Date.now();
+      const nowDate = toPgDate(params.now ?? Date.now());
       const setClause: Partial<typeof nodesPg.$inferInsert> = {
         thumbnailStatus: params.thumbnailStatus,
-        updatedAt: now,
+        updatedAt: nowDate,
       };
       if (params.thumbnailKey !== undefined) {
         setClause.thumbnailKey = params.thumbnailKey;
@@ -1227,7 +1318,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           path: nodesPg.path,
         })
         .from(nodesPg)
-        .where(and(isNotNull(nodesPg.deletedAt), lte(nodesPg.deletedAt, cutoffMs)))
+        .where(and(isNotNull(nodesPg.deletedAt), lte(nodesPg.deletedAt, toPgDate(cutoffMs))))
         .orderBy(asc(nodesPg.deletedAt), asc(nodesPg.id))
         .limit(limit);
     },

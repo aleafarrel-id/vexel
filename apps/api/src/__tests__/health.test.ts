@@ -64,6 +64,10 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
 
     const healthRes = await rpc.api.health.$get();
     expect(healthRes.status).toBe(200);
+    expect(healthRes.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+    expect(healthRes.headers.get("permissions-policy")).toBe(
+      "camera=(), microphone=(), geolocation=()",
+    );
     if (healthRes.status === 200) {
       const healthJson = await healthRes.json();
       expect(healthJson).toEqual({
@@ -476,5 +480,125 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
     const svgLoc = new URL(svgRes.headers.get("location") ?? "");
     expect(svgLoc.origin).toBe("https://files.vexel.example");
     expect(svgLoc.searchParams.get("response-content-disposition")).toStartWith("attachment;");
+  });
+
+  it("supports profile update, self-service password rotation revoking other sessions, and emptying trash", async () => {
+    const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        name: "Original Name",
+        email: "user@vexel.local",
+        password: "initial-strong-password",
+      }),
+    });
+    expect(setupRes.status).toBe(201);
+    const primaryCookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+    // Log in from a second device
+    const login2Res = await app.request(`${APP_ORIGIN}/api/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        email: "user@vexel.local",
+        password: "initial-strong-password",
+      }),
+    });
+    expect(login2Res.status).toBe(200);
+    const secondaryCookie = extractCookiePair(login2Res.headers.get("set-cookie"));
+
+    // Update display name
+    const profileRes = await app.request(`${APP_ORIGIN}/api/auth/profile`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: primaryCookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ name: "Updated Display Name" }),
+    });
+    expect(profileRes.status).toBe(200);
+    expect(AuthUserEnvelopeSchema.parse(await profileRes.json()).user.name).toBe(
+      "Updated Display Name",
+    );
+
+    // Wrong current password rejected
+    const badPwdRes = await app.request(`${APP_ORIGIN}/api/auth/change-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: primaryCookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        currentPassword: "wrong-password",
+        newPassword: "rotated-strong-password",
+      }),
+    });
+    expect(badPwdRes.status).toBe(401);
+
+    // Valid password change preserves current session & revokes secondary session
+    const changePwdRes = await app.request(`${APP_ORIGIN}/api/auth/change-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: primaryCookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        currentPassword: "initial-strong-password",
+        newPassword: "rotated-strong-password",
+      }),
+    });
+    expect(changePwdRes.status).toBe(200);
+
+    expect(
+      (await app.request(`${APP_ORIGIN}/api/auth/me`, { headers: { Cookie: primaryCookie } }))
+        .status,
+    ).toBe(200);
+    expect(
+      (await app.request(`${APP_ORIGIN}/api/auth/me`, { headers: { Cookie: secondaryCookie } }))
+        .status,
+    ).toBe(401);
+
+    // Empty Trash permanently deletes trashed blobs and leaves active files untouched
+    const me = AuthUserEnvelopeSchema.parse(
+      await (
+        await app.request(`${APP_ORIGIN}/api/auth/me`, { headers: { Cookie: primaryCookie } })
+      ).json(),
+    ).user;
+
+    const keepId = Bun.randomUUIDv7();
+    const trashId = Bun.randomUUIDv7();
+    for (const [id, name, content] of [
+      [keepId, "keep.txt", "ACTIVE"],
+      [trashId, "discard.txt", "TRASH_BYTES"],
+    ] as const) {
+      const data = new TextEncoder().encode(content);
+      await storage.putStream({
+        key: `blobs/${id}`,
+        stream: new ReadableStream({
+          start(c) {
+            c.enqueue(data);
+            c.close();
+          },
+        }),
+      });
+      await db.repos.nodes.insertFileNodeWithQuota({
+        id,
+        ownerId: me.id,
+        parentId: null,
+        type: "FILE",
+        name,
+        path: `/${id}/`,
+        size: data.byteLength,
+        storageKey: `blobs/${id}`,
+      });
+    }
+
+    const trashRes = await app.request(`${APP_ORIGIN}/api/nodes/trash`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: primaryCookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ nodeIds: [trashId] }),
+    });
+    expect(trashRes.status).toBe(200);
+
+    const emptyRes = await app.request(`${APP_ORIGIN}/api/nodes/trash/empty`, {
+      method: "DELETE",
+      headers: { Cookie: primaryCookie, Origin: APP_ORIGIN },
+    });
+    expect(emptyRes.status).toBe(200);
+    expect(await emptyRes.json()).toEqual({ deletedCount: 1, freedBytes: 11 });
+    expect(await storage.stat(`blobs/${trashId}`)).toBeNull();
+    expect(await storage.stat(`blobs/${keepId}`)).not.toBeNull();
+    expect((await db.repos.users.findById(me.id))?.storageUsed).toBe(6);
   });
 });

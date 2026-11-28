@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type {
+  BreadcrumbItem,
   CreateShareRequest,
   NodeDto,
   ShareDto,
@@ -12,7 +13,7 @@ import type { NodeRow, ShareRow } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
 import type { StorageAdapter } from "../storage/adapter";
 import type { StreamContentOutcome } from "./node.service";
-import { parseHttpByteRange, toNodeDto } from "./node.service";
+import { buildArchiveZipStream, parseHttpByteRange, toNodeDto } from "./node.service";
 
 // ---------------------------------------------------------------------------
 // Share unlock cookie helpers
@@ -369,7 +370,9 @@ export class ShareService {
   async listShareNodes(
     ctx: ShareAccessContext,
     parentId: string | null,
-  ): Promise<{ items: NodeDto[] }> {
+  ): Promise<{ items: NodeDto[]; breadcrumbs: BreadcrumbItem[] }> {
+    const rootBreadcrumb: BreadcrumbItem = { id: ctx.rootNode.id, name: ctx.rootNode.name };
+
     if (ctx.rootNode.type === "FILE") {
       if (parentId !== null && parentId !== ctx.rootNode.id) {
         throw new AppError(
@@ -378,10 +381,11 @@ export class ShareService {
           "The requested item is outside the shared scope.",
         );
       }
-      return { items: [toNodeDto(ctx.rootNode)] };
+      return { items: [toNodeDto(ctx.rootNode)], breadcrumbs: [rootBreadcrumb] };
     }
 
     const resolvedParentId = parentId ?? ctx.rootNode.id;
+    let breadcrumbs: BreadcrumbItem[] = [rootBreadcrumb];
 
     if (resolvedParentId !== ctx.rootNode.id) {
       const parentNode = await this.repos.nodes.findById(resolvedParentId);
@@ -396,13 +400,69 @@ export class ShareService {
       if (parentNode.type !== "FOLDER") {
         throw new AppError("NODE_NOT_FOUND", 404, "Folder not found.");
       }
+
+      // Slice breadcrumbs strictly from rootSharedNode downward so ancestors above the share never leak
+      const fullBreadcrumbs = await this.repos.nodes.getBreadcrumbs(
+        ctx.rootNode.ownerId,
+        parentNode.path,
+      );
+      const rootIndex = fullBreadcrumbs.findIndex((b) => b.id === ctx.rootNode.id);
+      breadcrumbs = rootIndex >= 0 ? fullBreadcrumbs.slice(rootIndex) : [rootBreadcrumb];
     }
 
     const items = await this.repos.nodes.listChildrenForShare(
       ctx.rootNode.ownerId,
       resolvedParentId,
     );
-    return { items: items.map(toNodeDto) };
+    return { items: items.map(toNodeDto), breadcrumbs };
+  }
+
+  async createShareArchiveZipStream(
+    ctx: ShareAccessContext,
+    nodeIds?: readonly string[] | undefined,
+  ): Promise<{ stream: ReadableStream<Uint8Array>; archiveFileName: string }> {
+    if (!ctx.share.allowDownload) {
+      throw new AppError("FORBIDDEN", 403, "Downloading is not allowed for this share link.");
+    }
+
+    let selectedRoots: NodeRow[];
+    if (!nodeIds || nodeIds.length === 0) {
+      selectedRoots = [ctx.rootNode];
+    } else {
+      const uniqueIds = [...new Set(nodeIds)];
+      const found = await this.repos.nodes.findManyByIdsForOwner(ctx.rootNode.ownerId, uniqueIds);
+      if (found.length !== uniqueIds.length) {
+        throw new AppError(
+          "NODE_OUT_OF_SHARE_SCOPE",
+          403,
+          "One or more requested items are outside the shared scope.",
+        );
+      }
+      for (const node of found) {
+        this.assertWithinScope({ targetNode: node, rootNode: ctx.rootNode, operation: "read" });
+      }
+      selectedRoots = found;
+    }
+
+    const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
+    if (!allowed) {
+      throw new AppError(
+        "SHARE_DOWNLOAD_LIMIT_REACHED",
+        410,
+        "This share link has reached its download limit.",
+      );
+    }
+
+    const allSubtreeNodes = await this.repos.nodes.listActiveSubtreeNodes({
+      ownerId: ctx.rootNode.ownerId,
+      rootPaths: selectedRoots.map((n) => n.path),
+    });
+
+    return buildArchiveZipStream({
+      storage: this.storage,
+      selectedRoots,
+      allSubtreeNodes,
+    });
   }
 
   async streamShareFile(

@@ -94,6 +94,11 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
       const result = await deps.nodeService.permanentlyDeleteNodes(user.id, nodeIds);
       return c.json(result, 200);
     })
+    .delete("/trash/empty", async (c) => {
+      const user = c.get("user");
+      const result = await deps.nodeService.emptyTrash(user.id);
+      return c.json(result, 200);
+    })
     .get(
       "/:id/content",
       zValidator("param", NodeIdParamSchema, zodHook),

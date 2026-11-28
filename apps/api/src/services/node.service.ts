@@ -102,6 +102,108 @@ function isCompressibleMime(mimeType: string | null): boolean {
   );
 }
 
+/**
+ * Streams an on-the-fly ZIP archive from a pre-validated list of root nodes and
+ * their active subtree descendants without buffering full files in memory.
+ */
+export function buildArchiveZipStream(params: {
+  readonly storage: StorageAdapter;
+  readonly selectedRoots: readonly NodeRow[];
+  readonly allSubtreeNodes: readonly NodeRow[];
+}): { stream: ReadableStream<Uint8Array>; archiveFileName: string } {
+  const { storage, selectedRoots, allSubtreeNodes } = params;
+  const byId = new Map(allSubtreeNodes.map((n) => [n.id, n]));
+  const selectedSet = new Set(selectedRoots.map((n) => n.id));
+
+  // Resolve each node's relative archive path from the highest selected ancestor
+  const resolveArchiveEntryPath = (node: NodeRow): string => {
+    const segments = node.path.split("/").filter((s) => s.length > 0);
+    let startIdx = 0;
+    for (let i = 0; i < segments.length; i += 1) {
+      const segId = segments[i];
+      if (segId && selectedSet.has(segId)) {
+        startIdx = i;
+        break;
+      }
+    }
+    const names = segments.slice(startIdx).map((id) => byId.get(id)?.name ?? id);
+    return names.join("/");
+  };
+
+  const fileEntries = allSubtreeNodes.filter(
+    (n): n is NodeRow & { storageKey: string } => n.type === "FILE" && n.storageKey !== null,
+  );
+
+  const archiveFileName =
+    selectedRoots.length === 1 && selectedRoots[0]
+      ? `${selectedRoots[0].name}.zip`
+      : "vexel-archive.zip";
+
+  const stream = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      let streamAborted = false;
+      const zip = new Zip((err, chunk, final) => {
+        if (err) {
+          streamAborted = true;
+          controller.error(err);
+          return;
+        }
+        if (chunk.byteLength > 0) {
+          controller.enqueue(chunk);
+        }
+        if (final) {
+          controller.close();
+        }
+      });
+
+      try {
+        const usedEntryNames = new Set<string>();
+
+        for (const fileNode of fileEntries) {
+          if (streamAborted) break;
+
+          let entryPath = resolveArchiveEntryPath(fileNode);
+          if (usedEntryNames.has(entryPath)) {
+            entryPath = `${fileNode.id.slice(-6)}_${entryPath}`;
+          }
+          usedEntryNames.add(entryPath);
+
+          const zipEntry = isCompressibleMime(fileNode.mimeType)
+            ? new ZipDeflate(entryPath, { level: 6 })
+            : new ZipPassThrough(entryPath);
+
+          zip.add(zipEntry);
+
+          const { stream: fileStream } = await storage.getStream({
+            key: fileNode.storageKey,
+          });
+          const reader = fileStream.getReader();
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) {
+                zipEntry.push(new Uint8Array(0), true);
+                break;
+              }
+              if (value && value.byteLength > 0) {
+                zipEntry.push(value, false);
+              }
+            }
+          } finally {
+            reader.releaseLock();
+          }
+        }
+
+        zip.end();
+      } catch (err) {
+        controller.error(err);
+      }
+    },
+  });
+
+  return { stream, archiveFileName };
+}
+
 export type StreamContentOutcome =
   | {
       readonly kind: "stream";
@@ -407,6 +509,19 @@ export class NodeService {
     };
   }
 
+  public async emptyTrash(ownerId: string): Promise<{ deletedCount: number; freedBytes: number }> {
+    const outcome = await this.repos.nodes.permanentlyDeleteAllTrashed(ownerId);
+
+    if (outcome.blobKeysToDelete.length > 0) {
+      await this.storage.deleteMany(outcome.blobKeysToDelete);
+    }
+
+    return {
+      deletedCount: outcome.deletedCount,
+      freedBytes: outcome.freedBytes,
+    };
+  }
+
   public async streamFileContent(params: {
     ownerId: string;
     nodeId: string;
@@ -556,97 +671,10 @@ export class NodeService {
       rootPaths: selectedRoots.map((n) => n.path),
     });
 
-    const byId = new Map(allSubtreeNodes.map((n) => [n.id, n]));
-    const selectedSet = new Set(selectedRoots.map((n) => n.id));
-
-    // Resolve each node's relative archive path from the highest selected ancestor
-    const resolveArchiveEntryPath = (node: NodeRow): string => {
-      const segments = node.path.split("/").filter((s) => s.length > 0);
-      let startIdx = 0;
-      for (let i = 0; i < segments.length; i += 1) {
-        const segId = segments[i];
-        if (segId && selectedSet.has(segId)) {
-          startIdx = i;
-          break;
-        }
-      }
-      const names = segments.slice(startIdx).map((id) => byId.get(id)?.name ?? id);
-      return names.join("/");
-    };
-
-    const fileEntries = allSubtreeNodes.filter(
-      (n): n is NodeRow & { storageKey: string } => n.type === "FILE" && n.storageKey !== null,
-    );
-
-    const archiveFileName =
-      selectedRoots.length === 1 && selectedRoots[0]
-        ? `${selectedRoots[0].name}.zip`
-        : "vexel-archive.zip";
-
-    const storage = this.storage;
-
-    const stream = new ReadableStream<Uint8Array>({
-      async start(controller) {
-        let streamAborted = false;
-        const zip = new Zip((err, chunk, final) => {
-          if (err) {
-            streamAborted = true;
-            controller.error(err);
-            return;
-          }
-          if (chunk.byteLength > 0) {
-            controller.enqueue(chunk);
-          }
-          if (final) {
-            controller.close();
-          }
-        });
-
-        try {
-          const usedEntryNames = new Set<string>();
-
-          for (const fileNode of fileEntries) {
-            if (streamAborted) break;
-
-            let entryPath = resolveArchiveEntryPath(fileNode);
-            if (usedEntryNames.has(entryPath)) {
-              entryPath = `${fileNode.id.slice(-6)}_${entryPath}`;
-            }
-            usedEntryNames.add(entryPath);
-
-            const zipEntry = isCompressibleMime(fileNode.mimeType)
-              ? new ZipDeflate(entryPath, { level: 6 })
-              : new ZipPassThrough(entryPath);
-
-            zip.add(zipEntry);
-
-            const { stream: fileStream } = await storage.getStream({
-              key: fileNode.storageKey,
-            });
-            const reader = fileStream.getReader();
-            try {
-              while (true) {
-                const { done, value } = await reader.read();
-                if (done) {
-                  zipEntry.push(new Uint8Array(0), true);
-                  break;
-                }
-                if (value && value.byteLength > 0) {
-                  zipEntry.push(value, false);
-                }
-              }
-            } finally {
-              reader.releaseLock();
-            }
-          }
-
-          zip.end();
-        } catch (err) {
-          controller.error(err);
-        }
-      },
+    return buildArchiveZipStream({
+      storage: this.storage,
+      selectedRoots,
+      allSubtreeNodes,
     });
-
-    return { stream, archiveFileName };
   }
 }

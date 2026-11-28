@@ -5,6 +5,7 @@ import { uploadSessionsPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
 import { uploadSessionsSqlite } from "../schema/sqlite";
 import type { UploadSessionRow } from "../schema/types";
+import { mapPgUploadSessionRow, toPgDate } from "./pg-mappers";
 
 export const UPLOAD_SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 
@@ -30,33 +31,17 @@ export interface CreateUploadSessionInput {
 export interface FindUploadSessionScopedParams {
   readonly id: string;
   readonly ownerId: string;
-  /**
-   * - `string`: must match that exact `share_id` (guest share uploads).
-   * - `null`: must have `share_id IS NULL` (private drive owner uploads).
-   * - `undefined`: matches any `share_id` belonging to `ownerId`.
-   */
   readonly shareId?: string | null | undefined;
 }
 
 export interface UploadSessionRepository {
-  /** Find an ACTIVE non-expired session by its ID. */
   findActive(id: string): Promise<UploadSessionRow | null>;
-  /** Find an ACTIVE non-expired session by ID, verifying ownerId (anti-IDOR). */
   findActiveForOwner(id: string, ownerId: string): Promise<UploadSessionRow | null>;
-  /**
-   * Find a session scoped to owner + optional shareId regardless of expiry/status,
-   * allowing callers to distinguish `404 UPLOAD_SESSION_NOT_FOUND` vs `410 UPLOAD_SESSION_EXPIRED`.
-   */
   findByIdScoped(params: FindUploadSessionScopedParams): Promise<UploadSessionRow | null>;
-  /** Create a new ACTIVE upload session, expiring after 24 h by default. */
   create(input: CreateUploadSessionInput): Promise<UploadSessionRow>;
-  /** Persist newly uploaded part metadata into `uploaded_parts_json`. */
   appendPart(id: string, partJson: string): Promise<void>;
-  /** Atomically transition an ACTIVE session to COMPLETED. Returns false if not ACTIVE. */
   markCompleted(id: string): Promise<boolean>;
-  /** Mark session ABORTED. */
   markAborted(id: string): Promise<void>;
-  /** Garbage-collect ACTIVE sessions whose `expires_at` has passed. Returns deleted rows. */
   purgeExpired(now?: number): Promise<UploadSessionRow[]>;
 }
 
@@ -190,12 +175,10 @@ export function createSqliteUploadSessionRepository(
 }
 
 // ---------------------------------------------------------------------------
-// PostgreSQL implementation
+// PostgreSQL implementation (native uuid, timestamptz, jsonb)
 // ---------------------------------------------------------------------------
 
 export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessionRepository {
-  const now = () => Date.now();
-
   return {
     async findActive(id) {
       const rows = await db
@@ -205,11 +188,11 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
           and(
             eq(uploadSessionsPg.id, id),
             eq(uploadSessionsPg.status, "ACTIVE"),
-            gt(uploadSessionsPg.expiresAt, now()),
+            gt(uploadSessionsPg.expiresAt, new Date()),
           ),
         )
         .limit(1);
-      return rows[0] ?? null;
+      return rows[0] ? mapPgUploadSessionRow(rows[0]) : null;
     },
 
     async findActiveForOwner(id, ownerId) {
@@ -221,11 +204,11 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
             eq(uploadSessionsPg.id, id),
             eq(uploadSessionsPg.ownerId, ownerId),
             eq(uploadSessionsPg.status, "ACTIVE"),
-            gt(uploadSessionsPg.expiresAt, now()),
+            gt(uploadSessionsPg.expiresAt, new Date()),
           ),
         )
         .limit(1);
-      return rows[0] ?? null;
+      return rows[0] ? mapPgUploadSessionRow(rows[0]) : null;
     },
 
     async findByIdScoped(params) {
@@ -245,13 +228,13 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
         .from(uploadSessionsPg)
         .where(and(...conditions))
         .limit(1);
-      return rows[0] ?? null;
+      return rows[0] ? mapPgUploadSessionRow(rows[0]) : null;
     },
 
     async create(input) {
       const id = Bun.randomUUIDv7();
-      const createdAt = now();
-      const expiresAt = input.expiresAt ?? createdAt + UPLOAD_SESSION_TTL_MS;
+      const createdAtMs = Date.now();
+      const expiresAtMs = input.expiresAt ?? createdAtMs + UPLOAD_SESSION_TTL_MS;
       const rows = await db
         .insert(uploadSessionsPg)
         .values({
@@ -264,24 +247,25 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
           totalSize: input.totalSize,
           chunkSize: input.chunkSize,
           totalParts: input.totalParts,
-          uploadedPartsJson: "[]",
+          uploadedParts: [],
           storageKey: input.storageKey,
           providerUploadId: input.providerUploadId,
           status: "ACTIVE",
-          expiresAt,
-          createdAt,
+          expiresAt: toPgDate(expiresAtMs),
+          createdAt: toPgDate(createdAtMs),
         })
         .returning();
       const row = rows[0];
       if (!row) throw new Error("Failed to insert upload_session row.");
-      return row;
+      return mapPgUploadSessionRow(row);
     },
 
     async appendPart(id, partJson) {
+      // Native JSONB array append — zero text casting overhead
       await db
         .update(uploadSessionsPg)
         .set({
-          uploadedPartsJson: sql`(${uploadSessionsPg.uploadedPartsJson}::jsonb || ${partJson}::jsonb)::text`,
+          uploadedParts: sql`${uploadSessionsPg.uploadedParts} || ${partJson}::jsonb`,
         })
         .where(eq(uploadSessionsPg.id, id));
     },
@@ -302,11 +286,12 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
     },
 
     async purgeExpired(nowMs) {
-      const cutoff = nowMs ?? now();
-      return db
+      const cutoff = toPgDate(nowMs ?? Date.now());
+      const rows = await db
         .delete(uploadSessionsPg)
         .where(and(eq(uploadSessionsPg.status, "ACTIVE"), lt(uploadSessionsPg.expiresAt, cutoff)))
         .returning();
+      return rows.map(mapPgUploadSessionRow);
     },
   };
 }

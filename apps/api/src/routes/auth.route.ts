@@ -1,8 +1,10 @@
 import { zValidator } from "@hono/zod-validator";
 import {
+  ChangePasswordRequestSchema,
   LoginRequestSchema,
   RegisterRequestSchema,
   ResetPasswordRequestSchema,
+  UpdateProfileRequestSchema,
 } from "@vexel/shared";
 import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
@@ -81,6 +83,33 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
       const user = c.get("user");
       return c.json({ user: toPublicUser(user) }, 200);
     })
+    .patch(
+      "/profile",
+      requireAuth,
+      zValidator("json", UpdateProfileRequestSchema, zodHook),
+      async (c) => {
+        const user = c.get("user");
+        const input = c.req.valid("json");
+        const updated = await deps.authService.updateProfile(user.id, input);
+        return c.json({ user: updated }, 200);
+      },
+    )
+    .post(
+      "/change-password",
+      requireAuth,
+      zValidator("json", ChangePasswordRequestSchema, zodHook),
+      async (c) => {
+        const user = c.get("user");
+        const session = c.get("session");
+        const input = c.req.valid("json");
+        await deps.authService.changePassword({
+          userId: user.id,
+          currentSessionId: session.id,
+          input,
+        });
+        return c.json({ ok: true as const }, 200);
+      },
+    )
     .post(
       "/reset-password",
       resetRateLimit,

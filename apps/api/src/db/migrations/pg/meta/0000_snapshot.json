@@ -1,5 +1,5 @@
 {
-  "id": "952a823f-cbd5-4353-bc42-ebc13246405a",
+  "id": "0458ea88-0154-49b0-9a6f-73276eeb3622",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -10,7 +10,7 @@
       "columns": {
         "id": {
           "name": "id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": true,
           "notNull": true
         },
@@ -28,13 +28,13 @@
         },
         "target_user_id": {
           "name": "target_user_id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
         "created_by": {
           "name": "created_by",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
@@ -54,13 +54,13 @@
         },
         "expires_at": {
           "name": "expires_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
         "created_at": {
           "name": "created_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         }
@@ -135,8 +135,17 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
+      "checkConstraints": {
+        "chk_invites_type": {
+          "name": "chk_invites_type",
+          "value": "\"invites\".\"type\" IN ('REGISTRATION_INVITE', 'PASSWORD_RESET')"
+        },
+        "chk_invites_uses": {
+          "name": "chk_invites_uses",
+          "value": "\"invites\".\"max_uses\" > 0 AND \"invites\".\"used_count\" >= 0"
+        }
+      },
+      "isRLSEnabled": true
     },
     "public.nodes": {
       "name": "nodes",
@@ -144,19 +153,19 @@
       "columns": {
         "id": {
           "name": "id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": true,
           "notNull": true
         },
         "owner_id": {
           "name": "owner_id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
         "parent_id": {
           "name": "parent_id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
@@ -225,19 +234,19 @@
         },
         "deleted_at": {
           "name": "deleted_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
         "created_at": {
           "name": "created_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
         "updated_at": {
           "name": "updated_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         }
@@ -291,6 +300,28 @@
           "method": "btree",
           "with": {}
         },
+        "idx_nodes_owner_path_pattern": {
+          "name": "idx_nodes_owner_path_pattern",
+          "columns": [
+            {
+              "expression": "owner_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "path",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last",
+              "opclass": "text_pattern_ops"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "idx_nodes_owner_name": {
           "name": "idx_nodes_owner_name",
           "columns": [
@@ -327,6 +358,22 @@
           "method": "btree",
           "with": {}
         },
+        "idx_nodes_owner_starred": {
+          "name": "idx_nodes_owner_starred",
+          "columns": [
+            {
+              "expression": "owner_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"nodes\".\"is_starred\" = true AND \"nodes\".\"deleted_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
         "idx_nodes_deleted_at": {
           "name": "idx_nodes_deleted_at",
           "columns": [
@@ -338,6 +385,7 @@
             }
           ],
           "isUnique": false,
+          "where": "\"nodes\".\"deleted_at\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -366,8 +414,21 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
+      "checkConstraints": {
+        "chk_nodes_type": {
+          "name": "chk_nodes_type",
+          "value": "\"nodes\".\"type\" IN ('FILE', 'FOLDER')"
+        },
+        "chk_nodes_size": {
+          "name": "chk_nodes_size",
+          "value": "\"nodes\".\"size\" >= 0"
+        },
+        "chk_nodes_thumbnail_status": {
+          "name": "chk_nodes_thumbnail_status",
+          "value": "\"nodes\".\"thumbnail_status\" IN ('NONE', 'PENDING', 'READY', 'FAILED')"
+        }
+      },
+      "isRLSEnabled": true
     },
     "public.sessions": {
       "name": "sessions",
@@ -375,13 +436,13 @@
       "columns": {
         "id": {
           "name": "id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": true,
           "notNull": true
         },
         "user_id": {
           "name": "user_id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
@@ -405,13 +466,13 @@
         },
         "expires_at": {
           "name": "expires_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
         "created_at": {
           "name": "created_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         }
@@ -478,7 +539,7 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
+      "isRLSEnabled": true
     },
     "public.shares": {
       "name": "shares",
@@ -486,7 +547,7 @@
       "columns": {
         "id": {
           "name": "id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": true,
           "notNull": true
         },
@@ -498,13 +559,13 @@
         },
         "node_id": {
           "name": "node_id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
         "created_by": {
           "name": "created_by",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
@@ -523,7 +584,7 @@
         },
         "expires_at": {
           "name": "expires_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
         },
@@ -549,7 +610,7 @@
         },
         "created_at": {
           "name": "created_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         }
@@ -624,8 +685,21 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
+      "checkConstraints": {
+        "chk_shares_permission": {
+          "name": "chk_shares_permission",
+          "value": "\"shares\".\"permission\" IN ('VIEWER', 'EDITOR')"
+        },
+        "chk_shares_download_count": {
+          "name": "chk_shares_download_count",
+          "value": "\"shares\".\"download_count\" >= 0"
+        },
+        "chk_shares_max_downloads": {
+          "name": "chk_shares_max_downloads",
+          "value": "\"shares\".\"max_downloads\" IS NULL OR \"shares\".\"max_downloads\" > 0"
+        }
+      },
+      "isRLSEnabled": true
     },
     "public.system_settings": {
       "name": "system_settings",
@@ -639,13 +713,13 @@
         },
         "value": {
           "name": "value",
-          "type": "text",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": true
         },
         "updated_at": {
           "name": "updated_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         }
@@ -656,7 +730,7 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
-      "isRLSEnabled": false
+      "isRLSEnabled": true
     },
     "public.upload_sessions": {
       "name": "upload_sessions",
@@ -664,25 +738,25 @@
       "columns": {
         "id": {
           "name": "id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": true,
           "notNull": true
         },
         "owner_id": {
           "name": "owner_id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
         "parent_id": {
           "name": "parent_id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
         "share_id": {
           "name": "share_id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
@@ -716,12 +790,12 @@
           "primaryKey": false,
           "notNull": true
         },
-        "uploaded_parts_json": {
-          "name": "uploaded_parts_json",
-          "type": "text",
+        "uploaded_parts": {
+          "name": "uploaded_parts",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": true,
-          "default": "'[]'"
+          "default": "'[]'::jsonb"
         },
         "storage_key": {
           "name": "storage_key",
@@ -744,13 +818,13 @@
         },
         "expires_at": {
           "name": "expires_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
         "created_at": {
           "name": "created_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         }
@@ -786,15 +860,9 @@
           "method": "btree",
           "with": {}
         },
-        "idx_upload_sessions_status_expires": {
-          "name": "idx_upload_sessions_status_expires",
+        "idx_upload_sessions_active_expires": {
+          "name": "idx_upload_sessions_active_expires",
           "columns": [
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
             {
               "expression": "expires_at",
               "isExpression": false,
@@ -803,6 +871,7 @@
             }
           ],
           "isUnique": false,
+          "where": "\"upload_sessions\".\"status\" = 'ACTIVE'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -818,6 +887,15 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
+        "upload_sessions_parent_id_nodes_id_fk": {
+          "name": "upload_sessions_parent_id_nodes_id_fk",
+          "tableFrom": "upload_sessions",
+          "tableTo": "nodes",
+          "columnsFrom": ["parent_id"],
+          "columnsTo": ["id"],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
         "upload_sessions_share_id_shares_id_fk": {
           "name": "upload_sessions_share_id_shares_id_fk",
           "tableFrom": "upload_sessions",
@@ -831,8 +909,17 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
+      "checkConstraints": {
+        "chk_upload_sessions_status": {
+          "name": "chk_upload_sessions_status",
+          "value": "\"upload_sessions\".\"status\" IN ('ACTIVE', 'COMPLETED', 'ABORTED')"
+        },
+        "chk_upload_sessions_dimensions": {
+          "name": "chk_upload_sessions_dimensions",
+          "value": "\"upload_sessions\".\"total_size\" > 0 AND \"upload_sessions\".\"chunk_size\" > 0 AND \"upload_sessions\".\"total_parts\" > 0"
+        }
+      },
+      "isRLSEnabled": true
     },
     "public.users": {
       "name": "users",
@@ -840,7 +927,7 @@
       "columns": {
         "id": {
           "name": "id",
-          "type": "text",
+          "type": "uuid",
           "primaryKey": true,
           "notNull": true
         },
@@ -891,13 +978,13 @@
         },
         "created_at": {
           "name": "created_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         },
         "updated_at": {
           "name": "updated_at",
-          "type": "bigint",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
         }
@@ -923,8 +1010,21 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
+      "checkConstraints": {
+        "chk_users_role": {
+          "name": "chk_users_role",
+          "value": "\"users\".\"role\" IN ('ADMIN', 'USER')"
+        },
+        "chk_users_storage_quota": {
+          "name": "chk_users_storage_quota",
+          "value": "\"users\".\"storage_quota\" >= -1"
+        },
+        "chk_users_storage_used": {
+          "name": "chk_users_storage_used",
+          "value": "\"users\".\"storage_used\" >= 0"
+        }
+      },
+      "isRLSEnabled": true
     }
   },
   "enums": {},

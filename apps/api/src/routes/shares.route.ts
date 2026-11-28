@@ -4,9 +4,11 @@ import {
   CreateShareFolderSchema,
   CreateShareSchema,
   RenameNodeRequestSchema,
+  ShareArchiveRequestSchema,
   UUID_V7_REGEX,
   UnlockShareSchema,
   UpdateShareSchema,
+  resolveContentDisposition,
 } from "@vexel/shared";
 import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
@@ -202,6 +204,42 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         return new Response(outcome.stream, {
           status: outcome.status,
           headers: outcome.headers,
+        });
+      },
+    )
+    // POST /api/s/:token/archive — stream ZIP archive of shared folder or selected descendants
+    .post(
+      "/:token/archive",
+      zValidator("param", TokenParamSchema, zodHook),
+      zValidator("json", ShareArchiveRequestSchema, zodHook),
+      async (c) => {
+        const { token } = c.req.valid("param");
+        const { nodeIds } = c.req.valid("json");
+        const ctx = await shareService.resolveShareAccess({
+          token,
+          requiredPermission: "VIEWER",
+          getUnlockCookie: (shareId) => getCookie(c, shareUnlockCookieName(shareId)),
+          checkDownloadLimit: true,
+        });
+        const { stream, archiveFileName } = await shareService.createShareArchiveZipStream(
+          ctx,
+          nodeIds,
+        );
+
+        const disposition = resolveContentDisposition({
+          mimeType: "application/zip",
+          fileName: archiveFileName,
+          forceDownload: true,
+        });
+
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/zip",
+            "Content-Disposition": disposition.contentDispositionHeader,
+            "Cache-Control": "private, no-store",
+            ...disposition.securityHeaders,
+          },
         });
       },
     )

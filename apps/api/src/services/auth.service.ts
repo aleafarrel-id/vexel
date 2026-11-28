@@ -1,11 +1,13 @@
 import { randomBytes } from "node:crypto";
 import type {
+  ChangePasswordRequest,
   LoginRequest,
   PublicUser,
   RegisterRequest,
   ResetPasswordRequest,
   SetupRequest,
   SystemStatus,
+  UpdateProfileRequest,
 } from "@vexel/shared";
 import type { Repositories } from "../db";
 import type { UserRow } from "../db/schema/types";
@@ -272,5 +274,34 @@ export class AuthService {
         "This password reset link is invalid or has already been used.",
       );
     }
+  }
+
+  public async updateProfile(userId: string, input: UpdateProfileRequest): Promise<PublicUser> {
+    const updated = await this.repos.users.updateProfileName(userId, input.name);
+    if (!updated) {
+      throw new AppError("UNAUTHORIZED", 401, "Account not found.");
+    }
+    return toPublicUser(updated);
+  }
+
+  public async changePassword(params: {
+    userId: string;
+    currentSessionId: string;
+    input: ChangePasswordRequest;
+  }): Promise<void> {
+    const user = await this.repos.users.findById(params.userId);
+    if (!user) {
+      throw new AppError("UNAUTHORIZED", 401, "Account not found.");
+    }
+    const valid = await Bun.password.verify(params.input.currentPassword, user.passwordHash);
+    if (!valid) {
+      throw new AppError("INVALID_CREDENTIALS", 401, "Current password is incorrect.");
+    }
+    const newPasswordHash = await Bun.password.hash(params.input.newPassword, ARGON2_OPTIONS);
+    await this.repos.users.updatePasswordAndRevokeOtherSessions({
+      userId: params.userId,
+      newPasswordHash,
+      keepSessionId: params.currentSessionId,
+    });
   }
 }
