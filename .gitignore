@@ -1,0 +1,22 @@
+# Agent
+.agents/
+.claude/
+apps/web/.agents/
+apps/web/.claude/
+skills-lock.json
+
+# Dependencies & Build Outputs
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Local Runtime Data & Secrets
+data/
+.env
+.env.*
+!.env.example
+
+# Testing & OS
+coverage/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,29 @@
+{
+  "name": "vexel",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Self-hosted & cloud-ready file workspace powered by Bun, Hono RPC, Drizzle ORM, and Astryx Design System.",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "bun run --cwd apps/api dev",
+    "dev:web": "bun run --cwd apps/web dev",
+    "build": "bun run --cwd packages/shared typecheck && bun run --cwd apps/web build",
+    "typecheck": "bun run --cwd packages/shared typecheck && bun run --cwd apps/api typecheck && bun run --cwd apps/web typecheck",
+    "lint": "biome check apps packages",
+    "lint:fix": "biome check --write apps packages",
+    "format": "biome format --write apps packages",
+    "test": "bun test packages/shared apps/api"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "1.9.4",
+    "@types/bun": "^1.2.4",
+    "typescript": "^5.8.2"
+  },
+  "engines": {
+    "bun": ">=1.2.0",
+    "node": ">=22.0.0"
+  }
+}
