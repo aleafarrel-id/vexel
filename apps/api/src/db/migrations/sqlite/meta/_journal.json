@@ -8,6 +8,13 @@
       "when": 1795852419939,
       "tag": "0000_flashy_slyde",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "6",
+      "when": 1795855509910,
+      "tag": "0001_sour_doomsday",
+      "breakpoints": true
     }
   ]
 }

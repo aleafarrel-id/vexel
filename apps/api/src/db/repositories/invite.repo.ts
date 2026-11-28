@@ -1,7 +1,7 @@
 import { and, eq, gt, lt, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { invitesPg, sessionsPg, usersPg } from "../schema/pg";
+import type { AnyPgDatabase } from "../schema/pg-client";
 import { invitesSqlite, sessionsSqlite, usersSqlite } from "../schema/sqlite";
 import type { InviteRow, NewInviteInput } from "../schema/types";
 
@@ -104,7 +104,7 @@ export function createSqliteInviteRepository(db: BunSQLiteDatabase): InviteRepos
   };
 }
 
-export function createPgInviteRepository(db: PostgresJsDatabase): InviteRepository {
+export function createPgInviteRepository(db: AnyPgDatabase): InviteRepository {
   return {
     async create(input) {
       const [created] = await db

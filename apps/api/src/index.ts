@@ -16,10 +16,16 @@ const db = await initializeDatabase(env);
 const storage = createStorageAdapter(env);
 const { app } = createApp({ env, db, storage, logger });
 
-// Single-container production static serving (Vite SPA build in ./public)
-const publicDir = resolve(process.cwd(), "public");
-if (existsSync(publicDir)) {
-  app.use("/*", serveStatic({ root: "./public" }));
+// Single-container production static serving (supports STATIC_DIR, ./public, or ./apps/web/dist)
+const candidateStaticDirs = [
+  ...(env.STATIC_DIR ? [resolve(env.STATIC_DIR)] : []),
+  resolve(process.cwd(), "public"),
+  resolve(process.cwd(), "apps", "web", "dist"),
+];
+const publicDir = candidateStaticDirs.find((dir) => existsSync(resolve(dir, "index.html")));
+
+if (publicDir) {
+  app.use("/*", serveStatic({ root: publicDir }));
   app.get("*", async (c, next) => {
     if (c.req.path.startsWith("/api/") || c.req.path === "/api") {
       return next();

@@ -1,7 +1,7 @@
 import { and, count, eq, gt, lt, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { invitesPg, sessionsPg, systemSettingsPg, usersPg } from "../schema/pg";
+import type { AnyPgDatabase } from "../schema/pg-client";
 import { invitesSqlite, sessionsSqlite, systemSettingsSqlite, usersSqlite } from "../schema/sqlite";
 import type { NewSessionInput, NewUserInput, SessionRow, UserRow } from "../schema/types";
 
@@ -239,7 +239,7 @@ export function createSqliteUserRepository(db: BunSQLiteDatabase): UserRepositor
   };
 }
 
-export function createPgUserRepository(db: PostgresJsDatabase): UserRepository {
+export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
   return {
     async countUsers() {
       const [row] = await db.select({ total: count() }).from(usersPg);
@@ -260,7 +260,7 @@ export function createPgUserRepository(db: PostgresJsDatabase): UserRepository {
     async createFirstAdminWithSession(params) {
       const now = Date.now();
       return db.transaction(async (tx): Promise<SetupFirstAdminOutcome> => {
-        await tx.execute(sql`LOCK TABLE ${usersPg} IN EXCLUSIVE MODE`);
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('vexel_first_run_setup'))`);
         const [existing] = await tx.select({ total: count() }).from(usersPg);
         if ((existing?.total ?? 0) > 0) {
           return { ok: false, reason: "SETUP_ALREADY_COMPLETED" };
@@ -402,13 +402,13 @@ export function createPgUserRepository(db: PostgresJsDatabase): UserRepository {
       const updated = await db
         .update(usersPg)
         .set({
-          storageUsed: sql`${usersPg.storageUsed} + ${deltaBytes}`,
+          storageUsed: sql`${usersPg.storageUsed} + CAST(${deltaBytes} AS BIGINT)`,
           updatedAt: now,
         })
         .where(
           and(
             eq(usersPg.id, userId),
-            sql`(${usersPg.storageQuota} = -1 OR ${usersPg.storageUsed} + ${deltaBytes} <= ${usersPg.storageQuota})`,
+            sql`(${usersPg.storageQuota} = -1 OR ${usersPg.storageUsed} + CAST(${deltaBytes} AS BIGINT) <= ${usersPg.storageQuota})`,
           ),
         )
         .returning({ id: usersPg.id });
@@ -421,7 +421,7 @@ export function createPgUserRepository(db: PostgresJsDatabase): UserRepository {
       await db
         .update(usersPg)
         .set({
-          storageUsed: sql`CASE WHEN ${usersPg.storageUsed} > ${deltaBytes} THEN ${usersPg.storageUsed} - ${deltaBytes} ELSE 0 END`,
+          storageUsed: sql`CASE WHEN ${usersPg.storageUsed} > CAST(${deltaBytes} AS BIGINT) THEN ${usersPg.storageUsed} - CAST(${deltaBytes} AS BIGINT) ELSE 0 END`,
           updatedAt: now,
         })
         .where(eq(usersPg.id, userId));

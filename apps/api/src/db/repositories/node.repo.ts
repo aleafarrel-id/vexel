@@ -1,9 +1,9 @@
 import type { BreadcrumbItem, NodeSortField, NodeType, SortDirection } from "@vexel/shared";
 import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { z } from "zod";
 import { nodesPg, usersPg } from "../schema/pg";
+import type { AnyPgDatabase } from "../schema/pg-client";
 import { nodesSqlite, usersSqlite } from "../schema/sqlite";
 import type { NewNodeInput, NodeRow } from "../schema/types";
 
@@ -612,7 +612,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
   };
 }
 
-export function createPgNodeRepository(db: PostgresJsDatabase): NodeRepository {
+export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
   return {
     async findByIdForOwner(ownerId, nodeId) {
       const [row] = await db
@@ -671,11 +671,15 @@ export function createPgNodeRepository(db: PostgresJsDatabase): NodeRepository {
       const cursor = decodeCursor(params.cursor);
       if (cursor) {
         const cmpOp = params.sortDir === "asc" ? sql`>` : sql`<`;
+        const cursorValSql =
+          params.sortBy === "name"
+            ? sql`CAST(${String(cursor.v)} AS TEXT)`
+            : sql`CAST(${Number(cursor.v)} AS BIGINT)`;
         conditions.push(
           sql`(
-            (${typeRankExpr} > ${cursor.r})
-            OR (${typeRankExpr} = ${cursor.r} AND ${sortExpr} ${cmpOp} ${cursor.v})
-            OR (${typeRankExpr} = ${cursor.r} AND ${sortExpr} = ${cursor.v} AND ${nodesPg.id} > ${cursor.i})
+            (${typeRankExpr} > CAST(${cursor.r} AS INTEGER))
+            OR (${typeRankExpr} = CAST(${cursor.r} AS INTEGER) AND ${sortExpr} ${cmpOp} ${cursorValSql})
+            OR (${typeRankExpr} = CAST(${cursor.r} AS INTEGER) AND ${sortExpr} = ${cursorValSql} AND ${nodesPg.id} > CAST(${cursor.i} AS TEXT))
           )`,
         );
       }
@@ -793,13 +797,13 @@ export function createPgNodeRepository(db: PostgresJsDatabase): NodeRepository {
           const quotaUpdate = await tx
             .update(usersPg)
             .set({
-              storageUsed: sql`${usersPg.storageUsed} + ${fileSize}`,
+              storageUsed: sql`${usersPg.storageUsed} + CAST(${fileSize} AS BIGINT)`,
               updatedAt: now,
             })
             .where(
               and(
                 eq(usersPg.id, input.ownerId),
-                sql`(${usersPg.storageQuota} = -1 OR ${usersPg.storageUsed} + ${fileSize} <= ${usersPg.storageQuota})`,
+                sql`(${usersPg.storageQuota} = -1 OR ${usersPg.storageUsed} + CAST(${fileSize} AS BIGINT) <= ${usersPg.storageQuota})`,
               ),
             )
             .returning({ id: usersPg.id });
@@ -886,7 +890,7 @@ export function createPgNodeRepository(db: PostgresJsDatabase): NodeRepository {
           await tx
             .update(nodesPg)
             .set({
-              path: sql`${move.newPath} || SUBSTR(${nodesPg.path}, ${oldLenPlusOne})`,
+              path: sql`CAST(${move.newPath} AS TEXT) || SUBSTR(${nodesPg.path}, CAST(${oldLenPlusOne} AS INTEGER))`,
               updatedAt: now,
             })
             .where(
@@ -952,7 +956,7 @@ export function createPgNodeRepository(db: PostgresJsDatabase): NodeRepository {
               .update(nodesPg)
               .set({
                 deletedAt: null,
-                path: sql`${newRootPath} || SUBSTR(${nodesPg.path}, ${oldLenPlusOne})`,
+                path: sql`CAST(${newRootPath} AS TEXT) || SUBSTR(${nodesPg.path}, CAST(${oldLenPlusOne} AS INTEGER))`,
                 updatedAt: now,
               })
               .where(
@@ -1026,7 +1030,7 @@ export function createPgNodeRepository(db: PostgresJsDatabase): NodeRepository {
           await tx
             .update(usersPg)
             .set({
-              storageUsed: sql`CASE WHEN ${usersPg.storageUsed} > ${freedBytes} THEN ${usersPg.storageUsed} - ${freedBytes} ELSE 0 END`,
+              storageUsed: sql`CASE WHEN ${usersPg.storageUsed} > CAST(${freedBytes} AS BIGINT) THEN ${usersPg.storageUsed} - CAST(${freedBytes} AS BIGINT) ELSE 0 END`,
               updatedAt: now,
             })
             .where(eq(usersPg.id, params.ownerId));

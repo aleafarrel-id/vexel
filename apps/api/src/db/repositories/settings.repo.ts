@@ -5,9 +5,9 @@ import {
 } from "@vexel/shared";
 import { eq } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { z } from "zod";
 import { systemSettingsPg } from "../schema/pg";
+import type { AnyPgDatabase } from "../schema/pg-client";
 import { systemSettingsSqlite } from "../schema/sqlite";
 import type { SystemSettingKey, SystemSettingsMap } from "../schema/types";
 
@@ -117,7 +117,7 @@ export function createSqliteSettingsRepository(db: BunSQLiteDatabase): SettingsR
   };
 }
 
-export function createPgSettingsRepository(db: PostgresJsDatabase): SettingsRepository {
+export function createPgSettingsRepository(db: AnyPgDatabase): SettingsRepository {
   return {
     async seedDefaults() {
       const now = Date.now();

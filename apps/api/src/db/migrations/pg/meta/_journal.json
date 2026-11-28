@@ -8,6 +8,13 @@
       "when": 1795852420898,
       "tag": "0000_conscious_khan",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795855510915,
+      "tag": "0001_modern_giant_girl",
+      "breakpoints": true
     }
   ]
 }

@@ -32,6 +32,7 @@ import {
   createPgUserRepository,
   createSqliteUserRepository,
 } from "./repositories/user.repo";
+import type { AnyPgDatabase } from "./schema/pg-client";
 
 export interface Repositories {
   readonly settings: SettingsRepository;
@@ -48,8 +49,43 @@ export interface DatabaseContext {
   close(): Promise<void>;
 }
 
-const SQLITE_MIGRATIONS_FOLDER = resolve(import.meta.dir, "migrations", "sqlite");
-const PG_MIGRATIONS_FOLDER = resolve(import.meta.dir, "migrations", "pg");
+export const SQLITE_MIGRATIONS_FOLDER = resolve(import.meta.dir, "migrations", "sqlite");
+export const PG_MIGRATIONS_FOLDER = resolve(import.meta.dir, "migrations", "pg");
+
+export function createPgRepositories(db: AnyPgDatabase): Repositories {
+  return {
+    settings: createPgSettingsRepository(db),
+    users: createPgUserRepository(db),
+    sessions: createPgSessionRepository(db),
+    invites: createPgInviteRepository(db),
+    nodes: createPgNodeRepository(db),
+  };
+}
+
+function resolvePostgresSsl(sslMode: AppEnv["DB_SSL"], url: string): "require" | false | undefined {
+  if (sslMode === "require") return "require";
+  if (sslMode === "disable") return false;
+  if (url.includes("sslmode=require") || url.includes("sslmode=verify-full")) {
+    return "require";
+  }
+  return undefined;
+}
+
+async function withStartupRetry<T>(operation: () => Promise<T>, maxAttempts: number): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await operation();
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxAttempts) {
+        const delayMs = Math.min(500 * 2 ** (attempt - 1), 4000);
+        await Bun.sleep(delayMs);
+      }
+    }
+  }
+  throw lastError;
+}
 
 export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> {
   if (env.DB_DRIVER === "sqlite") {
@@ -101,22 +137,44 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
     throw new Error("DATABASE_URL is required when DB_DRIVER=postgres.");
   }
 
+  const maxAttempts = env.NODE_ENV === "test" ? 1 : 5;
+  const migrationUrl = env.DIRECT_DATABASE_URL ?? env.DATABASE_URL;
+  const migrationSsl = resolvePostgresSsl(env.DB_SSL, migrationUrl);
+
+  // Run migrations over a dedicated single connection guarded by a PG advisory lock
+  // so multi-replica cloud deployments (Fly/Railway/Coolify/K8s) never collide on startup.
+  await withStartupRetry(async () => {
+    const migrationSql = postgres(migrationUrl, {
+      max: 1,
+      idle_timeout: 5,
+      connect_timeout: 10,
+      prepare: false,
+      ...(migrationSsl !== undefined ? { ssl: migrationSsl } : {}),
+    });
+    try {
+      await migrationSql`SELECT pg_advisory_lock(hashtext('vexel_schema_migrations'))`;
+      try {
+        const migrationDb = drizzlePg(migrationSql);
+        await migratePg(migrationDb, { migrationsFolder: PG_MIGRATIONS_FOLDER });
+      } finally {
+        await migrationSql`SELECT pg_advisory_unlock(hashtext('vexel_schema_migrations'))`;
+      }
+    } finally {
+      await migrationSql.end({ timeout: 5 });
+    }
+  }, maxAttempts);
+
+  const runtimeSsl = resolvePostgresSsl(env.DB_SSL, env.DATABASE_URL);
   const sqlClient = postgres(env.DATABASE_URL, {
-    max: 10,
-    prepare: false, // Safe with Supabase Transaction Pooler (Supavisor)
+    max: env.DB_POOL_MAX,
+    idle_timeout: 20,
+    connect_timeout: 10,
+    prepare: false, // Safe for Supabase Supavisor / PgBouncer transaction poolers
+    ...(runtimeSsl !== undefined ? { ssl: runtimeSsl } : {}),
   });
 
   const db = drizzlePg(sqlClient);
-  await migratePg(db, { migrationsFolder: PG_MIGRATIONS_FOLDER });
-
-  const repos: Repositories = {
-    settings: createPgSettingsRepository(db),
-    users: createPgUserRepository(db),
-    sessions: createPgSessionRepository(db),
-    invites: createPgInviteRepository(db),
-    nodes: createPgNodeRepository(db),
-  };
-
+  const repos = createPgRepositories(db);
   await repos.settings.seedDefaults();
 
   return {

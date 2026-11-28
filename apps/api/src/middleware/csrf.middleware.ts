@@ -1,4 +1,4 @@
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import type { AppEnv } from "../config/env";
 import { AppError } from "../errors/app-error";
 
@@ -13,17 +13,54 @@ function tryParseOrigin(urlLike: string): string | null {
 }
 
 /**
+ * Computes the effective same-origin target (`scheme://host`) of the incoming request,
+ * honoring `X-Forwarded-Proto` / `X-Forwarded-Host` strictly when `TRUST_PROXY=true`.
+ * Enables zero-config LAN access (e.g. CasaOS `http://192.168.x.x:8080`) without weakening CSRF defense.
+ */
+function resolveRequestTargetOrigin(c: Context, env: AppEnv): string | null {
+  const url = tryParseOrigin(c.req.url);
+  const rawHost =
+    (env.TRUST_PROXY ? c.req.header("x-forwarded-host")?.split(",")[0]?.trim() : undefined) ??
+    c.req.header("host")?.trim();
+
+  if (!rawHost) return url;
+
+  const forwardedProto = env.TRUST_PROXY
+    ? c.req.header("x-forwarded-proto")?.split(",")[0]?.trim()
+    : undefined;
+  const scheme =
+    forwardedProto === "https" || forwardedProto === "http"
+      ? forwardedProto
+      : new URL(c.req.url).protocol.replace(":", "");
+
+  return tryParseOrigin(`${scheme}://${rawHost}`);
+}
+
+/**
  * Protects cookie-authenticated state-mutating endpoints against Cross-Site Request Forgery
  * using Fetch Metadata (`Sec-Fetch-Site`) and strict `Origin` / `Referer` verification.
  */
 export function createCsrfMiddleware(env: AppEnv): MiddlewareHandler {
-  const allowedOrigins = new Set<string>();
+  const staticAllowedOrigins = new Set<string>();
   const appOrigin = tryParseOrigin(env.APP_URL);
-  if (appOrigin) allowedOrigins.add(appOrigin);
+  if (appOrigin) staticAllowedOrigins.add(appOrigin);
   if (env.FRONTEND_URL) {
     const frontendOrigin = tryParseOrigin(env.FRONTEND_URL);
-    if (frontendOrigin) allowedOrigins.add(frontendOrigin);
+    if (frontendOrigin) staticAllowedOrigins.add(frontendOrigin);
   }
+  if (env.ALLOWED_ORIGINS) {
+    for (const raw of env.ALLOWED_ORIGINS.split(",")) {
+      const parsed = tryParseOrigin(raw.trim());
+      if (parsed) staticAllowedOrigins.add(parsed);
+    }
+  }
+
+  const isTrustedOrigin = (candidateOrigin: string, c: Context): boolean => {
+    if (candidateOrigin === "null") return false;
+    if (staticAllowedOrigins.has(candidateOrigin)) return true;
+    const targetOrigin = resolveRequestTargetOrigin(c, env);
+    return targetOrigin !== null && candidateOrigin === targetOrigin;
+  };
 
   return async (c, next) => {
     if (SAFE_METHODS.has(c.req.method.toUpperCase())) {
@@ -41,7 +78,7 @@ export function createCsrfMiddleware(env: AppEnv): MiddlewareHandler {
 
     const originHeader = c.req.header("origin");
     if (originHeader !== undefined) {
-      if (originHeader === "null" || !allowedOrigins.has(originHeader)) {
+      if (!isTrustedOrigin(originHeader, c)) {
         throw new AppError("CSRF_ORIGIN_MISMATCH", 403, "Untrusted request origin.");
       }
       return next();
@@ -50,13 +87,12 @@ export function createCsrfMiddleware(env: AppEnv): MiddlewareHandler {
     const refererHeader = c.req.header("referer");
     if (refererHeader !== undefined) {
       const refererOrigin = tryParseOrigin(refererHeader);
-      if (!refererOrigin || !allowedOrigins.has(refererOrigin)) {
+      if (!refererOrigin || !isTrustedOrigin(refererOrigin, c)) {
         throw new AppError("CSRF_ORIGIN_MISMATCH", 403, "Untrusted request referer.");
       }
       return next();
     }
 
-    // If ambient cookies are present on a mutating request, require explicit Origin or Referer
     if (c.req.header("cookie")) {
       throw new AppError(
         "CSRF_ORIGIN_MISMATCH",

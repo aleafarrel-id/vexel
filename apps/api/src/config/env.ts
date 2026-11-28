@@ -10,6 +10,10 @@ export const EnvSchema = z
     HOST: z.string().min(1).default("0.0.0.0"),
     APP_URL: z.string().url().default("http://localhost:8080"),
     FRONTEND_URL: z.string().url().optional(),
+    /** Optional comma-separated list of additional trusted origins (e.g. custom proxy domains). */
+    ALLOWED_ORIGINS: z.string().optional(),
+    /** Optional static frontend build directory (defaults to `./public` inside containers). */
+    STATIC_DIR: z.string().min(1).optional(),
     APP_SECRET: z.string().optional(),
     COOKIE_SECURE: z.enum(["auto", "true", "false"]).default("auto"),
     TRUST_PROXY: BooleanStringSchema.default("false"),
@@ -17,6 +21,10 @@ export const EnvSchema = z
     DB_DRIVER: z.enum(["sqlite", "postgres"]).default("sqlite"),
     SQLITE_PATH: z.string().min(1).default("./data/db/vexel.sqlite"),
     DATABASE_URL: z.string().optional(),
+    /** Optional direct Session-mode PostgreSQL URL for migrations when DATABASE_URL uses Transaction Pooler (Supavisor/PgBouncer). */
+    DIRECT_DATABASE_URL: z.string().optional(),
+    DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+    DB_SSL: z.enum(["auto", "require", "disable"]).default("auto"),
 
     STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
     DATA_DIR: z.string().min(1).default("./data"),
@@ -24,10 +32,13 @@ export const EnvSchema = z
     S3_BUCKET: z.string().optional(),
     S3_REGION: z.string().default("auto"),
     S3_ENDPOINT: z.string().optional(),
+    /** Optional public endpoint for browser presigned URLs when S3_ENDPOINT is internal (e.g. http://minio:9000). */
+    S3_PUBLIC_ENDPOINT: z.string().url().optional(),
     S3_ACCESS_KEY_ID: z.string().optional(),
     S3_SECRET_ACCESS_KEY: z.string().optional(),
     S3_FORCE_PATH_STYLE: BooleanStringSchema.default("false"),
     S3_DIRECT_TRANSFER: BooleanStringSchema.default("true"),
+    S3_KEY_PREFIX: z.string().max(128).optional(),
 
     UPLOAD_CHUNK_SIZE_BYTES: z.coerce
       .number()
@@ -55,6 +66,19 @@ export const EnvSchema = z
           });
         }
       }
+    }
+    if (
+      env.NODE_ENV === "production" &&
+      env.DB_DRIVER === "postgres" &&
+      env.STORAGE_DRIVER === "s3" &&
+      (!env.APP_SECRET || env.APP_SECRET.length < 32)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["APP_SECRET"],
+        message:
+          "APP_SECRET (>= 32 characters) is required for stateless production deployments (DB_DRIVER=postgres + STORAGE_DRIVER=s3).",
+      });
     }
   });
 

@@ -1,7 +1,7 @@
 import { and, eq, gt, lt } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { sessionsPg, usersPg } from "../schema/pg";
+import type { AnyPgDatabase } from "../schema/pg-client";
 import { sessionsSqlite, usersSqlite } from "../schema/sqlite";
 import type { NewSessionInput, SessionRow, UserRow } from "../schema/types";
 
@@ -74,7 +74,7 @@ export function createSqliteSessionRepository(db: BunSQLiteDatabase): SessionRep
   };
 }
 
-export function createPgSessionRepository(db: PostgresJsDatabase): SessionRepository {
+export function createPgSessionRepository(db: AnyPgDatabase): SessionRepository {
   return {
     async create(input) {
       const [created] = await db

@@ -6,6 +6,7 @@ import type {
   UploadSessionStatus,
   UserRole,
 } from "@vexel/shared";
+import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
   index,
@@ -105,7 +106,10 @@ export const nodesSqlite = sqliteTable(
     index("idx_nodes_owner_path").on(t.ownerId, t.path),
     index("idx_nodes_owner_name").on(t.ownerId, t.name),
     index("idx_nodes_parent_id").on(t.parentId),
-    index("idx_nodes_deleted_at").on(t.deletedAt),
+    index("idx_nodes_owner_starred")
+      .on(t.ownerId)
+      .where(sql`${t.isStarred} = 1 AND ${t.deletedAt} IS NULL`),
+    index("idx_nodes_deleted_at").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`),
   ],
 );
 
@@ -170,7 +174,7 @@ export const uploadSessionsSqlite = sqliteTable(
   (t) => [
     index("idx_upload_sessions_owner_id").on(t.ownerId),
     index("idx_upload_sessions_share_id").on(t.shareId),
-    index("idx_upload_sessions_status_expires").on(t.status, t.expiresAt),
+    index("idx_upload_sessions_active_expires").on(t.expiresAt).where(sql`${t.status} = 'ACTIVE'`),
   ],
 );
 

@@ -15,6 +15,7 @@ import { type AppType, createApp } from "../app";
 import { parseEnv, resolveCookieSecure } from "../config/env";
 import { type DatabaseContext, initializeDatabase } from "../db";
 import { LocalDiskAdapter } from "../storage/local.adapter";
+import { S3CompatibleAdapter } from "../storage/s3.adapter";
 
 const APP_ORIGIN = "http://localhost:8080";
 
@@ -69,7 +70,8 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
         status: "ok",
         db: "ok",
         dbDriver: "sqlite",
-        storage: "local",
+        storage: "ok",
+        storageDriver: "local",
       });
     }
 
@@ -159,6 +161,33 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
       body: JSON.stringify({ parentId: null, name: "NoOrigin" }),
     });
     expect(missingOriginAttempt.status).toBe(403);
+
+    // Zero-config CasaOS LAN IP same-origin request (Host === Origin) must succeed even when APP_URL is localhost
+    const lanOriginAllowed = await app.request("http://192.168.1.50:8080/api/nodes/folder", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Host: "192.168.1.50:8080",
+        Origin: "http://192.168.1.50:8080",
+        "Sec-Fetch-Site": "same-origin",
+        Cookie: adminCookie,
+      },
+      body: JSON.stringify({ parentId: null, name: "LanFolder" }),
+    });
+    expect(lanOriginAllowed.status).toBe(201);
+
+    // Stateless cloud production requires explicit APP_SECRET >= 32 chars
+    expect(() =>
+      parseEnv({
+        NODE_ENV: "production",
+        DB_DRIVER: "postgres",
+        DATABASE_URL: "postgresql://user:pass@localhost:5432/vexel",
+        STORAGE_DRIVER: "s3",
+        S3_BUCKET: "vexel-prod",
+        S3_ACCESS_KEY_ID: "key",
+        S3_SECRET_ACCESS_KEY: "secret",
+      }),
+    ).toThrow(/APP_SECRET/);
 
     // Rate limit login endpoint after 10 attempts
     for (let i = 0; i < 10; i += 1) {
@@ -359,5 +388,93 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
     expect(new TextDecoder().decode(extracted["Docs/Specs/demo.mp4"])).toBe(
       "MP4_HEADER_0123456789_TRAILER",
     );
+  });
+
+  it("issues 302 redirects to signed URLs with anti-XSS disposition when S3_DIRECT_TRANSFER is enabled", async () => {
+    const s3Adapter = new S3CompatibleAdapter({
+      bucket: "vexel-cloud",
+      region: "auto",
+      endpoint: "http://minio:9000",
+      publicEndpoint: "https://files.vexel.example",
+      accessKeyId: "test-access-key",
+      secretAccessKey: "test-secret-key",
+      forcePathStyle: true,
+      directTransfer: true,
+      keyPrefix: "tenant-a",
+    });
+
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      COOKIE_SECURE: "auto",
+      TRUST_PROXY: "false",
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      STORAGE_DRIVER: "s3",
+      S3_BUCKET: "vexel-cloud",
+      S3_ENDPOINT: "http://minio:9000",
+      S3_PUBLIC_ENDPOINT: "https://files.vexel.example",
+      S3_ACCESS_KEY_ID: "test-access-key",
+      S3_SECRET_ACCESS_KEY: "test-secret-key",
+      S3_DIRECT_TRANSFER: "true",
+    });
+
+    const cloudApp = createApp({ env, db, storage: s3Adapter }).app;
+
+    const setupRes = await cloudApp.request(`${APP_ORIGIN}/api/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        name: "Cloud Admin",
+        email: "cloud@vexel.local",
+        password: "cloud-secure-password",
+      }),
+    });
+    const cookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+    const admin = AuthUserEnvelopeSchema.parse(await setupRes.json()).user;
+
+    const mp4Id = Bun.randomUUIDv7();
+    await db.repos.nodes.insertFileNodeWithQuota({
+      id: mp4Id,
+      ownerId: admin.id,
+      parentId: null,
+      type: "FILE",
+      name: "clip.mp4",
+      path: `/${mp4Id}/`,
+      size: 128,
+      mimeType: "video/mp4",
+      storageKey: `blobs/${mp4Id}`,
+    });
+
+    const svgId = Bun.randomUUIDv7();
+    await db.repos.nodes.insertFileNodeWithQuota({
+      id: svgId,
+      ownerId: admin.id,
+      parentId: null,
+      type: "FILE",
+      name: "vector.svg",
+      path: `/${svgId}/`,
+      size: 64,
+      mimeType: "image/svg+xml",
+      storageKey: `blobs/${svgId}`,
+    });
+
+    const mp4Res = await cloudApp.request(`${APP_ORIGIN}/api/nodes/${mp4Id}/content`, {
+      headers: { Cookie: cookie },
+    });
+    expect(mp4Res.status).toBe(302);
+    expect(mp4Res.headers.get("cache-control")).toBe("private, no-store");
+    const mp4Loc = new URL(mp4Res.headers.get("location") ?? "");
+    expect(mp4Loc.origin).toBe("https://files.vexel.example");
+    expect(mp4Loc.pathname).toContain(`/vexel-cloud/tenant-a/blobs/${mp4Id}`);
+    expect(mp4Loc.searchParams.get("response-content-disposition")).toStartWith("inline;");
+
+    const svgRes = await cloudApp.request(`${APP_ORIGIN}/api/nodes/${svgId}/content`, {
+      headers: { Cookie: cookie },
+    });
+    expect(svgRes.status).toBe(302);
+    const svgLoc = new URL(svgRes.headers.get("location") ?? "");
+    expect(svgLoc.origin).toBe("https://files.vexel.example");
+    expect(svgLoc.searchParams.get("response-content-disposition")).toStartWith("attachment;");
   });
 });
