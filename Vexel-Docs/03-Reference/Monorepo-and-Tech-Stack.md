@@ -115,10 +115,12 @@ vexel/
 │       └── package.json
 │
 ├── Vexel-Docs/                                 # Obsidian Knowledge Vault (Diátaxis SSOT)
+├── compose.yaml                                # Canonical zero-config Homelab / CasaOS / VPS Compose v2
+├── .dockerignore                               # Minimal hardened build context exclusions
 ├── docker/
-│   ├── Dockerfile                              # Multi-stage oven/bun:1-slim (linux/amd64, linux/arm64)
-│   ├── docker-compose.yml                      # Zero-config Homelab / CasaOS / ZimaOS compose
-│   └── docker-compose.cloud.yml                # Cloud PostgreSQL + R2/S3 reference compose
+│   ├── Dockerfile                              # 4-stage oven/bun:1.4.5-slim (prod-deps only, amd64 & arm64)
+│   ├── compose.cloud.yaml                      # Full self-hosted Cloud stack (Vexel + Postgres 17 + MinIO)
+│   └── compose.dev-infra.yaml                  # Standalone Postgres 17 + MinIO for local cloud-mode dev
 ├── .env.example
 ├── biome.json
 ├── tsconfig.base.json

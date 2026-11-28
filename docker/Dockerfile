@@ -1,43 +1,76 @@
 # syntax=docker/dockerfile:1
 
-FROM oven/bun:1-slim AS deps
+ARG BUN_VERSION=1.4.5
+
+# Stage 1: Install full workspace dependencies (including Vite/TypeScript) for building the SPA
+FROM oven/bun:${BUN_VERSION}-slim AS deps
 WORKDIR /app
-COPY package.json bun.lock* ./
+
+COPY package.json bun.lock ./
 COPY packages/shared/package.json ./packages/shared/package.json
 COPY apps/api/package.json ./apps/api/package.json
 COPY apps/web/package.json ./apps/web/package.json
-RUN bun install --frozen-lockfile || bun install
 
+RUN --mount=type=cache,id=vexel-bun-cache,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile
+
+# Stage 2: Build the Astryx + React 19 static bundle
 FROM deps AS build-web
 COPY tsconfig.base.json ./
 COPY packages/shared ./packages/shared
 COPY apps/api ./apps/api
 COPY apps/web ./apps/web
+
 RUN bun run --cwd apps/web build
 
-FROM oven/bun:1-slim AS runtime
+# Stage 3: Install strictly production dependencies for the lean API runtime
+FROM oven/bun:${BUN_VERSION}-slim AS prod-deps
 WORKDIR /app
-ENV NODE_ENV=production
-ENV PORT=8080
-ENV HOST=0.0.0.0
-ENV DATA_DIR=/data
 
-RUN groupadd --gid 1001 vexel && useradd --uid 1001 --gid vexel --shell /bin/sh --create-home vexel \
-  && mkdir -p /data/db /data/blobs /data/thumbs /data/tmp /data/config \
-  && chown -R vexel:vexel /data /app
+COPY package.json bun.lock ./
+COPY packages/shared/package.json ./packages/shared/package.json
+COPY apps/api/package.json ./apps/api/package.json
+COPY apps/web/package.json ./apps/web/package.json
 
-COPY --from=deps --chown=vexel:vexel /app/node_modules ./node_modules
-COPY --from=deps --chown=vexel:vexel /app/package.json ./package.json
-COPY --chown=vexel:vexel tsconfig.base.json ./tsconfig.base.json
-COPY --chown=vexel:vexel packages/shared ./packages/shared
-COPY --chown=vexel:vexel apps/api ./apps/api
-COPY --from=build-web --chown=vexel:vexel /app/apps/web/dist ./public
+RUN --mount=type=cache,id=vexel-bun-cache,target=/root/.bun/install/cache \
+    bun install --frozen-lockfile --production
 
-USER vexel
+# Stage 4: Minimal hardened single-container runtime (linux/amd64 & linux/arm64)
+FROM oven/bun:${BUN_VERSION}-slim AS runtime
+WORKDIR /app
+
+LABEL org.opencontainers.image.title="Vexel" \
+      org.opencontainers.image.description="Self-hosted & cloud-ready file workspace powered by Bun, Hono RPC, Drizzle ORM, and Astryx UI" \
+      org.opencontainers.image.licenses="MIT"
+
+ENV NODE_ENV=production \
+    PORT=8080 \
+    HOST=0.0.0.0 \
+    DATA_DIR=/data \
+    SQLITE_PATH=/data/db/vexel.sqlite \
+    STATIC_DIR=/app/public
+
+RUN groupadd --system --gid 1001 vexel \
+ && useradd --system --uid 1001 --gid vexel --shell /sbin/nologin --create-home vexel \
+ && mkdir -p /data/db /data/blobs /data/thumbs /data/tmp /data/config \
+ && chown -R 1001:1001 /data /app
+
+COPY --link --from=prod-deps --chown=1001:1001 /app/node_modules ./node_modules
+COPY --link --from=prod-deps --chown=1001:1001 /app/package.json ./package.json
+COPY --link --chown=1001:1001 tsconfig.base.json ./tsconfig.base.json
+COPY --link --chown=1001:1001 packages/shared/package.json ./packages/shared/package.json
+COPY --link --chown=1001:1001 packages/shared/src ./packages/shared/src
+COPY --link --chown=1001:1001 apps/api/package.json ./apps/api/package.json
+COPY --link --chown=1001:1001 apps/api/src ./apps/api/src
+COPY --link --from=build-web --chown=1001:1001 /app/apps/web/dist ./public
+
+USER 1001:1001
 EXPOSE 8080
 VOLUME ["/data"]
+STOPSIGNAL SIGTERM
 
-HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
-  CMD bun -e "fetch('http://localhost:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+  CMD ["bun", "-e", "fetch('http://127.0.0.1:' + (process.env.PORT || '8080') + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
 
-CMD ["bun", "run", "apps/api/src/index.ts"]
+ENTRYPOINT ["bun", "run"]
+CMD ["apps/api/src/index.ts"]

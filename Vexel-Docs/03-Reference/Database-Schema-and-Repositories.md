@@ -103,8 +103,13 @@ Unified file and folder hierarchy table.
 **Required Indexes on `nodes`:**
 - `idx_nodes_owner_parent_deleted` on `(owner_id, parent_id, deleted_at)` — Primary folder listing query.
 - `idx_nodes_owner_path` on `(owner_id, path)` — Subtree ancestry check, bulk subtree move, and recursive permanent delete.
+- `idx_nodes_owner_path_pattern` *(PostgreSQL only)* on `(owner_id, path text_pattern_ops)` — Ensures UTF-8 PostgreSQL databases use B-tree index range scans for `LIKE '/<ancestor>/%'` prefix queries instead of falling back to sequential scans.
 - `idx_nodes_owner_name` on `(owner_id, name)` — User-scoped search.
-- `idx_nodes_deleted_at` on `(deleted_at)` — Hourly Trash retention purge.
+- `idx_nodes_owner_starred` *(Partial index: `WHERE is_starred = true/1 AND deleted_at IS NULL`)* on `(owner_id, updated_at)` — Compact Starred view queries without indexing non-starred rows.
+- `idx_nodes_deleted_at` *(Partial index: `WHERE deleted_at IS NOT NULL`)* on `(deleted_at)` — Compact Trash listing and hourly retention purge.
+
+**Partial Index on `upload_sessions`:**
+- `idx_upload_sessions_active_expires` *(Partial index: `WHERE status = 'ACTIVE'`)* on `(expires_at)` — Fast stale-upload garbage collection without scanning completed/aborted history.
 
 > [!tip] Materialized Path Invariants
 > - Root-level node `R` has `parent_id = NULL` and `path = '/<R.id>/'`.
@@ -185,11 +190,11 @@ Admin-generated invite tokens and SMTP-free one-time password reset tokens.
 
 ---
 
-## 3. Startup Auto-Migration Sequence
+## 3. Startup Auto-Migration Sequence & Multi-Replica Safety
 
 On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listener**:
 1. Inspect `env.DB_DRIVER` (`sqlite` vs `postgres`).
-2. When `sqlite`: ensure parent directory exists and execute:
+2. **SQLite WAL Mode:** Ensure parent directory exists and execute:
    ```sql
    PRAGMA journal_mode = WAL;
    PRAGMA synchronous = NORMAL;
@@ -197,10 +202,18 @@ On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listene
    PRAGMA busy_timeout = 5000;
    PRAGMA temp_store = MEMORY;
    ```
-3. Run Drizzle `migrate(db, { migrationsFolder })` for the active dialect.
-4. Seed default `system_settings` with `onConflictDoNothing`:
+3. **PostgreSQL Production Pooling & Multi-Replica Migrations:**
+   - **Startup Retry:** Retry initial database connection up to 5 times with exponential backoff so containerized stacks tolerate cold-starting PostgreSQL containers.
+   - **Pooler-Safe Client (`postgres.js`):** Configure `prepare: false` (required for Supavisor / PgBouncer transaction-mode poolers), bounded `max: DB_POOL_MAX` (default `10`), `idle_timeout: 20`, `connect_timeout: 10`, and `ssl` resolved via `DB_SSL` (`auto` | `require` | `disable`).
+   - **Direct Migration URL & Advisory Lock:** If `DIRECT_DATABASE_URL` is configured (recommended for Supabase / Neon transaction poolers), run migrations over a dedicated single-connection direct client (`max: 1`); otherwise use the primary pool. Wrap `migrate()` in `pg_advisory_lock(hashtext('vexel_schema_migrations'))` / `pg_advisory_unlock(...)` so concurrent replica boots serialize migrations cleanly without DDL race conditions.
+   - **First-Run Setup Race Protection:** Serialize initial admin creation using transaction-scoped `pg_advisory_xact_lock(hashtext('vexel_first_run_setup'))` instead of table-level exclusive locks.
+4. Run Drizzle `migrate(db, { migrationsFolder })` for the active dialect (`migrations/sqlite` or `migrations/pg`).
+5. Seed default `system_settings` with `onConflictDoNothing`:
    - `instance_name`: `"Vexel"`
    - `registration_mode`: `"INVITE_ONLY"`
    - `default_quota_bytes`: `10737418240` (10 GiB)
    - `max_file_size_bytes`: `5368709120` (5 GiB)
    - `setup_completed`: `false`
+
+> [!tip] In-Process Dual-Dialect Contract Tests
+> `apps/api/src/db/repositories/__tests__/repositories.repo.test.ts` runs the exact same repository contract suite (`describe.each(["sqlite", "postgres"])`) against both native `Bun.sqlite` and an in-process PostgreSQL engine (`@electric-sql/pglite`) using our real `migrations/pg/*.sql` files — proving SQL parity on every `bun test` invocation without requiring a running Docker daemon.

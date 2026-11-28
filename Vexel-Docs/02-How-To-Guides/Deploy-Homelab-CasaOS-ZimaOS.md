@@ -26,35 +26,38 @@ related:
 
 ---
 
-## 1. Docker Compose Manifest (`docker/docker-compose.yml`)
+## 1. Docker Compose Manifest (`compose.yaml`)
 
-Import or run the following Compose configuration directly in CasaOS, ZimaOS, Dockge, or Portainer:
+Import or run the canonical `compose.yaml` at the repository root directly in CasaOS, ZimaOS, Dockge, or Portainer:
 
 ```yaml
 name: vexel
 services:
   vexel:
-    image: ghcr.io/vexel-storage/vexel:latest
-    container_name: vexel
+    image: ghcr.io/vexel-storage/vexel:0.1.0
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "8080:8080"
     environment:
-      - NODE_ENV=production
-      - PORT=8080
-      - APP_URL=http://localhost:8080
-      - COOKIE_SECURE=auto
-      - TRUST_PROXY=false
-      - DB_DRIVER=sqlite
-      - STORAGE_DRIVER=local
-      - DATA_DIR=/data
-      - MAX_THUMBNAIL_CONCURRENCY=2
+      NODE_ENV: production
+      PORT: "8080"
+      APP_URL: http://localhost:8080
+      COOKIE_SECURE: auto
+      TRUST_PROXY: "false"
+      DB_DRIVER: sqlite
+      SQLITE_PATH: /data/db/vexel.sqlite
+      STORAGE_DRIVER: local
+      DATA_DIR: /data
+      MAX_THUMBNAIL_CONCURRENCY: "2"
     volumes:
-      - /DATA/AppData/vexel:/data
+      - vexel_data:/data
     healthcheck:
-      test: ["CMD", "bun", "-e", "fetch('http://localhost:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8080/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 5s
+      start_period: 15s
       retries: 3
     x-casaos:
       architectures:
@@ -67,15 +70,18 @@ services:
         en_us: Fast, modern self-hosted cloud workspace powered by Astryx UI
       port_map: "8080"
       scheme: http
+
+volumes:
+  vexel_data:
 ```
 
 ---
 
 ## 2. Accessing Over Plain HTTP LAN (`http://192.168.x.x:8080`)
 
-Because `COOKIE_SECURE=auto` is set by default:
-- Accessing Vexel over `http://192.168.1.50:8080` omits the `Secure` cookie flag so browsers store the `HttpOnly` `vexel_session` cookie without login loops.
-- Ensure `APP_URL` matches the origin you open in the browser (e.g., `APP_URL=http://192.168.1.50:8080`) so strict `Origin` CSRF validation recognizes your LAN IP.
+Because `COOKIE_SECURE=auto` and same-origin `Host` CSRF resolution are active by default:
+- Accessing Vexel over `http://192.168.1.50:8080` works **zero-config on first boot** even before customizing `APP_URL` — browsers store the `HttpOnly` `vexel_session` cookie without login loops, while cross-site requests (`Origin !== Host` or `Sec-Fetch-Site: cross-site`) remain strictly blocked (`403 CSRF_ORIGIN_MISMATCH`).
+- For public domains or custom reverse proxies, set `APP_URL=https://drive.yourdomain.com` (and optionally `ALLOWED_ORIGINS` if multiple hostnames route to the same instance).
 
 ---
 

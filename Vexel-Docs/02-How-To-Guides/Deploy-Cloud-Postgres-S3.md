@@ -37,20 +37,27 @@ COOKIE_SECURE=true
 TRUST_PROXY=true
 
 DB_DRIVER=postgres
-DATABASE_URL=postgresql://user:password@host:5432/vexel?sslmode=require
+DATABASE_URL=postgresql://user:password@pooler-host:6543/vexel?sslmode=require
+DIRECT_DATABASE_URL=postgresql://user:password@direct-host:5432/vexel?sslmode=require
+DB_POOL_MAX=10
+DB_SSL=auto
 
 STORAGE_DRIVER=s3
 S3_BUCKET=vexel-prod
 S3_REGION=auto
 S3_ENDPOINT=https://<account_id>.r2.cloudflarestorage.com
+S3_PUBLIC_ENDPOINT=                 # Optional: browser-facing URL when S3_ENDPOINT is private (e.g. Docker MinIO)
 S3_ACCESS_KEY_ID=<key_id>
 S3_SECRET_ACCESS_KEY=<secret_key>
 S3_FORCE_PATH_STYLE=false
 S3_DIRECT_TRANSFER=true
+S3_KEY_PREFIX=                      # Optional: namespace prefix to safely share one bucket
 ```
 
-> [!warning] Supabase Connection Pooler Note
-> When connecting to Supabase PostgreSQL over Transaction Pooler (Supavisor port `6543`), ensure `prepare: false` is configured in `postgres.js` options (`apps/api/src/db/index.ts`), or use Session mode (port `5432`) for startup migrations.
+> [!warning] Supabase Connection Pooler & Multi-Replica Migrations
+> - Set `DATABASE_URL` to your pooled Transaction Pooler URL (Supavisor port `6543`, `prepare: false` is configured automatically) and `DIRECT_DATABASE_URL` to your direct Session-mode URL (port `5432`) for startup migrations.
+> - Vexel guards PostgreSQL startup migrations with a session-level `pg_advisory_lock(hashtext('vexel_schema_migrations'))`, making simultaneous multi-replica rolling deploys on Railway, Fly.io, Coolify, and Kubernetes safe by default.
+> - For self-hosted cloud testing with PostgreSQL 17 + MinIO, use `docker compose -f docker/compose.cloud.yaml up` (or `docker/compose.dev-infra.yaml` when running `bun run dev` locally).
 
 ---
 

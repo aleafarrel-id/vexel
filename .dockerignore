@@ -1,0 +1,43 @@
+# Version control & editor metadata
+.git/
+.github/
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# AI agent metadata & Obsidian documentation vault
+.agents/
+.claude/
+skills-lock.json
+Vexel-Docs/
+*.md
+
+# Docker configs (prevent recursive inclusion)
+Dockerfile*
+compose*.yaml
+compose*.yml
+docker-compose*.yml
+docker-compose*.yaml
+.dockerignore
+docker/
+
+# Secrets, local runtime data, and environment files
+.env
+.env.*
+*.pem
+*.key
+data/
+
+# Dependencies, build outputs, and test artifacts
+node_modules/
+apps/*/node_modules/
+packages/*/node_modules/
+dist/
+apps/*/dist/
+coverage/
+*.tsbuildinfo
+
+# OS files
+.DS_Store
+Thumbs.db

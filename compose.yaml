@@ -1,0 +1,47 @@
+name: vexel
+
+# Zero-config Homelab / CasaOS / ZimaOS / VPS deployment (SQLite WAL + Sharded Local Disk)
+services:
+  vexel:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+    image: ghcr.io/vexel-storage/vexel:0.1.0
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "${PORT:-8080}:8080"
+    environment:
+      NODE_ENV: production
+      PORT: "8080"
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      COOKIE_SECURE: ${COOKIE_SECURE:-auto}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      DB_DRIVER: sqlite
+      SQLITE_PATH: /data/db/vexel.sqlite
+      STORAGE_DRIVER: local
+      DATA_DIR: /data
+      MAX_THUMBNAIL_CONCURRENCY: ${MAX_THUMBNAIL_CONCURRENCY:-2}
+    volumes:
+      - vexel_data:/data
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8080/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    x-casaos:
+      architectures:
+        - amd64
+        - arm64
+      main: vexel
+      title:
+        en_us: Vexel
+      tagline:
+        en_us: Fast, modern self-hosted cloud workspace powered by Astryx UI
+      port_map: "8080"
+      scheme: http
+
+volumes:
+  vexel_data:

@@ -59,6 +59,8 @@ export interface StorageAdapter {
   readonly driverName: "local" | "s3";
   readonly supportsPresignedUrls: boolean;
 
+  ping(): Promise<boolean>;
+
   putStream(params: {
     key: string;
     stream: ReadableStream<Uint8Array>;
@@ -156,3 +158,10 @@ export interface StorageAdapter {
 
 4. **Safe Content-Disposition on Presigned Downloads:**
    - When generating presigned GET URLs (`GetObjectCommand`), explicitly set `ResponseContentDisposition` (`inline; filename="..."` ONLY if `mimeType` is in `SAFE_INLINE_MIME_TYPES`, otherwise force `attachment; filename="..."`) and `ResponseContentType` so even direct bucket downloads cannot trigger stored XSS.
+   - When `S3_DIRECT_TRANSFER=true`, `GET /api/nodes/:id/content` returns `302 Found` with `Cache-Control: private, no-store` pointing to the short-lived (`300s`) presigned URL.
+
+5. **Split Internal vs. Public Endpoints, Key Prefix & Checksum Interoperability:**
+   - **`S3_PUBLIC_ENDPOINT`:** Optional browser-reachable endpoint used strictly by a dedicated SigV4 signing client (e.g., `S3_ENDPOINT=http://minio:9000` inside Docker networks while `S3_PUBLIC_ENDPOINT=https://s3.example.com` signs URLs for browsers).
+   - **`S3_KEY_PREFIX`:** Optional prefix prepended to all validated logical keys (`blobs/...`, `thumbs/...`) to safely share one bucket across environments or tenants.
+   - **`requestChecksumCalculation: "WHEN_REQUIRED"` & `responseChecksumValidation: "WHEN_REQUIRED"`:** Prevents AWS SDK v3 default CRC32 checksum headers from breaking Cloudflare R2, MinIO, Supabase Storage, and Backblaze B2 presigned uploads.
+   - **Health Readiness (`ping()`):** `LocalDiskAdapter.ping()` verifies read/write access on `DATA_DIR`; `S3CompatibleAdapter.ping()` runs `HeadBucketCommand` and surfaces connectivity status on `GET /api/health`.
