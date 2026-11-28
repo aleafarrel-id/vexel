@@ -96,7 +96,8 @@ flowchart LR
 ### Acceptance Gate
 - [x] Automated IDOR penetration suite against `/api/s/:token/*` (sibling node IDs, parent node IDs, root delete by `EDITOR`, forged share cookies, password rotation invalidation, oversized S3 presigned parts) fails 100% with `401`/`403`/`413`.
 - [x] Full backend test suite passes on both **SQLite + LocalDisk** and **PostgreSQL (PGlite) + S3/MinIO/R2** contracts (`bun test`).
-- [ ] Public `/s/:token` Astryx UI & in-process `ThumbnailService` (`sharp`).
+- [x] Bounded in-process `ThumbnailService` (`sharp`, 400×400 WebP q78, pixel-bomb & size caps, SVG excluded), hourly `HousekeepingJob` (expired sessions/invites/uploads + 30-day Trash retention), and `/api/admin/*` backend (`requireAdmin`, anti-lockout, session revocation, SMTP-free reset links, invites, settings) implemented and verified.
+- [ ] Frontend Astryx UI (`/setup`, `/login`, `/register`, `/drive`, `/s/:token`, `/admin`).
 
 ---
 

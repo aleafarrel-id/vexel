@@ -486,6 +486,52 @@ export class NodeService {
     };
   }
 
+  public async streamFileThumbnail(ownerId: string, nodeId: string): Promise<StreamContentOutcome> {
+    const node = await this.repos.nodes.findByIdForOwner(ownerId, nodeId);
+    if (
+      !node ||
+      node.deletedAt !== null ||
+      node.type !== "FILE" ||
+      !node.thumbnailKey ||
+      node.thumbnailStatus !== "READY"
+    ) {
+      throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
+    }
+
+    if (this.storage.supportsPresignedUrls && this.storage.getPresignedDownloadUrl) {
+      const url = await this.storage.getPresignedDownloadUrl({
+        key: node.thumbnailKey,
+        fileName: `${node.id}.webp`,
+        mimeType: "image/webp",
+        inline: true,
+        expiresInSec: 300,
+      });
+      return {
+        kind: "redirect",
+        url,
+        headers: { "Cache-Control": "private, no-store" },
+      };
+    }
+
+    const stat = await this.storage.stat(node.thumbnailKey);
+    if (!stat) {
+      throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
+    }
+
+    const streamResult = await this.storage.getStream({ key: node.thumbnailKey });
+    return {
+      kind: "stream",
+      status: 200,
+      stream: streamResult.stream,
+      headers: {
+        "Content-Type": "image/webp",
+        "Content-Length": streamResult.contentLength.toString(),
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+      },
+    };
+  }
+
   /**
    * Streams an on-the-fly ZIP archive of selected files and folders without buffering
    * full files in memory.

@@ -3,6 +3,7 @@ export * from "./errors";
 export * from "./ids";
 export * from "./mime";
 export * from "./sanitize";
+export * from "./schemas/admin.schema";
 export * from "./schemas/auth.schema";
 export * from "./schemas/node.schema";
 export * from "./schemas/share.schema";

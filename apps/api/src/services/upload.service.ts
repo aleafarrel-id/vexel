@@ -4,13 +4,14 @@ import type {
   NodeDto,
   UploadSessionDto,
 } from "@vexel/shared";
-import { sanitizeNodeName } from "@vexel/shared";
+import { isThumbnailableMime, sanitizeNodeName } from "@vexel/shared";
 import type { Repositories } from "../db";
 import type { UploadSessionRow, UploadedPartRecord } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
 import type { StorageAdapter, UploadedPartInfo } from "../storage/adapter";
 import { toNodeDto } from "./node.service";
 import { type ShareAccessContext, assertNodeWithinShareScope } from "./share.service";
+import type { ThumbnailService } from "./thumbnail.service";
 
 // S3 hard cap is 10,000 parts per multipart upload
 const MAX_PARTS = 10_000;
@@ -24,6 +25,7 @@ export class UploadService {
   constructor(
     private readonly repos: Repositories,
     private readonly storage: StorageAdapter,
+    private readonly thumbnailService?: ThumbnailService | undefined,
   ) {}
 
   private async requireActiveSession(params: {
@@ -421,6 +423,9 @@ export class UploadService {
 
     // Single atomic DB transaction: sibling name conflict + conditional quota increment + node insert
     const nodeId = Bun.randomUUIDv7();
+    const shouldGenerateThumb = Boolean(
+      this.thumbnailService && isThumbnailableMime(session.mimeType),
+    );
     const insertOutcome = await this.repos.nodes.insertFileNodeWithQuota({
       id: nodeId,
       ownerId: params.ownerId,
@@ -431,6 +436,7 @@ export class UploadService {
       size: actualSize,
       mimeType: session.mimeType,
       storageKey: session.storageKey,
+      thumbnailStatus: shouldGenerateThumb ? "PENDING" : "NONE",
       checksumSha256: checksumSha256 ?? null,
     });
 
@@ -451,6 +457,24 @@ export class UploadService {
     }
 
     await this.repos.uploadSessions.markCompleted(session.id);
+
+    if (shouldGenerateThumb && this.thumbnailService) {
+      const enqueued = this.thumbnailService.enqueue({
+        nodeId: insertOutcome.node.id,
+        ownerId: params.ownerId,
+        storageKey: session.storageKey,
+        mimeType: session.mimeType,
+      });
+      if (!enqueued) {
+        await this.repos.nodes
+          .updateThumbnailState({
+            ownerId: params.ownerId,
+            nodeId: insertOutcome.node.id,
+            thumbnailStatus: "FAILED",
+          })
+          .catch(() => undefined);
+      }
+    }
 
     return toNodeDto(insertOutcome.node);
   }

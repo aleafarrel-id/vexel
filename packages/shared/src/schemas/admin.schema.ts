@@ -1,0 +1,129 @@
+import { z } from "zod";
+import { INVITE_TYPES, REGISTRATION_MODES, USER_ROLES } from "../constants";
+import { UUID_V7_REGEX } from "../ids";
+
+// ---------------------------------------------------------------------------
+// Admin overview
+// ---------------------------------------------------------------------------
+
+export const AdminOverviewDtoSchema = z.object({
+  totalUsers: z.number().int().min(0),
+  activeUsers: z.number().int().min(0),
+  totalFiles: z.number().int().min(0),
+  totalFolders: z.number().int().min(0),
+  totalStorageUsed: z.number().int().min(0),
+  dbDriver: z.enum(["sqlite", "postgres"]),
+  storageDriver: z.enum(["local", "s3"]),
+  thumbnailQueueDepth: z.number().int().min(0),
+});
+export type AdminOverviewDto = z.infer<typeof AdminOverviewDtoSchema>;
+
+// ---------------------------------------------------------------------------
+// Admin users management
+// ---------------------------------------------------------------------------
+
+export const AdminUserIdParamSchema = z.object({
+  id: z.string().regex(UUID_V7_REGEX, "Invalid user ID."),
+});
+
+export const ListAdminUsersQuerySchema = z.object({
+  q: z.string().trim().max(255).optional(),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  offset: z.coerce.number().int().min(0).default(0),
+});
+export type ListAdminUsersQuery = z.infer<typeof ListAdminUsersQuerySchema>;
+
+export const UpdateAdminUserSchema = z
+  .object({
+    role: z.enum(USER_ROLES).optional(),
+    /** Quota in bytes; -1 denotes unlimited quota. */
+    storageQuota: z.number().int().min(-1).optional(),
+    isActive: z.boolean().optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, {
+    message: "At least one field must be updated.",
+  });
+export type UpdateAdminUserRequest = z.infer<typeof UpdateAdminUserSchema>;
+
+export const AdminUserDtoSchema = z.object({
+  id: z.string(),
+  email: z.string().email(),
+  name: z.string(),
+  role: z.enum(USER_ROLES),
+  isActive: z.boolean(),
+  storageQuota: z.number(),
+  storageUsed: z.number(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type AdminUserDto = z.infer<typeof AdminUserDtoSchema>;
+
+export const ResetLinkResponseDtoSchema = z.object({
+  resetUrl: z.string().url(),
+  expiresAt: z.number(),
+});
+export type ResetLinkResponseDto = z.infer<typeof ResetLinkResponseDtoSchema>;
+
+// ---------------------------------------------------------------------------
+// Admin system settings
+// ---------------------------------------------------------------------------
+
+export const AdminSettingsDtoSchema = z.object({
+  setupCompleted: z.boolean(),
+  instanceName: z.string(),
+  registrationMode: z.enum(REGISTRATION_MODES),
+  defaultQuotaBytes: z.number(),
+  maxFileSizeBytes: z.number(),
+});
+export type AdminSettingsDto = z.infer<typeof AdminSettingsDtoSchema>;
+
+export const UpdateAdminSettingsSchema = z
+  .object({
+    instanceName: z.string().trim().min(1, "Instance name cannot be empty.").max(100).optional(),
+    registrationMode: z.enum(REGISTRATION_MODES).optional(),
+    /** Default quota for newly registered users in bytes; -1 = unlimited. */
+    defaultQuotaBytes: z.number().int().min(-1).optional(),
+    /** Maximum single file upload size in bytes (>= 1 KiB). */
+    maxFileSizeBytes: z.number().int().min(1024).optional(),
+  })
+  .refine((v) => Object.keys(v).length > 0, {
+    message: "At least one setting must be updated.",
+  });
+export type UpdateAdminSettingsRequest = z.infer<typeof UpdateAdminSettingsSchema>;
+
+// ---------------------------------------------------------------------------
+// Admin invite tokens
+// ---------------------------------------------------------------------------
+
+export const InviteIdParamSchema = z.object({
+  id: z.string().regex(UUID_V7_REGEX, "Invalid invite ID."),
+});
+
+export const CreateInviteSchema = z.object({
+  maxUses: z.number().int().min(1).max(1000).default(1),
+  expiresInHours: z
+    .number()
+    .int()
+    .min(1)
+    .max(24 * 365)
+    .default(72),
+});
+export type CreateInviteRequest = z.infer<typeof CreateInviteSchema>;
+
+export const AdminInviteDtoSchema = z.object({
+  id: z.string(),
+  type: z.enum(INVITE_TYPES),
+  targetUserId: z.string().nullable(),
+  createdBy: z.string(),
+  maxUses: z.number(),
+  usedCount: z.number(),
+  expiresAt: z.number(),
+  createdAt: z.number(),
+});
+export type AdminInviteDto = z.infer<typeof AdminInviteDtoSchema>;
+
+export const CreateInviteResponseDtoSchema = z.object({
+  invite: AdminInviteDtoSchema,
+  inviteUrl: z.string().url(),
+});
+export type CreateInviteResponseDto = z.infer<typeof CreateInviteResponseDtoSchema>;

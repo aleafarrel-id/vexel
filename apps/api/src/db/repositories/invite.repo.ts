@@ -1,4 +1,5 @@
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import type { InviteType } from "@vexel/shared";
+import { and, desc, eq, gt, lt, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { invitesPg, sessionsPg, usersPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
@@ -12,6 +13,8 @@ export type ConsumePasswordResetOutcome =
 export interface InviteRepository {
   create(input: NewInviteInput): Promise<InviteRow>;
   findByTokenHash(tokenHash: string): Promise<InviteRow | null>;
+  listByType(type: InviteType): Promise<InviteRow[]>;
+  deleteById(id: string): Promise<boolean>;
   consumePasswordReset(params: {
     tokenHash: string;
     newPasswordHash: string;
@@ -50,6 +53,22 @@ export function createSqliteInviteRepository(db: BunSQLiteDatabase): InviteRepos
         .where(eq(invitesSqlite.tokenHash, tokenHash))
         .limit(1);
       return row ?? null;
+    },
+
+    async listByType(type) {
+      return db
+        .select()
+        .from(invitesSqlite)
+        .where(eq(invitesSqlite.type, type))
+        .orderBy(desc(invitesSqlite.createdAt), desc(invitesSqlite.id));
+    },
+
+    async deleteById(id) {
+      const deleted = await db
+        .delete(invitesSqlite)
+        .where(eq(invitesSqlite.id, id))
+        .returning({ id: invitesSqlite.id });
+      return deleted.length > 0;
     },
 
     async consumePasswordReset(params) {
@@ -134,6 +153,22 @@ export function createPgInviteRepository(db: AnyPgDatabase): InviteRepository {
         .where(eq(invitesPg.tokenHash, tokenHash))
         .limit(1);
       return row ?? null;
+    },
+
+    async listByType(type) {
+      return db
+        .select()
+        .from(invitesPg)
+        .where(eq(invitesPg.type, type))
+        .orderBy(desc(invitesPg.createdAt), desc(invitesPg.id));
+    },
+
+    async deleteById(id) {
+      const deleted = await db
+        .delete(invitesPg)
+        .where(eq(invitesPg.id, id))
+        .returning({ id: invitesPg.id });
+      return deleted.length > 0;
     },
 
     async consumePasswordReset(params) {

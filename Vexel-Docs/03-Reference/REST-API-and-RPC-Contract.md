@@ -121,10 +121,11 @@ Accessible via either `requireAuth` (`vexel_session` cookie) OR `requireShareAcc
 
 ---
 
-## 7. Admin Console (`/api/admin` — `requireAuth` + `requireAdmin`)
+## 7. Admin Console (`/api/admin` — `requireAuth` + `requireAdmin`) — *Implemented*
 
-- `GET /api/admin/overview` — Instance metrics (`totalUsers`, `totalFiles`, `totalStorageUsed`, `dbDriver`, `storageDriver`, `thumbnailQueueDepth`).
-- `GET /api/admin/users` & `PATCH /api/admin/users/:id` — Manage user `role`, `storageQuota`, and `isActive`.
-- `POST /api/admin/users/:id/reset-link` — Generates one-time password reset URL (`/reset-password?token=...`, valid 1 hour).
-- `GET /api/admin/settings` & `PATCH /api/admin/settings` — Configure `instanceName`, `registrationMode`, `defaultQuotaBytes`, `maxFileSizeBytes`.
-- `GET /api/admin/invites`, `POST /api/admin/invites`, `DELETE /api/admin/invites/:id` — Manage invite tokens.
+- `GET /api/admin/overview` — Instance metrics (`totalUsers`, `activeUsers`, `totalFiles`, `totalFolders`, `totalStorageUsed`, `dbDriver`, `storageDriver`, `thumbnailQueueDepth`).
+- `GET /api/admin/users` — Paginated & searchable user list (`?q=&limit=&offset=`, returning `{ users, total }`, never exposing `passwordHash`).
+- `PATCH /api/admin/users/:id` — Manage user `role`, `storageQuota` (`-1` = unlimited), and `isActive`. Blocks self-demotion/self-suspension and last-active-admin lockout (`400 VALIDATION_ERROR`); suspending a user atomically revokes all active sessions.
+- `POST /api/admin/users/:id/reset-link` — Generates one-time password reset URL (`<baseUrl>/reset-password?token=...`, valid 1 hour, SHA-256 hashed in `invites`).
+- `GET /api/admin/settings` & `PATCH /api/admin/settings` — Read/configure `instanceName`, `registrationMode`, `defaultQuotaBytes`, and `maxFileSizeBytes` (`setupCompleted` is immutable via this route).
+- `GET /api/admin/invites`, `POST /api/admin/invites`, `DELETE /api/admin/invites/:id` — List active registration invites (never returning `tokenHash`), mint CSPRNG invite URLs (`<baseUrl>/register?invite=...`), and revoke invites.

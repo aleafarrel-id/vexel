@@ -1,0 +1,247 @@
+import type {
+  AdminInviteDto,
+  AdminOverviewDto,
+  AdminSettingsDto,
+  AdminUserDto,
+  CreateInviteRequest,
+  CreateInviteResponseDto,
+  ListAdminUsersQuery,
+  ResetLinkResponseDto,
+  UpdateAdminSettingsRequest,
+  UpdateAdminUserRequest,
+} from "@vexel/shared";
+import type { AppEnv } from "../config/env";
+import type { DatabaseContext } from "../db";
+import type { InviteRow, SystemSettingsMap, UserRow } from "../db/schema/types";
+import { AppError } from "../errors/app-error";
+import type { StorageAdapter } from "../storage/adapter";
+import { generateOpaqueToken } from "./auth.service";
+import type { ThumbnailService } from "./thumbnail.service";
+
+const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000; // 1 hour per spec
+
+export function toAdminUserDto(row: UserRow): AdminUserDto {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role,
+    isActive: row.isActive,
+    storageQuota: row.storageQuota,
+    storageUsed: row.storageUsed,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+  };
+}
+
+export function toAdminSettingsDto(settings: SystemSettingsMap): AdminSettingsDto {
+  return {
+    setupCompleted: settings.setup_completed,
+    instanceName: settings.instance_name,
+    registrationMode: settings.registration_mode,
+    defaultQuotaBytes: settings.default_quota_bytes,
+    maxFileSizeBytes: settings.max_file_size_bytes,
+  };
+}
+
+export function toAdminInviteDto(row: InviteRow): AdminInviteDto {
+  return {
+    id: row.id,
+    type: row.type,
+    targetUserId: row.targetUserId,
+    createdBy: row.createdBy,
+    maxUses: row.maxUses,
+    usedCount: row.usedCount,
+    expiresAt: row.expiresAt,
+    createdAt: row.createdAt,
+  };
+}
+
+export interface AdminServiceDeps {
+  readonly env: AppEnv;
+  readonly db: DatabaseContext;
+  readonly storage: StorageAdapter;
+  readonly thumbnailService: ThumbnailService;
+}
+
+export class AdminService {
+  private readonly env: AppEnv;
+  private readonly db: DatabaseContext;
+  private readonly storage: StorageAdapter;
+  private readonly thumbnailService: ThumbnailService;
+
+  constructor(deps: AdminServiceDeps) {
+    this.env = deps.env;
+    this.db = deps.db;
+    this.storage = deps.storage;
+    this.thumbnailService = deps.thumbnailService;
+  }
+
+  private getPublicBaseUrl(): string {
+    return (this.env.FRONTEND_URL ?? this.env.APP_URL).replace(/\/+$/, "");
+  }
+
+  public async getOverview(): Promise<AdminOverviewDto> {
+    const [userStats, nodeStats] = await Promise.all([
+      this.db.repos.users.getAdminStats(),
+      this.db.repos.nodes.getAdminNodeStats(),
+    ]);
+
+    return {
+      totalUsers: userStats.totalUsers,
+      activeUsers: userStats.activeUsers,
+      totalFiles: nodeStats.totalFiles,
+      totalFolders: nodeStats.totalFolders,
+      totalStorageUsed: userStats.totalStorageUsed,
+      dbDriver: this.db.driver,
+      storageDriver: this.storage.driverName,
+      thumbnailQueueDepth: this.thumbnailService.getQueueDepth(),
+    };
+  }
+
+  public async listUsers(
+    query: ListAdminUsersQuery,
+  ): Promise<{ users: AdminUserDto[]; total: number }> {
+    const { users, total } = await this.db.repos.users.listUsers({
+      search: query.q,
+      limit: query.limit,
+      offset: query.offset,
+    });
+    return {
+      users: users.map(toAdminUserDto),
+      total,
+    };
+  }
+
+  public async updateUser(params: {
+    actorUserId: string;
+    targetUserId: string;
+    input: UpdateAdminUserRequest;
+  }): Promise<AdminUserDto> {
+    const existing = await this.db.repos.users.findById(params.targetUserId);
+    if (!existing) {
+      throw new AppError("NOT_FOUND", 404, "User account not found.");
+    }
+
+    const wouldRemoveAdminAccess =
+      existing.role === "ADMIN" &&
+      existing.isActive &&
+      (params.input.role === "USER" || params.input.isActive === false);
+
+    if (params.actorUserId === params.targetUserId && wouldRemoveAdminAccess) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        "You cannot suspend or remove administrator privileges from your own account.",
+      );
+    }
+
+    if (wouldRemoveAdminAccess) {
+      const activeAdmins = await this.db.repos.users.countActiveAdmins();
+      if (activeAdmins <= 1) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          "Cannot suspend or demote the last active administrator.",
+        );
+      }
+    }
+
+    const updated = await this.db.repos.users.updateUserAdmin({
+      userId: params.targetUserId,
+      role: params.input.role,
+      storageQuota: params.input.storageQuota,
+      isActive: params.input.isActive,
+    });
+    if (!updated) {
+      throw new AppError("NOT_FOUND", 404, "User account not found.");
+    }
+
+    return toAdminUserDto(updated);
+  }
+
+  public async createPasswordResetLink(params: {
+    actorUserId: string;
+    targetUserId: string;
+  }): Promise<ResetLinkResponseDto> {
+    const target = await this.db.repos.users.findById(params.targetUserId);
+    if (!target) {
+      throw new AppError("NOT_FOUND", 404, "User account not found.");
+    }
+
+    const { rawToken, tokenHash } = generateOpaqueToken(32);
+    const expiresAt = Date.now() + PASSWORD_RESET_TTL_MS;
+
+    await this.db.repos.invites.create({
+      tokenHash,
+      type: "PASSWORD_RESET",
+      targetUserId: target.id,
+      createdBy: params.actorUserId,
+      maxUses: 1,
+      expiresAt,
+    });
+
+    const resetUrl = `${this.getPublicBaseUrl()}/reset-password?token=${encodeURIComponent(rawToken)}`;
+    return { resetUrl, expiresAt };
+  }
+
+  public async getSettings(): Promise<AdminSettingsDto> {
+    const settings = await this.db.repos.settings.getAll();
+    return toAdminSettingsDto(settings);
+  }
+
+  public async updateSettings(input: UpdateAdminSettingsRequest): Promise<AdminSettingsDto> {
+    const updates: Array<Promise<void>> = [];
+    if (input.instanceName !== undefined) {
+      updates.push(this.db.repos.settings.set("instance_name", input.instanceName));
+    }
+    if (input.registrationMode !== undefined) {
+      updates.push(this.db.repos.settings.set("registration_mode", input.registrationMode));
+    }
+    if (input.defaultQuotaBytes !== undefined) {
+      updates.push(this.db.repos.settings.set("default_quota_bytes", input.defaultQuotaBytes));
+    }
+    if (input.maxFileSizeBytes !== undefined) {
+      updates.push(this.db.repos.settings.set("max_file_size_bytes", input.maxFileSizeBytes));
+    }
+    await Promise.all(updates);
+
+    const refreshed = await this.db.repos.settings.getAll();
+    return toAdminSettingsDto(refreshed);
+  }
+
+  public async listInvites(): Promise<AdminInviteDto[]> {
+    const rows = await this.db.repos.invites.listByType("REGISTRATION_INVITE");
+    return rows.map(toAdminInviteDto);
+  }
+
+  public async createInvite(
+    actorUserId: string,
+    input: CreateInviteRequest,
+  ): Promise<CreateInviteResponseDto> {
+    const { rawToken, tokenHash } = generateOpaqueToken(32);
+    const expiresAt = Date.now() + input.expiresInHours * 60 * 60 * 1000;
+
+    const row = await this.db.repos.invites.create({
+      tokenHash,
+      type: "REGISTRATION_INVITE",
+      targetUserId: null,
+      createdBy: actorUserId,
+      maxUses: input.maxUses,
+      expiresAt,
+    });
+
+    const inviteUrl = `${this.getPublicBaseUrl()}/register?invite=${encodeURIComponent(rawToken)}`;
+    return {
+      invite: toAdminInviteDto(row),
+      inviteUrl,
+    };
+  }
+
+  public async deleteInvite(inviteId: string): Promise<void> {
+    const deleted = await this.db.repos.invites.deleteById(inviteId);
+    if (!deleted) {
+      throw new AppError("NOT_FOUND", 404, "Invite token not found.");
+    }
+  }
+}

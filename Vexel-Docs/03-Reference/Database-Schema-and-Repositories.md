@@ -216,16 +216,21 @@ On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listene
    - `setup_completed`: `false`
 
 > [!tip] In-Process Dual-Dialect Contract Tests
-> `apps/api/src/db/repositories/__tests__/repositories.repo.test.ts` and `apps/api/src/db/repositories/__tests__/shares-uploads.repo.test.ts` run the exact same repository contract suites (`describe.each(["sqlite", "postgres"])`) against both native `Bun.sqlite` and an in-process PostgreSQL engine (`@electric-sql/pglite`) using our real `migrations/pg/*.sql` files — proving SQL parity (including JSON array append `json_insert` vs `jsonb ||`, atomic `max_downloads` caps, and transactional `insertFileNodeWithQuota`) on every `bun test` invocation without requiring a running Docker daemon.
+> `apps/api/src/db/repositories/__tests__/repositories.repo.test.ts`, `shares-uploads.repo.test.ts`, and `admin-housekeeping.repo.test.ts` run identical repository contract suites (`describe.each(["sqlite", "postgres"])`) against both native `Bun.sqlite` and an in-process PostgreSQL engine (`@electric-sql/pglite`) using our real `migrations/pg/*.sql` files — proving SQL parity (including JSON array append `json_insert` vs `jsonb ||`, atomic `max_downloads` caps, SQL admin aggregates, escaped LIKE search, transactional session revocation on suspend, partial-index expired Trash queries, and transactional `insertFileNodeWithQuota`) on every `bun test` invocation without requiring a running Docker daemon.
 
 ---
 
-## 4. Repository Seam Additions (`ShareRepository`, `UploadSessionRepository`, `NodeRepository`)
+## 4. Repository Seam Additions (`UserRepository`, `NodeRepository`, `InviteRepository`, `ShareRepository`, `UploadSessionRepository`)
 
+- **`UserRepository` (`user.repo.ts`):**
+  - `countActiveAdmins()`, `getAdminStats()` (single SQL aggregate), `listUsers({ search, limit, offset })` (escaped LIKE), and `updateUserAdmin()` (atomic transaction that revokes all user sessions when `isActive: false`).
 - **`NodeRepository` (`node.repo.ts`):**
   - `findById(nodeId)` *(unscoped)* — Used exclusively by `ShareService` and guest `UploadService` flows immediately followed by `assertNodeWithinShareScope()`. All private `/api/nodes/*` flows continue using `findByIdForOwner(ownerId, nodeId)`.
   - `listChildrenForShare(ownerId, parentId)` — Returns active (`deleted_at IS NULL`) direct children ordered deterministically (folders first, case-insensitive name, ID tie-break).
   - `insertFileNodeWithQuota(input)` — Used by `UploadService.completeUpload()` to atomically verify sibling conflict, increment `users.storage_used` conditionally against `storage_quota`, and insert the `FILE` node in one transaction.
+  - `getAdminNodeStats()`, `updateThumbnailState()` (active-only update for `ThumbnailService`), and `listExpiredTrashedRoots(cutoffMs)` (leveraging partial index `idx_nodes_deleted_at` for hourly `HousekeepingJob`).
+- **`InviteRepository` (`invite.repo.ts`):**
+  - `listByType(type)` and `deleteById(id)` supporting `/api/admin/invites`.
 - **`ShareRepository` (`share.repo.ts`):**
   - `create`, `findByToken`, `findById`, `listByCreatedBy`, `update` (owner-scoped with no-op empty-update guard), `deleteById` (owner-scoped), and `atomicIncrementDownload` (`WHERE id = :id AND (max_downloads IS NULL OR download_count < max_downloads)`).
 - **`UploadSessionRepository` (`upload-session.repo.ts`):**

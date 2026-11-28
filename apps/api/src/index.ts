@@ -14,7 +14,7 @@ const logger = pino({
 
 const db = await initializeDatabase(env);
 const storage = createStorageAdapter(env);
-const { app } = createApp({ env, db, storage, logger });
+const { app, thumbnailService, housekeepingJob } = createApp({ env, db, storage, logger });
 
 // Single-container production static serving (supports STATIC_DIR, ./public, or ./apps/web/dist)
 const candidateStaticDirs = [
@@ -46,6 +46,8 @@ const server = Bun.serve({
   fetch: app.fetch,
 });
 
+housekeepingJob.start();
+
 logger.info(
   {
     host: env.HOST,
@@ -61,7 +63,9 @@ async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
   logger.info({ signal }, "Shutting down Vexel server gracefully");
+  housekeepingJob.stop();
   await server.stop();
+  await thumbnailService.stop();
   await db.close();
   process.exit(0);
 }

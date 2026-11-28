@@ -1,5 +1,11 @@
-import type { BreadcrumbItem, NodeSortField, NodeType, SortDirection } from "@vexel/shared";
-import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import type {
+  BreadcrumbItem,
+  NodeSortField,
+  NodeType,
+  SortDirection,
+  ThumbnailStatus,
+} from "@vexel/shared";
+import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { z } from "zod";
 import { nodesPg, usersPg } from "../schema/pg";
@@ -77,6 +83,16 @@ export type InsertFileNodeOutcome =
   | { readonly ok: true; readonly node: NodeRow }
   | { readonly ok: false; readonly reason: "NAME_CONFLICT" | "QUOTA_EXCEEDED" };
 
+export interface AdminNodeStats {
+  readonly totalFiles: number;
+  readonly totalFolders: number;
+}
+
+export interface ExpiredTrashedNodeRef {
+  readonly ownerId: string;
+  readonly path: string;
+}
+
 export interface NodeRepository {
   findByIdForOwner(ownerId: string, nodeId: string): Promise<NodeRow | null>;
   /** Find a node by ID without ownership filter — used for ShareScope verification. */
@@ -136,6 +152,15 @@ export interface NodeRepository {
     ownerId: string;
     rootPaths: readonly string[];
   }): Promise<NodeRow[]>;
+  getAdminNodeStats(): Promise<AdminNodeStats>;
+  updateThumbnailState(params: {
+    ownerId: string;
+    nodeId: string;
+    thumbnailStatus: ThumbnailStatus;
+    thumbnailKey?: string | null | undefined;
+    now?: number | undefined;
+  }): Promise<boolean>;
+  listExpiredTrashedRoots(cutoffMs: number, limit?: number): Promise<ExpiredTrashedNodeRef[]>;
 }
 
 function buildNextCursor(
@@ -637,6 +662,54 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
         )
         .orderBy(asc(nodesSqlite.path));
     },
+
+    async getAdminNodeStats() {
+      const [row] = await db
+        .select({
+          totalFiles: sql<number>`COALESCE(SUM(CASE WHEN ${nodesSqlite.type} = 'FILE' THEN 1 ELSE 0 END), 0)`,
+          totalFolders: sql<number>`COALESCE(SUM(CASE WHEN ${nodesSqlite.type} = 'FOLDER' AND ${nodesSqlite.deletedAt} IS NULL THEN 1 ELSE 0 END), 0)`,
+        })
+        .from(nodesSqlite);
+      return {
+        totalFiles: Number(row?.totalFiles ?? 0),
+        totalFolders: Number(row?.totalFolders ?? 0),
+      };
+    },
+
+    async updateThumbnailState(params) {
+      const now = params.now ?? Date.now();
+      const setClause: Partial<typeof nodesSqlite.$inferInsert> = {
+        thumbnailStatus: params.thumbnailStatus,
+        updatedAt: now,
+      };
+      if (params.thumbnailKey !== undefined) {
+        setClause.thumbnailKey = params.thumbnailKey;
+      }
+      const updated = await db
+        .update(nodesSqlite)
+        .set(setClause)
+        .where(
+          and(
+            eq(nodesSqlite.id, params.nodeId),
+            eq(nodesSqlite.ownerId, params.ownerId),
+            isNull(nodesSqlite.deletedAt),
+          ),
+        )
+        .returning({ id: nodesSqlite.id });
+      return updated.length > 0;
+    },
+
+    async listExpiredTrashedRoots(cutoffMs, limit = 500) {
+      return db
+        .select({
+          ownerId: nodesSqlite.ownerId,
+          path: nodesSqlite.path,
+        })
+        .from(nodesSqlite)
+        .where(and(isNotNull(nodesSqlite.deletedAt), lte(nodesSqlite.deletedAt, cutoffMs)))
+        .orderBy(asc(nodesSqlite.deletedAt), asc(nodesSqlite.id))
+        .limit(limit);
+    },
   };
 }
 
@@ -1109,6 +1182,54 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           ),
         )
         .orderBy(asc(nodesPg.path));
+    },
+
+    async getAdminNodeStats() {
+      const [row] = await db
+        .select({
+          totalFiles: sql<number>`COALESCE(SUM(CASE WHEN ${nodesPg.type} = 'FILE' THEN 1 ELSE 0 END), 0)`,
+          totalFolders: sql<number>`COALESCE(SUM(CASE WHEN ${nodesPg.type} = 'FOLDER' AND ${nodesPg.deletedAt} IS NULL THEN 1 ELSE 0 END), 0)`,
+        })
+        .from(nodesPg);
+      return {
+        totalFiles: Number(row?.totalFiles ?? 0),
+        totalFolders: Number(row?.totalFolders ?? 0),
+      };
+    },
+
+    async updateThumbnailState(params) {
+      const now = params.now ?? Date.now();
+      const setClause: Partial<typeof nodesPg.$inferInsert> = {
+        thumbnailStatus: params.thumbnailStatus,
+        updatedAt: now,
+      };
+      if (params.thumbnailKey !== undefined) {
+        setClause.thumbnailKey = params.thumbnailKey;
+      }
+      const updated = await db
+        .update(nodesPg)
+        .set(setClause)
+        .where(
+          and(
+            eq(nodesPg.id, params.nodeId),
+            eq(nodesPg.ownerId, params.ownerId),
+            isNull(nodesPg.deletedAt),
+          ),
+        )
+        .returning({ id: nodesPg.id });
+      return updated.length > 0;
+    },
+
+    async listExpiredTrashedRoots(cutoffMs, limit = 500) {
+      return db
+        .select({
+          ownerId: nodesPg.ownerId,
+          path: nodesPg.path,
+        })
+        .from(nodesPg)
+        .where(and(isNotNull(nodesPg.deletedAt), lte(nodesPg.deletedAt, cutoffMs)))
+        .orderBy(asc(nodesPg.deletedAt), asc(nodesPg.id))
+        .limit(limit);
     },
   };
 }

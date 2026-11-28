@@ -1,9 +1,11 @@
-import { and, count, eq, gt, lt, sql } from "drizzle-orm";
+import type { UserRole } from "@vexel/shared";
+import { and, count, desc, eq, gt, lt, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { invitesPg, sessionsPg, systemSettingsPg, usersPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
 import { invitesSqlite, sessionsSqlite, systemSettingsSqlite, usersSqlite } from "../schema/sqlite";
 import type { NewSessionInput, NewUserInput, SessionRow, UserRow } from "../schema/types";
+import { escapeLikePattern } from "./node.repo";
 
 export type SetupFirstAdminOutcome =
   | { readonly ok: true; readonly user: UserRow; readonly session: SessionRow }
@@ -16,8 +18,29 @@ export type RegisterUserOutcome =
       readonly reason: "EMAIL_ALREADY_EXISTS" | "INVALID_INVITE_TOKEN";
     };
 
+export interface AdminUserStats {
+  readonly totalUsers: number;
+  readonly activeUsers: number;
+  readonly totalStorageUsed: number;
+}
+
+export interface UpdateUserAdminParams {
+  readonly userId: string;
+  readonly role?: UserRole | undefined;
+  readonly storageQuota?: number | undefined;
+  readonly isActive?: boolean | undefined;
+  readonly now?: number | undefined;
+}
+
 export interface UserRepository {
   countUsers(): Promise<number>;
+  countActiveAdmins(): Promise<number>;
+  getAdminStats(): Promise<AdminUserStats>;
+  listUsers(params: {
+    search?: string | undefined;
+    limit: number;
+    offset: number;
+  }): Promise<{ users: UserRow[]; total: number }>;
   findById(id: string): Promise<UserRow | null>;
   findByEmail(email: string): Promise<UserRow | null>;
   createFirstAdminWithSession(params: {
@@ -29,6 +52,7 @@ export interface UserRepository {
     session: Omit<NewSessionInput, "userId">;
     inviteTokenHash?: string | undefined;
   }): Promise<RegisterUserOutcome>;
+  updateUserAdmin(params: UpdateUserAdminParams): Promise<UserRow | null>;
   tryIncrementStorageUsed(userId: string, deltaBytes: number): Promise<boolean>;
   decrementStorageUsed(userId: string, deltaBytes: number): Promise<void>;
 }
@@ -38,6 +62,61 @@ export function createSqliteUserRepository(db: BunSQLiteDatabase): UserRepositor
     async countUsers() {
       const [row] = await db.select({ total: count() }).from(usersSqlite);
       return row?.total ?? 0;
+    },
+
+    async countActiveAdmins() {
+      const [row] = await db
+        .select({ total: count() })
+        .from(usersSqlite)
+        .where(and(eq(usersSqlite.role, "ADMIN"), eq(usersSqlite.isActive, true)));
+      return row?.total ?? 0;
+    },
+
+    async getAdminStats() {
+      const [row] = await db
+        .select({
+          totalUsers: count(),
+          activeUsers: sql<number>`COALESCE(SUM(CASE WHEN ${usersSqlite.isActive} = 1 THEN 1 ELSE 0 END), 0)`,
+          totalStorageUsed: sql<number>`COALESCE(SUM(${usersSqlite.storageUsed}), 0)`,
+        })
+        .from(usersSqlite);
+      return {
+        totalUsers: Number(row?.totalUsers ?? 0),
+        activeUsers: Number(row?.activeUsers ?? 0),
+        totalStorageUsed: Number(row?.totalStorageUsed ?? 0),
+      };
+    },
+
+    async listUsers(params) {
+      const search = params.search?.trim().toLowerCase();
+      const whereClause =
+        search && search.length > 0
+          ? (() => {
+              const pattern = `%${escapeLikePattern(search)}%`;
+              return or(
+                sql`LOWER(${usersSqlite.email}) LIKE ${pattern} ESCAPE '\\'`,
+                sql`LOWER(${usersSqlite.name}) LIKE ${pattern} ESCAPE '\\'`,
+              );
+            })()
+          : undefined;
+
+      const [countRow] = whereClause
+        ? await db.select({ total: count() }).from(usersSqlite).where(whereClause)
+        : await db.select({ total: count() }).from(usersSqlite);
+
+      const baseQuery = db.select().from(usersSqlite);
+      const users = whereClause
+        ? await baseQuery
+            .where(whereClause)
+            .orderBy(desc(usersSqlite.createdAt), desc(usersSqlite.id))
+            .limit(params.limit)
+            .offset(params.offset)
+        : await baseQuery
+            .orderBy(desc(usersSqlite.createdAt), desc(usersSqlite.id))
+            .limit(params.limit)
+            .offset(params.offset);
+
+      return { users, total: Number(countRow?.total ?? 0) };
     },
 
     async findById(id) {
@@ -206,6 +285,32 @@ export function createSqliteUserRepository(db: BunSQLiteDatabase): UserRepositor
       });
     },
 
+    async updateUserAdmin(params) {
+      const now = params.now ?? Date.now();
+      return db.transaction((tx): UserRow | null => {
+        const setClause: Partial<typeof usersSqlite.$inferInsert> = { updatedAt: now };
+        if (params.role !== undefined) setClause.role = params.role;
+        if (params.storageQuota !== undefined) setClause.storageQuota = params.storageQuota;
+        if (params.isActive !== undefined) setClause.isActive = params.isActive;
+
+        const [updated] = tx
+          .update(usersSqlite)
+          .set(setClause)
+          .where(eq(usersSqlite.id, params.userId))
+          .returning()
+          .all();
+
+        if (!updated) return null;
+
+        // Immediately revoke all active sessions when an account is suspended
+        if (params.isActive === false) {
+          tx.delete(sessionsSqlite).where(eq(sessionsSqlite.userId, params.userId)).run();
+        }
+
+        return updated;
+      });
+    },
+
     async tryIncrementStorageUsed(userId, deltaBytes) {
       if (deltaBytes <= 0) return true;
       const now = Date.now();
@@ -244,6 +349,61 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
     async countUsers() {
       const [row] = await db.select({ total: count() }).from(usersPg);
       return row?.total ?? 0;
+    },
+
+    async countActiveAdmins() {
+      const [row] = await db
+        .select({ total: count() })
+        .from(usersPg)
+        .where(and(eq(usersPg.role, "ADMIN"), eq(usersPg.isActive, true)));
+      return row?.total ?? 0;
+    },
+
+    async getAdminStats() {
+      const [row] = await db
+        .select({
+          totalUsers: count(),
+          activeUsers: sql<number>`COALESCE(SUM(CASE WHEN ${usersPg.isActive} THEN 1 ELSE 0 END), 0)`,
+          totalStorageUsed: sql<number>`COALESCE(SUM(${usersPg.storageUsed}), 0)`,
+        })
+        .from(usersPg);
+      return {
+        totalUsers: Number(row?.totalUsers ?? 0),
+        activeUsers: Number(row?.activeUsers ?? 0),
+        totalStorageUsed: Number(row?.totalStorageUsed ?? 0),
+      };
+    },
+
+    async listUsers(params) {
+      const search = params.search?.trim().toLowerCase();
+      const whereClause =
+        search && search.length > 0
+          ? (() => {
+              const pattern = `%${escapeLikePattern(search)}%`;
+              return or(
+                sql`LOWER(${usersPg.email}) LIKE ${pattern} ESCAPE '\\'`,
+                sql`LOWER(${usersPg.name}) LIKE ${pattern} ESCAPE '\\'`,
+              );
+            })()
+          : undefined;
+
+      const [countRow] = whereClause
+        ? await db.select({ total: count() }).from(usersPg).where(whereClause)
+        : await db.select({ total: count() }).from(usersPg);
+
+      const baseQuery = db.select().from(usersPg);
+      const users = whereClause
+        ? await baseQuery
+            .where(whereClause)
+            .orderBy(desc(usersPg.createdAt), desc(usersPg.id))
+            .limit(params.limit)
+            .offset(params.offset)
+        : await baseQuery
+            .orderBy(desc(usersPg.createdAt), desc(usersPg.id))
+            .limit(params.limit)
+            .offset(params.offset);
+
+      return { users, total: Number(countRow?.total ?? 0) };
     },
 
     async findById(id) {
@@ -393,6 +553,30 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
         }
 
         return { ok: true, user: createdUser, session: createdSession };
+      });
+    },
+
+    async updateUserAdmin(params) {
+      const now = params.now ?? Date.now();
+      return db.transaction(async (tx): Promise<UserRow | null> => {
+        const setClause: Partial<typeof usersPg.$inferInsert> = { updatedAt: now };
+        if (params.role !== undefined) setClause.role = params.role;
+        if (params.storageQuota !== undefined) setClause.storageQuota = params.storageQuota;
+        if (params.isActive !== undefined) setClause.isActive = params.isActive;
+
+        const [updated] = await tx
+          .update(usersPg)
+          .set(setClause)
+          .where(eq(usersPg.id, params.userId))
+          .returning();
+
+        if (!updated) return null;
+
+        if (params.isActive === false) {
+          await tx.delete(sessionsPg).where(eq(sessionsPg.userId, params.userId));
+        }
+
+        return updated;
       });
     },
 

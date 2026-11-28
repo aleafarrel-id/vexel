@@ -4,6 +4,7 @@ import pino, { type Logger } from "pino";
 import type { AppEnv } from "./config/env";
 import { resolveAppSecret } from "./config/secret";
 import type { DatabaseContext } from "./db";
+import { HousekeepingJob } from "./jobs/housekeeping.job";
 import { createCsrfMiddleware } from "./middleware/csrf.middleware";
 import {
   createErrorHandler,
@@ -11,14 +12,17 @@ import {
   securityHeadersMiddleware,
 } from "./middleware/error.middleware";
 import { SlidingWindowRateLimiter } from "./middleware/rate-limit.middleware";
+import { createAdminRoutes } from "./routes/admin.route";
 import { createAuthRoutes } from "./routes/auth.route";
 import { createNodesRoutes } from "./routes/nodes.route";
 import { createSharesRoutes } from "./routes/shares.route";
 import { createSystemRoutes } from "./routes/system.route";
 import { createUploadsRoutes } from "./routes/uploads.route";
+import { AdminService } from "./services/admin.service";
 import { AuthService } from "./services/auth.service";
 import { NodeService } from "./services/node.service";
 import { ShareService } from "./services/share.service";
+import { ThumbnailService } from "./services/thumbnail.service";
 import { UploadService } from "./services/upload.service";
 import type { StorageAdapter } from "./storage/adapter";
 import type { HonoAppBindings } from "./types/context";
@@ -42,10 +46,29 @@ export function createApp(deps: AppDependencies) {
   const appSecret = resolveAppSecret(deps.env);
 
   const rateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
+  const thumbnailService = new ThumbnailService({
+    repos: deps.db.repos,
+    storage: deps.storage,
+    logger,
+    maxConcurrency: deps.env.MAX_THUMBNAIL_CONCURRENCY,
+  });
+  const housekeepingJob = new HousekeepingJob({
+    repos: deps.db.repos,
+    storage: deps.storage,
+    logger,
+    trashRetentionDays: deps.env.TRASH_RETENTION_DAYS,
+  });
+
   const authService = new AuthService(deps.db.repos);
   const nodeService = new NodeService(deps.db.repos, deps.storage);
   const shareService = new ShareService(deps.db.repos, deps.storage, appSecret);
-  const uploadService = new UploadService(deps.db.repos, deps.storage);
+  const uploadService = new UploadService(deps.db.repos, deps.storage, thumbnailService);
+  const adminService = new AdminService({
+    env: deps.env,
+    db: deps.db,
+    storage: deps.storage,
+    thumbnailService,
+  });
 
   const baseApp = new Hono<HonoAppBindings>();
 
@@ -128,6 +151,13 @@ export function createApp(deps: AppDependencies) {
         uploadService,
         shareService,
       }),
+    )
+    .route(
+      "/api/admin",
+      createAdminRoutes({
+        repos: deps.db.repos,
+        adminService,
+      }),
     );
 
   return {
@@ -136,6 +166,9 @@ export function createApp(deps: AppDependencies) {
     nodeService,
     shareService,
     uploadService,
+    adminService,
+    thumbnailService,
+    housekeepingJob,
     rateLimiter,
     logger,
   };

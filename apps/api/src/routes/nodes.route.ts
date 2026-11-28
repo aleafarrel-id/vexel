@@ -124,6 +124,23 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
         });
       },
     )
+    .get("/:id/thumbnail", zValidator("param", NodeIdParamSchema, zodHook), async (c) => {
+      const user = c.get("user");
+      const { id } = c.req.valid("param");
+      const outcome = await deps.nodeService.streamFileThumbnail(user.id, id);
+
+      if (outcome.kind === "redirect") {
+        for (const [k, v] of Object.entries(outcome.headers)) {
+          c.header(k, v);
+        }
+        return c.redirect(outcome.url, 302);
+      }
+
+      return new Response(outcome.stream, {
+        status: outcome.status,
+        headers: outcome.headers,
+      });
+    })
     .post("/archive", zValidator("json", BatchNodeIdsRequestSchema, zodHook), async (c) => {
       const user = c.get("user");
       const { nodeIds } = c.req.valid("json");

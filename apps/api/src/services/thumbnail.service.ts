@@ -1,0 +1,237 @@
+import { isThumbnailableMime } from "@vexel/shared";
+import type { Logger } from "pino";
+import sharp from "sharp";
+import type { Repositories } from "../db";
+import type { StorageAdapter } from "../storage/adapter";
+
+/** Maximum source image byte size eligible for in-process decoding (anti-OOM). */
+const MAX_THUMBNAIL_SOURCE_BYTES = 50 * 1024 * 1024; // 50 MiB
+/** Pixel-bomb protection: ~100 megapixels max decoded pixel area. */
+const MAX_INPUT_PIXELS = 100_000_000;
+const THUMBNAIL_DIMENSION_PX = 400;
+const THUMBNAIL_WEBP_QUALITY = 78;
+const DEFAULT_MAX_QUEUE_SIZE = 500;
+
+export interface ThumbnailJob {
+  readonly nodeId: string;
+  readonly ownerId: string;
+  readonly storageKey: string;
+  readonly mimeType: string;
+}
+
+export interface ThumbnailServiceDeps {
+  readonly repos: Repositories;
+  readonly storage: StorageAdapter;
+  readonly logger: Logger;
+  readonly maxConcurrency: number;
+  readonly maxQueueSize?: number | undefined;
+}
+
+/**
+ * Bounded in-process thumbnail worker generating 400x400 WebP thumbnails via `sharp`.
+ * Enforces concurrency limits, queue-size caps, decompression-bomb pixel caps, and
+ * orphan cleanup if the source node is deleted while queued.
+ */
+export class ThumbnailService {
+  private readonly repos: Repositories;
+  private readonly storage: StorageAdapter;
+  private readonly logger: Logger;
+  private readonly maxConcurrency: number;
+  private readonly maxQueueSize: number;
+
+  private readonly queue: ThumbnailJob[] = [];
+  private readonly queuedIds = new Set<string>();
+  private activeCount = 0;
+  private stopped = false;
+  private idleWaiters: Array<() => void> = [];
+
+  constructor(deps: ThumbnailServiceDeps) {
+    this.repos = deps.repos;
+    this.storage = deps.storage;
+    this.logger = deps.logger;
+    this.maxConcurrency = Math.max(1, deps.maxConcurrency);
+    this.maxQueueSize = deps.maxQueueSize ?? DEFAULT_MAX_QUEUE_SIZE;
+  }
+
+  public getQueueDepth(): number {
+    return this.queue.length + this.activeCount;
+  }
+
+  public enqueue(job: ThumbnailJob): boolean {
+    if (this.stopped) return false;
+    if (!isThumbnailableMime(job.mimeType)) return false;
+    if (this.queuedIds.has(job.nodeId)) return false;
+    if (this.queue.length >= this.maxQueueSize) {
+      this.logger.warn(
+        { nodeId: job.nodeId, queueLength: this.queue.length },
+        "Thumbnail queue at capacity; dropping thumbnail job",
+      );
+      return false;
+    }
+
+    this.queuedIds.add(job.nodeId);
+    this.queue.push(job);
+    this.pump();
+    return true;
+  }
+
+  /**
+   * Resolves once all currently queued and active thumbnail jobs have completed.
+   */
+  public waitForIdle(): Promise<void> {
+    if (this.queue.length === 0 && this.activeCount === 0) {
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+      this.idleWaiters.push(resolve);
+    });
+  }
+
+  /**
+   * Stops accepting new jobs and waits for in-flight workers to finish cleanly.
+   */
+  public async stop(): Promise<void> {
+    this.stopped = true;
+    this.queue.length = 0;
+    this.queuedIds.clear();
+    await this.waitForIdle();
+  }
+
+  private pump(): void {
+    while (!this.stopped && this.activeCount < this.maxConcurrency && this.queue.length > 0) {
+      const next = this.queue.shift();
+      if (!next) break;
+      this.activeCount += 1;
+      void this.runJob(next).finally(() => {
+        this.activeCount -= 1;
+        this.queuedIds.delete(next.nodeId);
+        this.pump();
+        this.notifyIfIdle();
+      });
+    }
+    this.notifyIfIdle();
+  }
+
+  private notifyIfIdle(): void {
+    if (this.queue.length === 0 && this.activeCount === 0 && this.idleWaiters.length > 0) {
+      const waiters = this.idleWaiters;
+      this.idleWaiters = [];
+      for (const resolve of waiters) {
+        resolve();
+      }
+    }
+  }
+
+  private async runJob(job: ThumbnailJob): Promise<void> {
+    const thumbKey = `thumbs/${job.nodeId}.webp`;
+    try {
+      const existing = await this.repos.nodes.findByIdForOwner(job.ownerId, job.nodeId);
+      if (!existing || existing.deletedAt !== null || existing.type !== "FILE") {
+        return;
+      }
+
+      const stat = await this.storage.stat(job.storageKey);
+      if (!stat || stat.size === 0 || stat.size > MAX_THUMBNAIL_SOURCE_BYTES) {
+        await this.repos.nodes.updateThumbnailState({
+          ownerId: job.ownerId,
+          nodeId: job.nodeId,
+          thumbnailStatus: "FAILED",
+        });
+        return;
+      }
+
+      const { stream } = await this.storage.getStream({ key: job.storageKey });
+      const sourceBytes = await readBoundedStream(stream, MAX_THUMBNAIL_SOURCE_BYTES);
+
+      const webpBuffer = await sharp(sourceBytes, {
+        limitInputPixels: MAX_INPUT_PIXELS,
+        sequentialRead: true,
+        failOn: "error",
+      })
+        .rotate()
+        .resize(THUMBNAIL_DIMENSION_PX, THUMBNAIL_DIMENSION_PX, {
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .webp({ quality: THUMBNAIL_WEBP_QUALITY })
+        .toBuffer();
+
+      const webpUint8 = new Uint8Array(
+        webpBuffer.buffer,
+        webpBuffer.byteOffset,
+        webpBuffer.byteLength,
+      );
+
+      await this.storage.putStream({
+        key: thumbKey,
+        contentLength: webpUint8.byteLength,
+        mimeType: "image/webp",
+        stream: new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(webpUint8);
+            controller.close();
+          },
+        }),
+      });
+
+      const updated = await this.repos.nodes.updateThumbnailState({
+        ownerId: job.ownerId,
+        nodeId: job.nodeId,
+        thumbnailStatus: "READY",
+        thumbnailKey: thumbKey,
+      });
+
+      // Clean up orphaned thumbnail if node was trashed/deleted concurrently during generation
+      if (!updated) {
+        await this.storage.delete(thumbKey).catch(() => undefined);
+      }
+    } catch (err) {
+      this.logger.warn(
+        { err, nodeId: job.nodeId, mimeType: job.mimeType },
+        "Thumbnail generation failed",
+      );
+      await this.repos.nodes
+        .updateThumbnailState({
+          ownerId: job.ownerId,
+          nodeId: job.nodeId,
+          thumbnailStatus: "FAILED",
+        })
+        .catch(() => undefined);
+    }
+  }
+}
+
+async function readBoundedStream(
+  stream: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): Promise<Uint8Array> {
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  const reader = stream.getReader();
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error(`Source image exceeded maximum allowed ${maxBytes} bytes.`);
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (chunks.length === 1 && chunks[0]) {
+    return chunks[0];
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}

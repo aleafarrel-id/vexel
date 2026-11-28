@@ -1,4 +1,22 @@
 /**
+ * Strict allowlist of raster image MIME types eligible for server-side WebP thumbnailing.
+ * Explicitly excludes `image/svg+xml` to eliminate SSRF/XXE/librsvg DoS vectors.
+ */
+export const THUMBNAIL_IMAGE_MIME_TYPES: ReadonlySet<string> = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "image/avif",
+]);
+
+export function isThumbnailableMime(mimeType: string | null | undefined): boolean {
+  if (!mimeType) return false;
+  const normalized = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+  return THUMBNAIL_IMAGE_MIME_TYPES.has(normalized);
+}
+
+/**
  * Strict allowlist of MIME types safe to render inline from the primary origin.
  * Never add image/svg+xml, text/html, text/xml, or application/javascript.
  */
