@@ -1,0 +1,483 @@
+import type {
+  CompleteUploadRequest,
+  InitUploadRequest,
+  NodeDto,
+  UploadSessionDto,
+} from "@vexel/shared";
+import { sanitizeNodeName } from "@vexel/shared";
+import type { Repositories } from "../db";
+import type { UploadSessionRow, UploadedPartRecord } from "../db/schema/types";
+import { AppError } from "../errors/app-error";
+import type { StorageAdapter, UploadedPartInfo } from "../storage/adapter";
+import { toNodeDto } from "./node.service";
+import { type ShareAccessContext, assertNodeWithinShareScope } from "./share.service";
+
+// S3 hard cap is 10,000 parts per multipart upload
+const MAX_PARTS = 10_000;
+const PART_URL_TTL_SEC = 3600; // 1 hour
+
+// ---------------------------------------------------------------------------
+// UploadService
+// ---------------------------------------------------------------------------
+
+export class UploadService {
+  constructor(
+    private readonly repos: Repositories,
+    private readonly storage: StorageAdapter,
+  ) {}
+
+  private async requireActiveSession(params: {
+    uploadId: string;
+    ownerId: string;
+    shareId: string | null;
+  }): Promise<UploadSessionRow> {
+    const session = await this.repos.uploadSessions.findByIdScoped({
+      id: params.uploadId,
+      ownerId: params.ownerId,
+      shareId: params.shareId,
+    });
+    if (!session || session.status !== "ACTIVE") {
+      throw new AppError("UPLOAD_SESSION_NOT_FOUND", 404, "Upload session not found.");
+    }
+    if (session.expiresAt <= Date.now()) {
+      throw new AppError(
+        "UPLOAD_SESSION_EXPIRED",
+        410,
+        "This upload session has expired. Please start a new upload.",
+      );
+    }
+    return session;
+  }
+
+  /**
+   * Initialize a resumable multipart upload session.
+   * Supports both authenticated owner uploads and guest EDITOR uploads via `shareCtx`.
+   */
+  async initUpload(params: {
+    ownerId: string;
+    input: InitUploadRequest;
+    shareCtx?: ShareAccessContext | null | undefined;
+    chunkSize: number;
+    maxFileSizeBytes: number;
+  }): Promise<UploadSessionDto> {
+    const { ownerId, input, chunkSize, shareCtx } = params;
+
+    const sanitized = sanitizeNodeName(input.fileName);
+    if (!sanitized.ok) throw new AppError("VALIDATION_ERROR", 400, sanitized.reason);
+
+    if (input.totalSize > params.maxFileSizeBytes) {
+      throw new AppError(
+        "FILE_TOO_LARGE",
+        413,
+        `File size ${input.totalSize} bytes exceeds the maximum allowed ${params.maxFileSizeBytes} bytes.`,
+      );
+    }
+
+    // Early quota check against owner_id (authoritative atomic check runs at completion)
+    const owner = await this.repos.users.findById(ownerId);
+    if (!owner) throw new AppError("UNAUTHORIZED", 401, "Account not found.");
+    if (owner.storageQuota !== -1 && owner.storageUsed + input.totalSize > owner.storageQuota) {
+      throw new AppError(
+        "QUOTA_EXCEEDED",
+        413,
+        "Storage quota exceeded. Free up space or contact your administrator.",
+      );
+    }
+
+    // Resolve destination parent folder & enforce ShareScope for guest uploads
+    let resolvedParentId: string | null;
+    if (shareCtx) {
+      if (shareCtx.rootNode.type !== "FOLDER") {
+        throw new AppError("FORBIDDEN", 403, "Cannot upload files into a single-file share.");
+      }
+      if (input.parentId === null || input.parentId === shareCtx.rootNode.id) {
+        resolvedParentId = shareCtx.rootNode.id;
+      } else {
+        const targetParent = await this.repos.nodes.findById(input.parentId);
+        if (!targetParent) {
+          throw new AppError(
+            "NODE_OUT_OF_SHARE_SCOPE",
+            403,
+            "Destination folder is outside the shared scope.",
+          );
+        }
+        assertNodeWithinShareScope({
+          targetNode: targetParent,
+          rootNode: shareCtx.rootNode,
+          operation: "read",
+        });
+        if (targetParent.type !== "FOLDER") {
+          throw new AppError("NODE_NOT_FOUND", 404, "Destination folder not found.");
+        }
+        resolvedParentId = targetParent.id;
+      }
+    } else {
+      resolvedParentId = input.parentId;
+      if (resolvedParentId !== null) {
+        const parent = await this.repos.nodes.findByIdForOwner(ownerId, resolvedParentId);
+        if (!parent || parent.deletedAt !== null || parent.type !== "FOLDER") {
+          throw new AppError("NODE_NOT_FOUND", 404, "Destination folder not found.");
+        }
+      }
+    }
+
+    const conflict = await this.repos.nodes.hasActiveSiblingConflict({
+      ownerId,
+      parentId: resolvedParentId,
+      name: sanitized.name,
+    });
+    if (conflict) {
+      throw new AppError(
+        "NAME_CONFLICT",
+        409,
+        `An item named "${sanitized.name}" already exists in this folder.`,
+      );
+    }
+
+    const totalParts = Math.max(1, Math.ceil(input.totalSize / chunkSize));
+    if (totalParts > MAX_PARTS) {
+      throw new AppError(
+        "FILE_TOO_LARGE",
+        413,
+        `Upload requires ${totalParts} parts which exceeds the maximum of ${MAX_PARTS}.`,
+      );
+    }
+
+    const storageKey = `blobs/${Bun.randomUUIDv7()}`;
+    const { providerUploadId } = await this.storage.initMultipartUpload({
+      key: storageKey,
+      mimeType: input.mimeType,
+    });
+
+    let session: UploadSessionRow;
+    try {
+      session = await this.repos.uploadSessions.create({
+        ownerId,
+        parentId: resolvedParentId,
+        shareId: shareCtx?.share.id ?? null,
+        fileName: sanitized.name,
+        mimeType: input.mimeType,
+        totalSize: input.totalSize,
+        chunkSize,
+        totalParts,
+        storageKey,
+        providerUploadId,
+      });
+    } catch (err) {
+      await this.storage
+        .abortMultipartUpload({ key: storageKey, providerUploadId })
+        .catch(() => undefined);
+      throw err;
+    }
+
+    const directUpload =
+      this.storage.supportsPresignedUrls && Boolean(this.storage.getPresignedPartUploadUrl);
+
+    return {
+      uploadId: session.id,
+      chunkSize,
+      totalParts,
+      directUpload,
+    };
+  }
+
+  /**
+   * Returns a presigned S3 PUT URL for a specific part (`directUpload === true`).
+   */
+  async getPartUrl(params: {
+    uploadId: string;
+    ownerId: string;
+    shareId: string | null;
+    partNumber: number;
+  }): Promise<{ url: string; expiresInSec: number }> {
+    if (!this.storage.supportsPresignedUrls || !this.storage.getPresignedPartUploadUrl) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        "Direct part upload is not enabled for the current storage driver.",
+      );
+    }
+
+    const session = await this.requireActiveSession({
+      uploadId: params.uploadId,
+      ownerId: params.ownerId,
+      shareId: params.shareId,
+    });
+
+    if (params.partNumber < 1 || params.partNumber > session.totalParts) {
+      throw new AppError(
+        "UPLOAD_PART_MISMATCH",
+        400,
+        `Part number ${params.partNumber} is out of range (1–${session.totalParts}).`,
+      );
+    }
+
+    if (!session.providerUploadId) {
+      throw new AppError("INTERNAL_ERROR", 500, "Upload session is missing providerUploadId.");
+    }
+
+    const url = await this.storage.getPresignedPartUploadUrl({
+      key: session.storageKey,
+      providerUploadId: session.providerUploadId,
+      partNumber: params.partNumber,
+      expiresInSec: PART_URL_TTL_SEC,
+    });
+
+    return { url, expiresInSec: PART_URL_TTL_SEC };
+  }
+
+  /**
+   * Stream-upload a bounded binary chunk (`<= session.chunkSize`) for non-presigned uploads.
+   */
+  async uploadPart(params: {
+    uploadId: string;
+    ownerId: string;
+    shareId: string | null;
+    partNumber: number;
+    stream: ReadableStream<Uint8Array>;
+    contentLength?: number | undefined;
+  }): Promise<{ partNumber: number; etag: string }> {
+    const session = await this.requireActiveSession({
+      uploadId: params.uploadId,
+      ownerId: params.ownerId,
+      shareId: params.shareId,
+    });
+
+    if (params.partNumber < 1 || params.partNumber > session.totalParts) {
+      throw new AppError(
+        "UPLOAD_PART_MISMATCH",
+        400,
+        `Part number ${params.partNumber} is out of range (1–${session.totalParts}).`,
+      );
+    }
+
+    if (
+      params.contentLength !== undefined &&
+      Number.isFinite(params.contentLength) &&
+      params.contentLength > session.chunkSize
+    ) {
+      throw new AppError(
+        "FILE_TOO_LARGE",
+        413,
+        `Upload part exceeds maximum chunk size of ${session.chunkSize} bytes.`,
+      );
+    }
+
+    if (!session.providerUploadId) {
+      throw new AppError("INTERNAL_ERROR", 500, "Upload session is missing providerUploadId.");
+    }
+
+    // Read bounded chunk bytes while enforcing hard ceiling <= session.chunkSize (anti-OOM)
+    const chunks: Uint8Array[] = [];
+    let receivedBytes = 0;
+    const reader = params.stream.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        receivedBytes += value.byteLength;
+        if (receivedBytes > session.chunkSize) {
+          await reader.cancel().catch(() => undefined);
+          throw new AppError(
+            "FILE_TOO_LARGE",
+            413,
+            `Upload part exceeds maximum chunk size of ${session.chunkSize} bytes.`,
+          );
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (receivedBytes === 0) {
+      throw new AppError("VALIDATION_ERROR", 400, "Upload part body cannot be empty.");
+    }
+
+    let data: Uint8Array;
+    if (chunks.length === 1 && chunks[0]) {
+      data = chunks[0];
+    } else {
+      data = new Uint8Array(receivedBytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        data.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+    }
+
+    const info = await this.storage.uploadPart({
+      key: session.storageKey,
+      providerUploadId: session.providerUploadId,
+      partNumber: params.partNumber,
+      data,
+    });
+
+    const record: UploadedPartRecord = {
+      partNumber: info.partNumber,
+      etag: info.etag,
+      size: info.size ?? data.byteLength,
+    };
+    await this.repos.uploadSessions.appendPart(session.id, JSON.stringify(record));
+
+    return { partNumber: info.partNumber, etag: info.etag };
+  }
+
+  /**
+   * Complete a multipart upload with post-completion actual-size verification
+   * and a single atomic DB transaction for name-conflict, quota increment, and node insert.
+   */
+  async completeUpload(params: {
+    uploadId: string;
+    ownerId: string;
+    shareCtx: ShareAccessContext | null;
+    input: CompleteUploadRequest;
+    maxFileSizeBytes: number;
+  }): Promise<NodeDto> {
+    const shareId = params.shareCtx?.share.id ?? null;
+    const session = await this.requireActiveSession({
+      uploadId: params.uploadId,
+      ownerId: params.ownerId,
+      shareId,
+    });
+
+    // Verify exact, duplicate-free coverage of part numbers 1..session.totalParts
+    if (params.input.parts.length !== session.totalParts) {
+      throw new AppError(
+        "UPLOAD_PART_MISMATCH",
+        400,
+        `Expected ${session.totalParts} parts but received ${params.input.parts.length}.`,
+      );
+    }
+    const seenParts = new Set<number>();
+    for (const part of params.input.parts) {
+      if (
+        part.partNumber < 1 ||
+        part.partNumber > session.totalParts ||
+        seenParts.has(part.partNumber)
+      ) {
+        throw new AppError(
+          "UPLOAD_PART_MISMATCH",
+          400,
+          `Invalid or duplicate part number ${part.partNumber}.`,
+        );
+      }
+      seenParts.add(part.partNumber);
+    }
+
+    if (!session.providerUploadId) {
+      throw new AppError("INTERNAL_ERROR", 500, "Upload session is missing providerUploadId.");
+    }
+
+    const partsForCompletion: UploadedPartInfo[] = params.input.parts.map((p) => ({
+      partNumber: p.partNumber,
+      etag: p.etag,
+    }));
+
+    const { size: actualSize, checksumSha256 } = await this.storage.completeMultipartUpload({
+      key: session.storageKey,
+      providerUploadId: session.providerUploadId,
+      parts: partsForCompletion,
+    });
+
+    const cleanupOrphanedBlob = async () => {
+      await this.storage.delete(session.storageKey).catch(() => undefined);
+      await this.repos.uploadSessions.markAborted(session.id);
+    };
+
+    // Anti-spoofing size check: verify actual assembled/HeadObject size against maxFileSizeBytes
+    if (actualSize > params.maxFileSizeBytes) {
+      await cleanupOrphanedBlob();
+      throw new AppError(
+        "FILE_TOO_LARGE",
+        413,
+        `Uploaded file size ${actualSize} bytes exceeds the maximum allowed ${params.maxFileSizeBytes} bytes.`,
+      );
+    }
+
+    // Re-verify destination folder still exists and remains within ShareScope
+    let parentPath = "/";
+    if (session.parentId !== null) {
+      const parent = await this.repos.nodes.findByIdForOwner(params.ownerId, session.parentId);
+      if (!parent || parent.deletedAt !== null || parent.type !== "FOLDER") {
+        await cleanupOrphanedBlob();
+        throw new AppError("NODE_NOT_FOUND", 404, "Destination folder is no longer available.");
+      }
+      if (params.shareCtx) {
+        try {
+          assertNodeWithinShareScope({
+            targetNode: parent,
+            rootNode: params.shareCtx.rootNode,
+            operation: "read",
+          });
+        } catch (err) {
+          await cleanupOrphanedBlob();
+          throw err;
+        }
+      }
+      parentPath = parent.path;
+    }
+
+    // Single atomic DB transaction: sibling name conflict + conditional quota increment + node insert
+    const nodeId = Bun.randomUUIDv7();
+    const insertOutcome = await this.repos.nodes.insertFileNodeWithQuota({
+      id: nodeId,
+      ownerId: params.ownerId,
+      parentId: session.parentId,
+      type: "FILE",
+      name: session.fileName,
+      path: `${parentPath}${nodeId}/`,
+      size: actualSize,
+      mimeType: session.mimeType,
+      storageKey: session.storageKey,
+      checksumSha256: checksumSha256 ?? null,
+    });
+
+    if (!insertOutcome.ok) {
+      await cleanupOrphanedBlob();
+      if (insertOutcome.reason === "QUOTA_EXCEEDED") {
+        throw new AppError(
+          "QUOTA_EXCEEDED",
+          413,
+          "Storage quota exceeded. Free up space or contact your administrator.",
+        );
+      }
+      throw new AppError(
+        "NAME_CONFLICT",
+        409,
+        `An item named "${session.fileName}" already exists in this folder.`,
+      );
+    }
+
+    await this.repos.uploadSessions.markCompleted(session.id);
+
+    return toNodeDto(insertOutcome.node);
+  }
+
+  /**
+   * Abort a multipart upload — cleans up storage state and marks session ABORTED.
+   */
+  async abortUpload(params: {
+    uploadId: string;
+    ownerId: string;
+    shareId: string | null;
+  }): Promise<void> {
+    const session = await this.repos.uploadSessions.findByIdScoped({
+      id: params.uploadId,
+      ownerId: params.ownerId,
+      shareId: params.shareId,
+    });
+    if (!session || session.status !== "ACTIVE") {
+      throw new AppError("UPLOAD_SESSION_NOT_FOUND", 404, "Upload session not found.");
+    }
+
+    if (session.providerUploadId) {
+      await this.storage.abortMultipartUpload({
+        key: session.storageKey,
+        providerUploadId: session.providerUploadId,
+      });
+    }
+    await this.repos.uploadSessions.markAborted(session.id);
+  }
+}

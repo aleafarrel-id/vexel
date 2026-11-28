@@ -32,7 +32,7 @@ related:
 | **Session Cookie (`vexel_session`)** | 32-byte CSPRNG `base64url` | Store `SHA-256` hex digest in `sessions.token_hash`; compare safely. |
 | **Invite / Reset Tokens** | 32-byte CSPRNG `base64url` | Store `SHA-256` hex digest in `invites.token_hash`; return raw URL once to Admin. |
 | **Public Share Token** | 24-byte (32-char) CSPRNG `base64url` | High-entropy capability URL (`/s/:token`). |
-| **Share Unlock Cookie** | `HMAC-SHA256` (`APP_SECRET`) | Payload `<shareId>.<pwdHashPrefix8>.<exp>` signed with `APP_SECRET` so changing a share's password immediately invalidates existing unlock cookies! |
+| **Share Unlock Cookie** | `HMAC-SHA256` (`APP_SECRET`) | Payload `<shareId>.<pwdHashSha256Prefix8>.<exp>` signed with `APP_SECRET` (`Path=/api`, `HttpOnly`, `SameSite=Lax`) so changing a share's password immediately invalidates existing unlock cookies without matching the constant `$argon2id` PHC header! |
 
 ---
 
@@ -72,7 +72,7 @@ Every repository query **must** include `eq(nodes.ownerId, currentUser.id)` dire
 1. Lookup `share` by `:token`; if absent -> `404 SHARE_NOT_FOUND`.
 2. If `share.expiresAt !== null && share.expiresAt <= Date.now()` -> `410 SHARE_EXPIRED`.
 3. If `share.maxDownloads !== null && share.downloadCount >= share.maxDownloads` (on download) -> `410 SHARE_DOWNLOAD_LIMIT_REACHED`.
-4. If `share.passwordHash !== null`, verify HMAC signature, `shareId`, `pwdHashPrefix8`, and expiry on `vexel_share_<share.id>` cookie; if missing/invalid -> `401 SHARE_PASSWORD_REQUIRED`.
+4. If `share.passwordHash !== null`, verify HMAC signature, `shareId`, `pwdHashSha256Prefix8` (8-char SHA-256 base64url digest of the full Argon2id hash), and expiry on `vexel_share_<share.id>` cookie; if missing/invalid -> `401 SHARE_PASSWORD_REQUIRED`.
 5. Load `rootSharedNode`; if `!rootSharedNode || rootSharedNode.deletedAt !== null` -> `404 SHARE_NOT_FOUND`.
 6. If `requiredPermission === 'EDITOR' && share.permission !== 'EDITOR'` -> `403 FORBIDDEN`.
 7. **Subtree Containment Check** on any `:nodeId` or `parentId`:

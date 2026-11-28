@@ -94,8 +94,9 @@ flowchart LR
 - Implement bounded in-process `ThumbnailService` (`sharp` -> `400x400` WebP at quality 78, concurrency default `2`).
 
 ### Acceptance Gate
-- [ ] Automated IDOR penetration suite against `/api/s/:token/*` (sibling node IDs, parent node IDs, root delete by `EDITOR`, forged share cookies, oversized S3 presigned parts) fails 100% with `401`/`403`/`413`.
-- [ ] Full test suite passes on both **SQLite + LocalDisk** and **PostgreSQL + S3/MinIO/R2**.
+- [x] Automated IDOR penetration suite against `/api/s/:token/*` (sibling node IDs, parent node IDs, root delete by `EDITOR`, forged share cookies, password rotation invalidation, oversized S3 presigned parts) fails 100% with `401`/`403`/`413`.
+- [x] Full backend test suite passes on both **SQLite + LocalDisk** and **PostgreSQL (PGlite) + S3/MinIO/R2** contracts (`bun test`).
+- [ ] Public `/s/:token` Astryx UI & in-process `ThumbnailService` (`sharp`).
 
 ---
 

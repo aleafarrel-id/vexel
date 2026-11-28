@@ -13,9 +13,13 @@ import {
 import { SlidingWindowRateLimiter } from "./middleware/rate-limit.middleware";
 import { createAuthRoutes } from "./routes/auth.route";
 import { createNodesRoutes } from "./routes/nodes.route";
+import { createSharesRoutes } from "./routes/shares.route";
 import { createSystemRoutes } from "./routes/system.route";
+import { createUploadsRoutes } from "./routes/uploads.route";
 import { AuthService } from "./services/auth.service";
 import { NodeService } from "./services/node.service";
+import { ShareService } from "./services/share.service";
+import { UploadService } from "./services/upload.service";
 import type { StorageAdapter } from "./storage/adapter";
 import type { HonoAppBindings } from "./types/context";
 
@@ -35,11 +39,13 @@ export function createApp(deps: AppDependencies) {
     });
 
   // Ensure persistent HMAC secret is initialized in <DATA_DIR>/config/secret.key
-  resolveAppSecret(deps.env);
+  const appSecret = resolveAppSecret(deps.env);
 
   const rateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
   const authService = new AuthService(deps.db.repos);
   const nodeService = new NodeService(deps.db.repos, deps.storage);
+  const shareService = new ShareService(deps.db.repos, deps.storage, appSecret);
+  const uploadService = new UploadService(deps.db.repos, deps.storage);
 
   const baseApp = new Hono<HonoAppBindings>();
 
@@ -68,7 +74,7 @@ export function createApp(deps: AppDependencies) {
         origin: (origin) => (allowedOrigins.has(origin) ? origin : null),
         credentials: true,
         allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allowHeaders: ["Content-Type", "Range"],
+        allowHeaders: ["Content-Type", "Range", "X-Share-Token"],
         exposeHeaders: ["Content-Range", "Accept-Ranges", "Content-Disposition", "ETag"],
       }),
     );
@@ -77,6 +83,13 @@ export function createApp(deps: AppDependencies) {
   baseApp.use("/api/*", createCsrfMiddleware(deps.env));
   baseApp.onError(createErrorHandler(logger));
   baseApp.notFound(notFoundHandler);
+
+  const shareRoutes = createSharesRoutes({
+    env: deps.env,
+    repos: deps.db.repos,
+    shareService,
+    rateLimiter,
+  });
 
   const app = baseApp
     .route(
@@ -104,12 +117,25 @@ export function createApp(deps: AppDependencies) {
         repos: deps.db.repos,
         nodeService,
       }),
+    )
+    .route("/api/shares", shareRoutes.ownerRoutes)
+    .route("/api/s", shareRoutes.publicRoutes)
+    .route(
+      "/api/uploads",
+      createUploadsRoutes({
+        env: deps.env,
+        repos: deps.db.repos,
+        uploadService,
+        shareService,
+      }),
     );
 
   return {
     app,
     authService,
     nodeService,
+    shareService,
+    uploadService,
     rateLimiter,
     logger,
   };

@@ -28,6 +28,16 @@ import {
   createSqliteSettingsRepository,
 } from "./repositories/settings.repo";
 import {
+  type ShareRepository,
+  createPgShareRepository,
+  createSqliteShareRepository,
+} from "./repositories/share.repo";
+import {
+  type UploadSessionRepository,
+  createPgUploadSessionRepository,
+  createSqliteUploadSessionRepository,
+} from "./repositories/upload-session.repo";
+import {
   type UserRepository,
   createPgUserRepository,
   createSqliteUserRepository,
@@ -40,6 +50,8 @@ export interface Repositories {
   readonly sessions: SessionRepository;
   readonly invites: InviteRepository;
   readonly nodes: NodeRepository;
+  readonly shares: ShareRepository;
+  readonly uploadSessions: UploadSessionRepository;
 }
 
 export interface DatabaseContext {
@@ -59,6 +71,8 @@ export function createPgRepositories(db: AnyPgDatabase): Repositories {
     sessions: createPgSessionRepository(db),
     invites: createPgInviteRepository(db),
     nodes: createPgNodeRepository(db),
+    shares: createPgShareRepository(db),
+    uploadSessions: createPgUploadSessionRepository(db),
   };
 }
 
@@ -109,6 +123,8 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
       sessions: createSqliteSessionRepository(db),
       invites: createSqliteInviteRepository(db),
       nodes: createSqliteNodeRepository(db),
+      shares: createSqliteShareRepository(db),
+      uploadSessions: createSqliteUploadSessionRepository(db),
     };
 
     await repos.settings.seedDefaults();

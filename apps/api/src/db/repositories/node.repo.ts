@@ -79,9 +79,13 @@ export type InsertFileNodeOutcome =
 
 export interface NodeRepository {
   findByIdForOwner(ownerId: string, nodeId: string): Promise<NodeRow | null>;
+  /** Find a node by ID without ownership filter — used for ShareScope verification. */
+  findById(nodeId: string): Promise<NodeRow | null>;
   findManyByIdsForOwner(ownerId: string, nodeIds: readonly string[]): Promise<NodeRow[]>;
   getBreadcrumbs(ownerId: string, folderPath: string): Promise<BreadcrumbItem[]>;
   listNodes(params: ListFolderParams): Promise<ListFolderResult>;
+  /** List active (non-trashed) direct children within a share scope. */
+  listChildrenForShare(ownerId: string, parentId: string): Promise<NodeRow[]>;
   searchActive(params: {
     ownerId: string;
     query: string;
@@ -159,6 +163,30 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
         .where(and(eq(nodesSqlite.id, nodeId), eq(nodesSqlite.ownerId, ownerId)))
         .limit(1);
       return row ?? null;
+    },
+
+    async findById(nodeId) {
+      const [row] = await db.select().from(nodesSqlite).where(eq(nodesSqlite.id, nodeId)).limit(1);
+      return row ?? null;
+    },
+
+    async listChildrenForShare(ownerId, parentId) {
+      const typeRankExpr = sql<number>`CASE WHEN ${nodesSqlite.type} = 'FOLDER' THEN 0 ELSE 1 END`;
+      return db
+        .select()
+        .from(nodesSqlite)
+        .where(
+          and(
+            eq(nodesSqlite.ownerId, ownerId),
+            eq(nodesSqlite.parentId, parentId),
+            isNull(nodesSqlite.deletedAt),
+          ),
+        )
+        .orderBy(
+          sql`${typeRankExpr} ASC`,
+          sql`LOWER(${nodesSqlite.name}) ASC`,
+          asc(nodesSqlite.id),
+        );
     },
 
     async findManyByIdsForOwner(ownerId, nodeIds) {
@@ -621,6 +649,26 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         .where(and(eq(nodesPg.id, nodeId), eq(nodesPg.ownerId, ownerId)))
         .limit(1);
       return row ?? null;
+    },
+
+    async findById(nodeId) {
+      const [row] = await db.select().from(nodesPg).where(eq(nodesPg.id, nodeId)).limit(1);
+      return row ?? null;
+    },
+
+    async listChildrenForShare(ownerId, parentId) {
+      const typeRankExpr = sql<number>`CASE WHEN ${nodesPg.type} = 'FOLDER' THEN 0 ELSE 1 END`;
+      return db
+        .select()
+        .from(nodesPg)
+        .where(
+          and(
+            eq(nodesPg.ownerId, ownerId),
+            eq(nodesPg.parentId, parentId),
+            isNull(nodesPg.deletedAt),
+          ),
+        )
+        .orderBy(sql`${typeRankExpr} ASC`, sql`LOWER(${nodesPg.name}) ASC`, asc(nodesPg.id));
     },
 
     async findManyByIdsForOwner(ownerId, nodeIds) {

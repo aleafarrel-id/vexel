@@ -5,3 +5,5 @@ export * from "./mime";
 export * from "./sanitize";
 export * from "./schemas/auth.schema";
 export * from "./schemas/node.schema";
+export * from "./schemas/share.schema";
+export * from "./schemas/upload.schema";

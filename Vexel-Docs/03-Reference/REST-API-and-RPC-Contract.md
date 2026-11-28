@@ -84,37 +84,40 @@ All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404
 
 ---
 
-## 5. Resumable & Multipart Uploads (`/api/uploads`)
+## 5. Resumable & Multipart Uploads (`/api/uploads`) — *Implemented*
 
-Accessible via either `requireAuth` OR `requireShareAccess('EDITOR')` when `shareToken` is supplied.
+Accessible via either `requireAuth` (`vexel_session` cookie) OR `requireShareAccess('EDITOR')` when `shareToken` is supplied (in JSON body for `/init`, or `?shareToken=...` / `X-Share-Token` header for part/complete/abort endpoints).
 
 | Method & Path | Description |
 | :--- | :--- |
-| `POST /api/uploads/init` | Input: `{ parentId, fileName, mimeType, totalSize, shareToken? }`. Validates quota & `maxFileSizeBytes` (against `owner_id`), normalizes `parentId` to `rootSharedNode.id` when `shareToken` + `parentId === null`, initializes adapter multipart upload, returns `{ uploadId, chunkSize, totalParts, directUpload }`. |
-| `GET /api/uploads/:uploadId/part-url/:partNumber` | Returns `{ url, expiresInSec }` Presigned PUT URL (`directUpload === true`). |
-| `PUT /api/uploads/:uploadId/part/:partNumber` | Streams binary chunk (`directUpload === false`), stores part, returns `{ partNumber, etag }`. |
-| `POST /api/uploads/:uploadId/complete` | Input: `{ parts: [{ partNumber, etag }] }`. Completes multipart upload, verifies actual blob size via `stat()`, atomically increments `storage_used` (conditional on quota), inserts `nodes` row, enqueues thumbnail job if image, returns created `Node`. |
-| `DELETE /api/uploads/:uploadId` | Aborts multipart upload and cleans up temporary part files / S3 multipart state. |
+| `POST /api/uploads/init` | Input: `{ parentId, fileName, mimeType, totalSize, shareToken? }`. Validates quota & `maxFileSizeBytes` (against `owner_id`), rejects uploads to single-file shares, coerces `parentId: null` to `rootSharedNode.id` for guest uploads (verifying `ShareScope` when `parentId` is specified), initializes adapter multipart upload, and returns `{ uploadId, chunkSize, totalParts, directUpload }`. |
+| `GET /api/uploads/:uploadId/part-url/:partNumber` | Returns `{ url, expiresInSec }` Presigned PUT URL (`directUpload === true`). Rejects with `400 VALIDATION_ERROR` when direct transfer is disabled. |
+| `PUT /api/uploads/:uploadId/part/:partNumber` | Streams bounded binary chunk (`<= chunkSize`, rejecting oversized parts with `413 FILE_TOO_LARGE`), stores part, records part metadata in `uploaded_parts_json`, and returns `{ partNumber, etag }`. |
+| `POST /api/uploads/:uploadId/complete` | Input: `{ parts: [{ partNumber, etag }] }`. Validates exact, duplicate-free `1..totalParts` coverage, completes multipart upload, verifies actual blob size (`LocalDiskAdapter` stream counter / S3 `HeadObject`) against `maxFileSizeBytes`, executes a single atomic DB transaction (`insertFileNodeWithQuota`) for sibling conflict + conditional quota increment + `nodes` insert (deleting orphaned blob on any failure), marks session `COMPLETED`, and returns `{ node }` (`201`). |
+| `DELETE /api/uploads/:uploadId` | Aborts multipart upload, cleans up temporary part files / S3 multipart state, and marks session `ABORTED`. |
+
+> [!note] Session Lifecycle & Anti-IDOR Scoping
+> Upload sessions are strictly scoped by `(id, owner_id, share_id)` so authenticated owner routes (`share_id IS NULL`) and guest share routes (`share_id = <share.id>`) cannot cross-access each other's sessions. Missing/completed/aborted sessions return `404 UPLOAD_SESSION_NOT_FOUND`; active sessions past `expires_at` return `410 UPLOAD_SESSION_EXPIRED`.
 
 ---
 
-## 6. Share Management (`/api/shares` — `requireAuth`) & Public Access (`/api/s/:token`)
+## 6. Share Management (`/api/shares` — `requireAuth`) & Public Access (`/api/s/:token`) — *Implemented*
 
 ### Owner Endpoints (`/api/shares`)
-- `GET /api/shares` — Lists shares created by current user.
-- `POST /api/shares` — Creates share `{ nodeId, permission, password?, expiresAt?, allowDownload?, maxDownloads? }`.
-- `PATCH /api/shares/:id` — Updates share permissions, password, expiry, or download cap.
-- `DELETE /api/shares/:id` — Immediately revokes share link.
+- `GET /api/shares` — Lists shares created by current user (`{ shares }`).
+- `POST /api/shares` — Creates share `{ nodeId, permission, password?, expiresAt?, allowDownload?, maxDownloads? }` (`{ share }`, `201`).
+- `PATCH /api/shares/:id` — Updates share permissions, password (immediately invalidating prior unlock cookies), expiry, or download cap (`{ share }`).
+- `DELETE /api/shares/:id` — Immediately revokes share link (`{ success: true }`).
 
 ### Public Capability Endpoints (`/api/s/:token`)
-- `GET /api/s/:token/info` — Public metadata `{ id, name, type, permission, requiresPassword, isUnlocked, allowDownload, expiresAt }`.
-- `POST /api/s/:token/unlock` — Rate-limited (`5 / 5m / IP+token`); verifies password and sets HMAC-signed `HttpOnly` cookie `vexel_share_<shareId>`.
-- `GET /api/s/:token/nodes` — Lists children within `ShareScope` (`?parentId=...`).
-- `GET /api/s/:token/nodes/:nodeId/content` — Streams or presign-redirects file within `ShareScope` (enforces `allowDownload` and atomic `max_downloads` check).
-- `GET /api/s/:token/nodes/:nodeId/thumbnail` — Serves thumbnail within `ShareScope`.
-- `POST /api/s/:token/folder` — Creates subfolder within `ShareScope` (`EDITOR` only).
-- `PATCH /api/s/:token/nodes/:nodeId/rename` — Renames descendant item (`EDITOR` only; **forbidden on `rootSharedNode`**).
-- `DELETE /api/s/:token/nodes/:nodeId` — Soft-deletes descendant item to owner's Trash (`EDITOR` only; **forbidden on `rootSharedNode`**).
+- `GET /api/s/:token/info` — Public metadata `{ info: { id, name, type, permission, requiresPassword, isUnlocked, allowDownload, expiresAt } }`.
+- `POST /api/s/:token/unlock` — Rate-limited (`5 / 5m / IP+token`, honoring `TRUST_PROXY` with `Retry-After`); verifies Argon2id password and sets HMAC-signed `HttpOnly` cookie `vexel_share_<shareId>` with `Path=/api` (enabling both `/api/s/:token/*` and guest `/api/uploads/*`).
+- `GET /api/s/:token/nodes` — Lists active children within `ShareScope` (`?parentId=...`, folders first, sorted case-insensitively by name; single-file shares return the shared file node).
+- `GET /api/s/:token/nodes/:nodeId/content` — Streams (`200`/`206`) or presign-redirects (`302`, `Cache-Control: private, no-store`) file within `ShareScope`. Enforces `allowDownload` (blocking `?download=1` and non-inline attachments when `allowDownload=false`) and atomic `max_downloads` increment (mid-stream Range seeks with `start > 0` do not consume additional download quota).
+- `GET /api/s/:token/nodes/:nodeId/thumbnail` — Serves `thumbs/<id>.webp` (`Cache-Control: private, max-age=86400`) or presigned redirect within `ShareScope`.
+- `POST /api/s/:token/folder` — Creates subfolder `{ name, parentId? }` within `ShareScope` (`EDITOR` only; forbidden on single-file shares).
+- `PATCH /api/s/:token/nodes/:nodeId/rename` — Renames descendant item (`EDITOR` only; **forbidden on `rootSharedNode`** -> `403 SHARE_ROOT_IMMUTABLE`).
+- `DELETE /api/s/:token/nodes/:nodeId` — Soft-deletes descendant item to owner's Trash (`EDITOR` only; **forbidden on `rootSharedNode`** -> `403 SHARE_ROOT_IMMUTABLE`).
 
 ---
 

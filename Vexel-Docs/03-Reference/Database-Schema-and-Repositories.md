@@ -216,4 +216,17 @@ On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listene
    - `setup_completed`: `false`
 
 > [!tip] In-Process Dual-Dialect Contract Tests
-> `apps/api/src/db/repositories/__tests__/repositories.repo.test.ts` runs the exact same repository contract suite (`describe.each(["sqlite", "postgres"])`) against both native `Bun.sqlite` and an in-process PostgreSQL engine (`@electric-sql/pglite`) using our real `migrations/pg/*.sql` files — proving SQL parity on every `bun test` invocation without requiring a running Docker daemon.
+> `apps/api/src/db/repositories/__tests__/repositories.repo.test.ts` and `apps/api/src/db/repositories/__tests__/shares-uploads.repo.test.ts` run the exact same repository contract suites (`describe.each(["sqlite", "postgres"])`) against both native `Bun.sqlite` and an in-process PostgreSQL engine (`@electric-sql/pglite`) using our real `migrations/pg/*.sql` files — proving SQL parity (including JSON array append `json_insert` vs `jsonb ||`, atomic `max_downloads` caps, and transactional `insertFileNodeWithQuota`) on every `bun test` invocation without requiring a running Docker daemon.
+
+---
+
+## 4. Repository Seam Additions (`ShareRepository`, `UploadSessionRepository`, `NodeRepository`)
+
+- **`NodeRepository` (`node.repo.ts`):**
+  - `findById(nodeId)` *(unscoped)* — Used exclusively by `ShareService` and guest `UploadService` flows immediately followed by `assertNodeWithinShareScope()`. All private `/api/nodes/*` flows continue using `findByIdForOwner(ownerId, nodeId)`.
+  - `listChildrenForShare(ownerId, parentId)` — Returns active (`deleted_at IS NULL`) direct children ordered deterministically (folders first, case-insensitive name, ID tie-break).
+  - `insertFileNodeWithQuota(input)` — Used by `UploadService.completeUpload()` to atomically verify sibling conflict, increment `users.storage_used` conditionally against `storage_quota`, and insert the `FILE` node in one transaction.
+- **`ShareRepository` (`share.repo.ts`):**
+  - `create`, `findByToken`, `findById`, `listByCreatedBy`, `update` (owner-scoped with no-op empty-update guard), `deleteById` (owner-scoped), and `atomicIncrementDownload` (`WHERE id = :id AND (max_downloads IS NULL OR download_count < max_downloads)`).
+- **`UploadSessionRepository` (`upload-session.repo.ts`):**
+  - `create`, `findActive`, `findActiveForOwner`, `findByIdScoped` (isolates `(id, owner_id, share_id)` while preserving expired rows so callers can emit `410 UPLOAD_SESSION_EXPIRED`), `appendPart` (`json_insert` in SQLite, `jsonb ||` in PostgreSQL), `markCompleted` (conditional `status = 'ACTIVE'`), `markAborted`, and `purgeExpired`.

@@ -1,0 +1,633 @@
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import type {
+  CreateShareRequest,
+  NodeDto,
+  ShareDto,
+  SharePublicInfoDto,
+  UpdateShareRequest,
+} from "@vexel/shared";
+import { resolveContentDisposition, sanitizeNodeName } from "@vexel/shared";
+import type { Repositories } from "../db";
+import type { NodeRow, ShareRow } from "../db/schema/types";
+import { AppError } from "../errors/app-error";
+import type { StorageAdapter } from "../storage/adapter";
+import type { StreamContentOutcome } from "./node.service";
+import { parseHttpByteRange, toNodeDto } from "./node.service";
+
+// ---------------------------------------------------------------------------
+// Share unlock cookie helpers
+// ---------------------------------------------------------------------------
+
+/** Cookie name for a password-unlocked share: `vexel_share_<shareId>`. */
+export function shareUnlockCookieName(shareId: string): string {
+  return `vexel_share_${shareId}`;
+}
+
+/**
+ * Derives an 8-char base64url fingerprint of the full Argon2id password hash.
+ * Using a digest instead of a raw prefix avoids matching the constant `$argon2i` PHC header,
+ * ensuring password rotation immediately invalidates every existing unlock cookie.
+ */
+function passwordHashFingerprint(passwordHash: string): string {
+  return createHash("sha256").update(passwordHash).digest("base64url").slice(0, 8);
+}
+
+/** HMAC-SHA256 payload: `<shareId>.<pwdHashFingerprint8>.<exp>` */
+function buildUnlockCookiePayload(shareId: string, pwdFingerprint8: string, expMs: number): string {
+  return `${shareId}.${pwdFingerprint8}.${expMs}`;
+}
+
+/** Sign the unlock cookie payload with APP_SECRET. */
+export function signUnlockCookie(shareId: string, passwordHash: string, appSecret: string): string {
+  const expMs = Date.now() + 7 * 24 * 60 * 60 * 1000; // 7-day unlock window
+  const fingerprint = passwordHashFingerprint(passwordHash);
+  const payload = buildUnlockCookiePayload(shareId, fingerprint, expMs);
+  const sig = createHmac("sha256", appSecret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+/** Verify an unlock cookie. Returns true if valid, false otherwise. */
+export function verifyUnlockCookie(
+  cookieValue: string | undefined,
+  shareId: string,
+  passwordHash: string,
+  appSecret: string,
+): boolean {
+  if (!cookieValue) return false;
+  try {
+    const parts = cookieValue.split(".");
+    if (parts.length !== 4) return false;
+    const [cookieShareId, cookiePwdFingerprint, cookieExpStr, cookieSig] = parts as [
+      string,
+      string,
+      string,
+      string,
+    ];
+    if (cookieShareId !== shareId) return false;
+    if (cookiePwdFingerprint !== passwordHashFingerprint(passwordHash)) return false;
+    const expMs = Number.parseInt(cookieExpStr, 10);
+    if (!Number.isFinite(expMs) || Date.now() > expMs) return false;
+    const payload = buildUnlockCookiePayload(shareId, cookiePwdFingerprint, expMs);
+    const expected = createHmac("sha256", appSecret).update(payload).digest("base64url");
+    const sigBuf = Buffer.from(cookieSig, "utf8");
+    const expBuf = Buffer.from(expected, "utf8");
+    if (sigBuf.byteLength !== expBuf.byteLength) return false;
+    return timingSafeEqual(sigBuf, expBuf);
+  } catch {
+    return false;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Pure ShareScope assertion (reused by ShareService & UploadService)
+// ---------------------------------------------------------------------------
+
+/**
+ * Verifies that `targetNode` is inside the ShareScope of `rootNode`, and blocks
+ * guest rename/delete mutations on `rootNode` itself.
+ */
+export function assertNodeWithinShareScope(params: {
+  targetNode: NodeRow;
+  rootNode: NodeRow;
+  operation?: "rename" | "delete" | "read";
+}): void {
+  const { targetNode, rootNode } = params;
+  const isWithinScope =
+    targetNode.ownerId === rootNode.ownerId &&
+    targetNode.deletedAt === null &&
+    (targetNode.id === rootNode.id || targetNode.path.startsWith(rootNode.path));
+
+  if (!isWithinScope) {
+    throw new AppError(
+      "NODE_OUT_OF_SHARE_SCOPE",
+      403,
+      "The requested item is outside the shared scope.",
+    );
+  }
+
+  if (
+    (params.operation === "rename" || params.operation === "delete") &&
+    targetNode.id === rootNode.id
+  ) {
+    throw new AppError("SHARE_ROOT_IMMUTABLE", 403, "Cannot modify the root shared item.");
+  }
+}
+
+// ---------------------------------------------------------------------------
+// DTO mapper
+// ---------------------------------------------------------------------------
+
+export function toShareDto(row: ShareRow): ShareDto {
+  return {
+    id: row.id,
+    token: row.token,
+    nodeId: row.nodeId,
+    permission: row.permission,
+    requiresPassword: row.passwordHash !== null,
+    expiresAt: row.expiresAt,
+    allowDownload: row.allowDownload,
+    downloadCount: row.downloadCount,
+    maxDownloads: row.maxDownloads,
+    createdAt: row.createdAt,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// ShareAccessContext
+// ---------------------------------------------------------------------------
+
+export interface ShareAccessContext {
+  readonly share: ShareRow;
+  readonly rootNode: NodeRow;
+  readonly isUnlocked: boolean;
+}
+
+export type UnlockCookieLookup = (shareId: string) => string | undefined;
+
+// ---------------------------------------------------------------------------
+// ShareService
+// ---------------------------------------------------------------------------
+
+export class ShareService {
+  constructor(
+    private readonly repos: Repositories,
+    private readonly storage: StorageAdapter,
+    private readonly appSecret: string,
+  ) {}
+
+  // ---- Owner endpoints ------------------------------------------------
+
+  async listShares(userId: string): Promise<ShareDto[]> {
+    const rows = await this.repos.shares.listByCreatedBy(userId);
+    return rows.map(toShareDto);
+  }
+
+  async createShare(userId: string, input: CreateShareRequest): Promise<ShareDto> {
+    const node = await this.repos.nodes.findByIdForOwner(userId, input.nodeId);
+    if (!node || node.deletedAt !== null) {
+      throw new AppError("NODE_NOT_FOUND", 404, "Item not found or has been deleted.");
+    }
+
+    let passwordHash: string | null = null;
+    if (input.password) {
+      passwordHash = await Bun.password.hash(input.password, {
+        algorithm: "argon2id",
+        memoryCost: 19456,
+        timeCost: 2,
+      });
+    }
+
+    const row = await this.repos.shares.create({
+      nodeId: input.nodeId,
+      createdBy: userId,
+      permission: input.permission,
+      passwordHash,
+      expiresAt: input.expiresAt ?? null,
+      allowDownload: input.allowDownload,
+      maxDownloads: input.maxDownloads ?? null,
+    });
+    return toShareDto(row);
+  }
+
+  async updateShare(shareId: string, userId: string, input: UpdateShareRequest): Promise<ShareDto> {
+    let passwordHash: string | null | undefined = undefined;
+    if ("password" in input) {
+      if (input.password === null) {
+        passwordHash = null;
+      } else if (input.password) {
+        passwordHash = await Bun.password.hash(input.password, {
+          algorithm: "argon2id",
+          memoryCost: 19456,
+          timeCost: 2,
+        });
+      }
+    }
+
+    const row = await this.repos.shares.update(shareId, userId, {
+      ...(input.permission !== undefined ? { permission: input.permission } : {}),
+      ...(passwordHash !== undefined ? { passwordHash } : {}),
+      ...("expiresAt" in input ? { expiresAt: input.expiresAt ?? null } : {}),
+      ...(input.allowDownload !== undefined ? { allowDownload: input.allowDownload } : {}),
+      ...("maxDownloads" in input ? { maxDownloads: input.maxDownloads ?? null } : {}),
+    });
+    if (!row) {
+      throw new AppError("SHARE_NOT_FOUND", 404, "Share link not found.");
+    }
+    return toShareDto(row);
+  }
+
+  async revokeShare(shareId: string, userId: string): Promise<void> {
+    const deleted = await this.repos.shares.deleteById(shareId, userId);
+    if (!deleted) {
+      throw new AppError("SHARE_NOT_FOUND", 404, "Share link not found.");
+    }
+  }
+
+  // ---- Public resolution -----------------------------------------------------
+
+  /**
+   * Resolves and validates a share token, enforcing all security checks defined
+   * in `Security-and-Access-Control.md §3.2`:
+   * 1. Token existence
+   * 2. Expiry
+   * 3. Download count limit (when `checkDownloadLimit: true`)
+   * 4. Password cookie verification (`vexel_share_<share.id>`)
+   * 5. Root node existence & not deleted
+   * 6. Required permission tier
+   * 7. Subtree containment check enforced via `assertWithinScope`
+   */
+  async resolveShareAccess(params: {
+    token: string;
+    requiredPermission: "VIEWER" | "EDITOR";
+    getUnlockCookie?: UnlockCookieLookup | undefined;
+    checkDownloadLimit?: boolean;
+  }): Promise<ShareAccessContext> {
+    const share = await this.repos.shares.findByToken(params.token);
+    if (!share) throw new AppError("SHARE_NOT_FOUND", 404, "Share link not found.");
+
+    if (share.expiresAt !== null && share.expiresAt <= Date.now()) {
+      throw new AppError("SHARE_EXPIRED", 410, "This share link has expired.");
+    }
+
+    if (
+      params.checkDownloadLimit &&
+      share.maxDownloads !== null &&
+      share.downloadCount >= share.maxDownloads
+    ) {
+      throw new AppError(
+        "SHARE_DOWNLOAD_LIMIT_REACHED",
+        410,
+        "This share link has reached its download limit.",
+      );
+    }
+
+    let isUnlocked = share.passwordHash === null;
+    if (share.passwordHash !== null) {
+      const unlockCookieValue = params.getUnlockCookie?.(share.id);
+      isUnlocked = verifyUnlockCookie(
+        unlockCookieValue,
+        share.id,
+        share.passwordHash,
+        this.appSecret,
+      );
+      if (!isUnlocked) {
+        throw new AppError(
+          "SHARE_PASSWORD_REQUIRED",
+          401,
+          "This share link is password protected. Please unlock it first.",
+        );
+      }
+    }
+
+    const rootNode = await this.repos.nodes.findById(share.nodeId);
+    if (!rootNode || rootNode.deletedAt !== null) {
+      throw new AppError("SHARE_NOT_FOUND", 404, "The shared item is no longer available.");
+    }
+
+    if (params.requiredPermission === "EDITOR" && share.permission !== "EDITOR") {
+      throw new AppError("FORBIDDEN", 403, "This share link does not allow editing.");
+    }
+
+    return { share, rootNode, isUnlocked };
+  }
+
+  assertWithinScope(params: {
+    targetNode: NodeRow;
+    rootNode: NodeRow;
+    operation?: "rename" | "delete" | "read";
+  }): void {
+    assertNodeWithinShareScope(params);
+  }
+
+  /**
+   * Build public info DTO (no authentication required).
+   */
+  async getPublicInfo(
+    token: string,
+    getUnlockCookie?: UnlockCookieLookup | undefined,
+  ): Promise<SharePublicInfoDto> {
+    const share = await this.repos.shares.findByToken(token);
+    if (!share) throw new AppError("SHARE_NOT_FOUND", 404, "Share link not found.");
+
+    if (share.expiresAt !== null && share.expiresAt <= Date.now()) {
+      throw new AppError("SHARE_EXPIRED", 410, "This share link has expired.");
+    }
+
+    const rootNode = await this.repos.nodes.findById(share.nodeId);
+    if (!rootNode || rootNode.deletedAt !== null) {
+      throw new AppError("SHARE_NOT_FOUND", 404, "The shared item is no longer available.");
+    }
+
+    const requiresPassword = share.passwordHash !== null;
+    const isUnlocked = requiresPassword
+      ? verifyUnlockCookie(
+          getUnlockCookie?.(share.id),
+          share.id,
+          share.passwordHash ?? "",
+          this.appSecret,
+        )
+      : true;
+
+    return {
+      id: share.id,
+      name: rootNode.name,
+      type: rootNode.type,
+      permission: share.permission,
+      requiresPassword,
+      isUnlocked,
+      allowDownload: share.allowDownload,
+      expiresAt: share.expiresAt,
+    };
+  }
+
+  /**
+   * Verify share password and return `{ shareId, cookieValue }`.
+   * Rate limiting is enforced at the route layer.
+   */
+  async unlockShare(
+    token: string,
+    password: string,
+  ): Promise<{ shareId: string; cookieValue: string }> {
+    const share = await this.repos.shares.findByToken(token);
+    if (!share) throw new AppError("SHARE_NOT_FOUND", 404, "Share link not found.");
+    if (share.expiresAt !== null && share.expiresAt <= Date.now()) {
+      throw new AppError("SHARE_EXPIRED", 410, "This share link has expired.");
+    }
+    if (!share.passwordHash) {
+      throw new AppError("VALIDATION_ERROR", 400, "This share link is not password protected.");
+    }
+    const valid = await Bun.password.verify(password, share.passwordHash);
+    if (!valid) {
+      throw new AppError("SHARE_INVALID_PASSWORD", 401, "Incorrect share password.");
+    }
+    const cookieValue = signUnlockCookie(share.id, share.passwordHash, this.appSecret);
+    return { shareId: share.id, cookieValue };
+  }
+
+  // ---- Public browse & stream -----------------------------------------------
+
+  async listShareNodes(
+    ctx: ShareAccessContext,
+    parentId: string | null,
+  ): Promise<{ items: NodeDto[] }> {
+    if (ctx.rootNode.type === "FILE") {
+      if (parentId !== null && parentId !== ctx.rootNode.id) {
+        throw new AppError(
+          "NODE_OUT_OF_SHARE_SCOPE",
+          403,
+          "The requested item is outside the shared scope.",
+        );
+      }
+      return { items: [toNodeDto(ctx.rootNode)] };
+    }
+
+    const resolvedParentId = parentId ?? ctx.rootNode.id;
+
+    if (resolvedParentId !== ctx.rootNode.id) {
+      const parentNode = await this.repos.nodes.findById(resolvedParentId);
+      if (!parentNode) {
+        throw new AppError(
+          "NODE_OUT_OF_SHARE_SCOPE",
+          403,
+          "The requested item is outside the shared scope.",
+        );
+      }
+      this.assertWithinScope({ targetNode: parentNode, rootNode: ctx.rootNode, operation: "read" });
+      if (parentNode.type !== "FOLDER") {
+        throw new AppError("NODE_NOT_FOUND", 404, "Folder not found.");
+      }
+    }
+
+    const items = await this.repos.nodes.listChildrenForShare(
+      ctx.rootNode.ownerId,
+      resolvedParentId,
+    );
+    return { items: items.map(toNodeDto) };
+  }
+
+  async streamShareFile(
+    ctx: ShareAccessContext,
+    nodeId: string,
+    params: { forceDownload: boolean; rangeHeader?: string | undefined },
+  ): Promise<StreamContentOutcome> {
+    const node = await this.repos.nodes.findById(nodeId);
+    if (!node || node.deletedAt !== null) {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+    this.assertWithinScope({ targetNode: node, rootNode: ctx.rootNode, operation: "read" });
+
+    if (node.type !== "FILE" || !node.storageKey) {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+
+    const disposition = resolveContentDisposition({
+      mimeType: node.mimeType,
+      fileName: node.name,
+      forceDownload: params.forceDownload,
+    });
+
+    if (
+      !ctx.share.allowDownload &&
+      (params.forceDownload || disposition.dispositionType === "attachment")
+    ) {
+      throw new AppError("FORBIDDEN", 403, "Downloading is not allowed for this share link.");
+    }
+
+    // Presigned redirect (S3 direct transfer)
+    if (this.storage.supportsPresignedUrls && this.storage.getPresignedDownloadUrl) {
+      const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
+      if (!allowed) {
+        throw new AppError(
+          "SHARE_DOWNLOAD_LIMIT_REACHED",
+          410,
+          "This share link has reached its download limit.",
+        );
+      }
+
+      const url = await this.storage.getPresignedDownloadUrl({
+        key: node.storageKey,
+        fileName: node.name,
+        mimeType: node.mimeType ?? "application/octet-stream",
+        inline: !params.forceDownload,
+        expiresInSec: 300,
+      });
+      return { kind: "redirect", url, headers: { "Cache-Control": "private, no-store" } };
+    }
+
+    const stat = await this.storage.stat(node.storageKey);
+    if (!stat) throw new AppError("NODE_NOT_FOUND", 404, "File content is unavailable.");
+
+    const parsedRange = parseHttpByteRange(params.rangeHeader, stat.size);
+
+    // Count full GETs and initial byte-range requests (start === 0) atomically;
+    // mid-stream video/audio seek requests (start > 0) do not burn download cap.
+    if (!parsedRange || parsedRange.start === 0) {
+      const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
+      if (!allowed) {
+        throw new AppError(
+          "SHARE_DOWNLOAD_LIMIT_REACHED",
+          410,
+          "This share link has reached its download limit.",
+        );
+      }
+    }
+
+    const streamResult = await this.storage.getStream({
+      key: node.storageKey,
+      range: parsedRange ?? undefined,
+    });
+    const headers: Record<string, string> = {
+      "Content-Type": disposition.safeContentType,
+      "Content-Disposition": disposition.contentDispositionHeader,
+      "Accept-Ranges": "bytes",
+      "Content-Length": streamResult.contentLength.toString(),
+      "Cache-Control": "private, no-cache",
+      ...disposition.securityHeaders,
+    };
+    if (stat.etag) headers.ETag = stat.etag;
+    if (parsedRange) {
+      headers["Content-Range"] =
+        `bytes ${parsedRange.start}-${parsedRange.end}/${streamResult.size}`;
+      return { kind: "stream", status: 206, stream: streamResult.stream, headers };
+    }
+    return { kind: "stream", status: 200, stream: streamResult.stream, headers };
+  }
+
+  async streamShareThumbnail(
+    ctx: ShareAccessContext,
+    nodeId: string,
+  ): Promise<StreamContentOutcome> {
+    const node = await this.repos.nodes.findById(nodeId);
+    if (!node || node.deletedAt !== null) {
+      throw new AppError("NODE_NOT_FOUND", 404, "Item not found.");
+    }
+    this.assertWithinScope({ targetNode: node, rootNode: ctx.rootNode, operation: "read" });
+
+    if (!node.thumbnailKey || node.thumbnailStatus !== "READY") {
+      throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
+    }
+
+    if (this.storage.supportsPresignedUrls && this.storage.getPresignedDownloadUrl) {
+      const url = await this.storage.getPresignedDownloadUrl({
+        key: node.thumbnailKey,
+        fileName: `${node.id}.webp`,
+        mimeType: "image/webp",
+        inline: true,
+        expiresInSec: 300,
+      });
+      return { kind: "redirect", url, headers: { "Cache-Control": "private, no-store" } };
+    }
+
+    const stat = await this.storage.stat(node.thumbnailKey);
+    if (!stat) throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
+
+    const streamResult = await this.storage.getStream({ key: node.thumbnailKey });
+    return {
+      kind: "stream",
+      status: 200,
+      stream: streamResult.stream,
+      headers: {
+        "Content-Type": "image/webp",
+        "Content-Length": streamResult.contentLength.toString(),
+        "Cache-Control": "private, max-age=86400",
+        "X-Content-Type-Options": "nosniff",
+      },
+    };
+  }
+
+  async createGuestFolder(
+    ctx: ShareAccessContext,
+    rawName: string,
+    parentId?: string | null,
+  ): Promise<NodeDto> {
+    if (ctx.rootNode.type !== "FOLDER") {
+      throw new AppError("FORBIDDEN", 403, "Cannot create folders inside a single-file share.");
+    }
+
+    const sanitized = sanitizeNodeName(rawName);
+    if (!sanitized.ok) throw new AppError("VALIDATION_ERROR", 400, sanitized.reason);
+
+    let targetParent = ctx.rootNode;
+    if (parentId && parentId !== ctx.rootNode.id) {
+      const candidate = await this.repos.nodes.findById(parentId);
+      if (!candidate) {
+        throw new AppError(
+          "NODE_OUT_OF_SHARE_SCOPE",
+          403,
+          "The destination folder is outside the shared scope.",
+        );
+      }
+      this.assertWithinScope({ targetNode: candidate, rootNode: ctx.rootNode, operation: "read" });
+      if (candidate.type !== "FOLDER") {
+        throw new AppError("NODE_NOT_FOUND", 404, "Destination folder not found.");
+      }
+      targetParent = candidate;
+    }
+
+    const conflict = await this.repos.nodes.hasActiveSiblingConflict({
+      ownerId: ctx.rootNode.ownerId,
+      parentId: targetParent.id,
+      name: sanitized.name,
+    });
+    if (conflict) {
+      throw new AppError("NAME_CONFLICT", 409, `An item named "${sanitized.name}" already exists.`);
+    }
+
+    const folderId = Bun.randomUUIDv7();
+    const created = await this.repos.nodes.createFolderNode({
+      id: folderId,
+      ownerId: ctx.rootNode.ownerId,
+      parentId: targetParent.id,
+      type: "FOLDER",
+      name: sanitized.name,
+      path: `${targetParent.path}${folderId}/`,
+    });
+    return toNodeDto(created);
+  }
+
+  async renameGuestNode(
+    ctx: ShareAccessContext,
+    nodeId: string,
+    rawName: string,
+  ): Promise<NodeDto> {
+    const sanitized = sanitizeNodeName(rawName);
+    if (!sanitized.ok) throw new AppError("VALIDATION_ERROR", 400, sanitized.reason);
+
+    const node = await this.repos.nodes.findById(nodeId);
+    if (!node || node.deletedAt !== null) {
+      throw new AppError("NODE_NOT_FOUND", 404, "Item not found.");
+    }
+    this.assertWithinScope({ targetNode: node, rootNode: ctx.rootNode, operation: "rename" });
+
+    const conflict = await this.repos.nodes.hasActiveSiblingConflict({
+      ownerId: ctx.rootNode.ownerId,
+      parentId: node.parentId,
+      name: sanitized.name,
+      excludeNodeId: nodeId,
+    });
+    if (conflict) {
+      throw new AppError("NAME_CONFLICT", 409, `An item named "${sanitized.name}" already exists.`);
+    }
+
+    const updated = await this.repos.nodes.renameNode({
+      ownerId: ctx.rootNode.ownerId,
+      nodeId,
+      newName: sanitized.name,
+    });
+    if (!updated) throw new AppError("NODE_NOT_FOUND", 404, "Item not found.");
+    return toNodeDto(updated);
+  }
+
+  async deleteGuestNode(ctx: ShareAccessContext, nodeId: string): Promise<void> {
+    const node = await this.repos.nodes.findById(nodeId);
+    if (!node || node.deletedAt !== null) {
+      throw new AppError("NODE_NOT_FOUND", 404, "Item not found.");
+    }
+    this.assertWithinScope({ targetNode: node, rootNode: ctx.rootNode, operation: "delete" });
+
+    await this.repos.nodes.trashSubtrees({
+      ownerId: ctx.rootNode.ownerId,
+      rootPaths: [node.path],
+    });
+  }
+}
