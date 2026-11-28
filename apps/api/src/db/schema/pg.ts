@@ -43,7 +43,7 @@ export const usersPg = pgTable(
       .notNull(),
   },
   (t) => [uniqueIndex("users_email_unique").on(t.email)],
-);
+).enableRLS();
 
 export const sessionsPg = pgTable(
   "sessions",
@@ -69,7 +69,7 @@ export const sessionsPg = pgTable(
     index("idx_sessions_user_id").on(t.userId),
     index("idx_sessions_expires_at").on(t.expiresAt),
   ],
-);
+).enableRLS();
 
 export const nodesPg = pgTable(
   "nodes",
@@ -115,7 +115,7 @@ export const nodesPg = pgTable(
       .where(sql`${t.isStarred} = true AND ${t.deletedAt} IS NULL`),
     index("idx_nodes_deleted_at").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`),
   ],
-);
+).enableRLS();
 
 export const sharesPg = pgTable(
   "shares",
@@ -146,7 +146,7 @@ export const sharesPg = pgTable(
     index("idx_shares_node_id").on(t.nodeId),
     index("idx_shares_created_by").on(t.createdBy),
   ],
-);
+).enableRLS();
 
 export const uploadSessionsPg = pgTable(
   "upload_sessions",
@@ -180,7 +180,7 @@ export const uploadSessionsPg = pgTable(
     index("idx_upload_sessions_share_id").on(t.shareId),
     index("idx_upload_sessions_active_expires").on(t.expiresAt).where(sql`${t.status} = 'ACTIVE'`),
   ],
-);
+).enableRLS();
 
 export const systemSettingsPg = pgTable("system_settings", {
   key: text("key").$type<SystemSettingKey>().primaryKey().notNull(),
@@ -188,7 +188,7 @@ export const systemSettingsPg = pgTable("system_settings", {
   updatedAt: bigint("updated_at", { mode: "number" })
     .$defaultFn(() => Date.now())
     .notNull(),
-});
+}).enableRLS();
 
 export const invitesPg = pgTable(
   "invites",
@@ -217,4 +217,4 @@ export const invitesPg = pgTable(
     index("idx_invites_created_by").on(t.createdBy),
     index("idx_invites_target_user_id").on(t.targetUserId),
   ],
-);
+).enableRLS();

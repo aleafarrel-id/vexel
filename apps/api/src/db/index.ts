@@ -76,13 +76,46 @@ export function createPgRepositories(db: AnyPgDatabase): Repositories {
   };
 }
 
-function resolvePostgresSsl(sslMode: AppEnv["DB_SSL"], url: string): "require" | false | undefined {
+const CLOUD_TLS_HOST_SUFFIXES = [
+  ".supabase.co",
+  ".supabase.com",
+  ".neon.tech",
+  ".railway.app",
+  ".render.com",
+  ".aivencloud.com",
+] as const;
+
+export function resolvePostgresSsl(
+  sslMode: AppEnv["DB_SSL"],
+  url: string,
+): "require" | false | undefined {
   if (sslMode === "require") return "require";
   if (sslMode === "disable") return false;
-  if (url.includes("sslmode=require") || url.includes("sslmode=verify-full")) {
+  if (
+    url.includes("sslmode=require") ||
+    url.includes("sslmode=verify-full") ||
+    url.includes("sslmode=verify-ca")
+  ) {
     return "require";
   }
+  try {
+    const hostname = new URL(url).hostname.toLowerCase();
+    if (CLOUD_TLS_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))) {
+      return "require";
+    }
+  } catch {
+    // Ignore malformed URL here; postgres() will surface connection errors directly
+  }
   return undefined;
+}
+
+function isLikelyTransactionPoolerUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.port === "6543" && parsed.hostname.toLowerCase().includes("pooler");
+  } catch {
+    return false;
+  }
 }
 
 async function withStartupRetry<T>(operation: () => Promise<T>, maxAttempts: number): Promise<T> {
@@ -159,6 +192,9 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
 
   // Run migrations over a dedicated single connection guarded by a PG advisory lock
   // so multi-replica cloud deployments (Fly/Railway/Coolify/K8s) never collide on startup.
+  // Skip session-level advisory lock only if user pointed migrations directly at a port-6543
+  // transaction pooler without configuring DIRECT_DATABASE_URL (port 5432 session mode).
+  const useSessionAdvisoryLock = !isLikelyTransactionPoolerUrl(migrationUrl);
   await withStartupRetry(async () => {
     const migrationSql = postgres(migrationUrl, {
       max: 1,
@@ -168,12 +204,16 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
       ...(migrationSsl !== undefined ? { ssl: migrationSsl } : {}),
     });
     try {
-      await migrationSql`SELECT pg_advisory_lock(hashtext('vexel_schema_migrations'))`;
+      if (useSessionAdvisoryLock) {
+        await migrationSql`SELECT pg_advisory_lock(hashtext('vexel_schema_migrations'))`;
+      }
       try {
         const migrationDb = drizzlePg(migrationSql);
         await migratePg(migrationDb, { migrationsFolder: PG_MIGRATIONS_FOLDER });
       } finally {
-        await migrationSql`SELECT pg_advisory_unlock(hashtext('vexel_schema_migrations'))`;
+        if (useSessionAdvisoryLock) {
+          await migrationSql`SELECT pg_advisory_unlock(hashtext('vexel_schema_migrations'))`;
+        }
       }
     } finally {
       await migrationSql.end({ timeout: 5 });

@@ -54,9 +54,11 @@ S3_DIRECT_TRANSFER=true
 S3_KEY_PREFIX=                      # Optional: namespace prefix to safely share one bucket
 ```
 
-> [!warning] Supabase Connection Pooler & Multi-Replica Migrations
-> - Set `DATABASE_URL` to your pooled Transaction Pooler URL (Supavisor port `6543`, `prepare: false` is configured automatically) and `DIRECT_DATABASE_URL` to your direct Session-mode URL (port `5432`) for startup migrations.
-> - Vexel guards PostgreSQL startup migrations with a session-level `pg_advisory_lock(hashtext('vexel_schema_migrations'))`, making simultaneous multi-replica rolling deploys on Railway, Fly.io, Coolify, and Kubernetes safe by default.
+> [!warning] Supabase PostgreSQL & Storage Best Practices
+> - **Dual Connection URLs (IPv4 + IPv6 Safe):** Set `DATABASE_URL` to Supabase **Transaction Pooler** (`aws-0-<region>.pooler.supabase.com:6543`, `prepare: false` is configured automatically) and `DIRECT_DATABASE_URL` to Supabase **Session Pooler** (`aws-0-<region>.pooler.supabase.com:5432`) for startup migrations and `pg_advisory_lock`. Using the Session Pooler avoids IPv6-only issues on standard IPv4 networks while still supporting session-level migration locks.
+> - **Auto-TLS (`DB_SSL=auto`):** Vexel automatically enables TLS (`ssl: "require"`) for Supabase, Neon, Railway, Render, and Aiven hosts even when `?sslmode=require` is omitted from the copied URL.
+> - **PostgREST Lockdown (RLS Enabled by Default):** PostgreSQL migrations enable Row-Level Security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`) with zero `anon`/`authenticated` policies on all 7 `public` tables so Supabase PostgREST cannot expose Vexel tables directly, while the backend `postgres` role operates normally.
+> - **Supabase Storage (S3 Protocol):** Create a **private** bucket (`Public = OFF`), generate S3 Access Keys in *Project Settings -> Storage -> S3 Access Keys*, and set `S3_ENDPOINT=https://<project_ref>.storage.supabase.co/storage/v1/s3`, `S3_REGION=<project_region>`, and `S3_FORCE_PATH_STYLE=true`.
 > - For self-hosted cloud testing with PostgreSQL 17 + MinIO, use `docker compose -f docker/compose.cloud.yaml up` (or `docker/compose.dev-infra.yaml` when running `bun run dev` locally).
 
 ---

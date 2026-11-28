@@ -11,6 +11,7 @@ import {
   PG_MIGRATIONS_FOLDER,
   createPgRepositories,
   initializeDatabase,
+  resolvePostgresSsl,
 } from "../../index";
 
 /** Retry `rmSync` up to `attempts` times with an async sleep between tries (Windows EBUSY on WAL files). */
@@ -412,3 +413,48 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
     });
   },
 );
+
+describe("PostgreSQL / Supabase Production Hardening", () => {
+  it("enables Row-Level Security on all 7 public tables and auto-enables TLS for cloud Postgres hosts", async () => {
+    const pglite = new PGlite();
+    try {
+      const pgDb = drizzlePglite(pglite);
+      await migratePglite(pgDb, { migrationsFolder: PG_MIGRATIONS_FOLDER });
+
+      const res = await pglite.query<{ relname: string; relrowsecurity: boolean }>(
+        `SELECT c.relname, c.relrowsecurity
+         FROM pg_class c
+         JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname = 'public'
+           AND c.relkind = 'r'
+           AND c.relname IN ('users','sessions','nodes','shares','upload_sessions','system_settings','invites')
+         ORDER BY c.relname`,
+      );
+      expect(res.rows).toHaveLength(7);
+      for (const row of res.rows) {
+        expect(row.relrowsecurity).toBe(true);
+      }
+    } finally {
+      await pglite.close();
+    }
+
+    expect(
+      resolvePostgresSsl(
+        "auto",
+        "postgresql://postgres.myref:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres",
+      ),
+    ).toBe("require");
+    expect(
+      resolvePostgresSsl("auto", "postgresql://postgres:secret@db.myref.supabase.co:5432/postgres"),
+    ).toBe("require");
+    expect(resolvePostgresSsl("auto", "postgresql://postgres:secret@localhost:5432/vexel")).toBe(
+      undefined,
+    );
+    expect(
+      resolvePostgresSsl(
+        "disable",
+        "postgresql://postgres.myref:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres",
+      ),
+    ).toBe(false);
+  });
+});
