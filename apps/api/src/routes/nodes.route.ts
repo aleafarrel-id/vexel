@@ -111,6 +111,13 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
           rangeHeader: c.req.header("range"),
         });
 
+        if (outcome.kind === "redirect") {
+          for (const [k, v] of Object.entries(outcome.headers)) {
+            c.header(k, v);
+          }
+          return c.redirect(outcome.url, 302);
+        }
+
         return new Response(outcome.stream, {
           status: outcome.status,
           headers: outcome.headers,

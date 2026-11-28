@@ -34,6 +34,8 @@ export interface StorageAdapter {
   readonly driverName: "local" | "s3";
   readonly supportsPresignedUrls: boolean;
 
+  ping(): Promise<boolean>;
+
   putStream(params: {
     key: string;
     stream: ReadableStream<Uint8Array>;

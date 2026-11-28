@@ -68,15 +68,17 @@ export function createSystemRoutes(deps: SystemRouteDeps) {
 
   return new Hono<HonoAppBindings>()
     .get("/health", async (c) => {
-      const dbOk = await deps.db.ping();
+      const [dbOk, storageOk] = await Promise.all([deps.db.ping(), deps.storage.ping()]);
+      const healthy = dbOk && storageOk;
       return c.json(
         {
-          status: dbOk ? ("ok" as const) : ("degraded" as const),
+          status: healthy ? ("ok" as const) : ("degraded" as const),
           db: dbOk ? ("ok" as const) : ("error" as const),
           dbDriver: deps.db.driver,
-          storage: deps.storage.driverName,
+          storage: storageOk ? ("ok" as const) : ("error" as const),
+          storageDriver: deps.storage.driverName,
         },
-        dbOk ? 200 : 503,
+        healthy ? 200 : 503,
       );
     })
     .get("/system/status", async (c) => {

@@ -102,11 +102,18 @@ function isCompressibleMime(mimeType: string | null): boolean {
   );
 }
 
-export interface StreamContentOutcome {
-  readonly status: 200 | 206;
-  readonly stream: ReadableStream<Uint8Array>;
-  readonly headers: Record<string, string>;
-}
+export type StreamContentOutcome =
+  | {
+      readonly kind: "stream";
+      readonly status: 200 | 206;
+      readonly stream: ReadableStream<Uint8Array>;
+      readonly headers: Record<string, string>;
+    }
+  | {
+      readonly kind: "redirect";
+      readonly url: string;
+      readonly headers: Record<string, string>;
+    };
 
 export class NodeService {
   private readonly repos: Repositories;
@@ -411,6 +418,25 @@ export class NodeService {
       throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
     }
 
+    // Cloud direct-transfer mode (R2 / AWS S3 / Supabase Storage): offload bandwidth via short-lived Presigned GET
+    if (this.storage.supportsPresignedUrls && this.storage.getPresignedDownloadUrl) {
+      const url = await this.storage.getPresignedDownloadUrl({
+        key: node.storageKey,
+        fileName: node.name,
+        mimeType: node.mimeType ?? "application/octet-stream",
+        inline: !params.forceDownload,
+        expiresInSec: 300,
+      });
+
+      return {
+        kind: "redirect",
+        url,
+        headers: {
+          "Cache-Control": "private, no-store",
+        },
+      };
+    }
+
     const stat = await this.storage.stat(node.storageKey);
     if (!stat) {
       throw new AppError("NODE_NOT_FOUND", 404, "File content is unavailable.");
@@ -445,6 +471,7 @@ export class NodeService {
       headers["Content-Range"] =
         `bytes ${parsedRange.start}-${parsedRange.end}/${streamResult.size}`;
       return {
+        kind: "stream",
         status: 206,
         stream: streamResult.stream,
         headers,
@@ -452,6 +479,7 @@ export class NodeService {
     }
 
     return {
+      kind: "stream",
       status: 200,
       stream: streamResult.stream,
       headers,

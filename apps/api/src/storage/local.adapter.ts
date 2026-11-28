@@ -1,5 +1,5 @@
-import { mkdirSync } from "node:fs";
-import { stat as fsStat, mkdir, open, rename, rm, unlink } from "node:fs/promises";
+import { constants as fsConstants, mkdirSync } from "node:fs";
+import { access, stat as fsStat, mkdir, open, rename, rm, unlink } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { StorageKeySchema, UUID_V7_REGEX } from "@vexel/shared";
 import { AppError } from "../errors/app-error";
@@ -41,6 +41,15 @@ export class LocalDiskAdapter implements StorageAdapter {
     mkdirSync(resolve(this.rootDir, "thumbs"), { recursive: true });
     mkdirSync(this.tmpWritesDir, { recursive: true });
     mkdirSync(this.tmpUploadsDir, { recursive: true });
+  }
+
+  public async ping(): Promise<boolean> {
+    try {
+      await access(this.rootDir, fsConstants.R_OK | fsConstants.W_OK);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   public resolveShardedPath(key: string): string {

@@ -1,0 +1,583 @@
+import { Readable } from "node:stream";
+import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
+  CreateMultipartUploadCommand,
+  DeleteObjectCommand,
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  HeadBucketCommand,
+  HeadObjectCommand,
+  PutObjectCommand,
+  S3Client,
+  type S3ClientConfig,
+  UploadPartCommand,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { StorageKeySchema, resolveContentDisposition } from "@vexel/shared";
+import { AppError } from "../errors/app-error";
+import type {
+  ByteRange,
+  CompleteMultipartResult,
+  PutStreamResult,
+  StorageAdapter,
+  StorageStat,
+  StorageStreamResult,
+  UploadedPartInfo,
+} from "./adapter";
+
+export interface S3AdapterConfig {
+  readonly bucket: string;
+  readonly region: string;
+  readonly endpoint?: string | undefined;
+  /**
+   * Optional public-facing S3 endpoint used exclusively for signing browser-accessible
+   * presigned URLs (e.g. `https://s3.example.com` when internal API traffic talks to `http://minio:9000`).
+   */
+  readonly publicEndpoint?: string | undefined;
+  readonly accessKeyId: string;
+  readonly secretAccessKey: string;
+  readonly forcePathStyle: boolean;
+  readonly directTransfer: boolean;
+  readonly keyPrefix?: string | undefined;
+}
+
+const S3_DELETE_BATCH_LIMIT = 1000;
+const MULTIPART_STREAM_CHUNK_BYTES = 5 * 1024 * 1024; // 5 MiB S3 minimum part size
+
+function isS3NotFoundError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const record = err as {
+    name?: unknown;
+    Code?: unknown;
+    $metadata?: { httpStatusCode?: unknown };
+  };
+  return (
+    record.$metadata?.httpStatusCode === 404 ||
+    record.name === "NotFound" ||
+    record.name === "NoSuchKey" ||
+    record.Code === "NoSuchKey" ||
+    record.Code === "NotFound"
+  );
+}
+
+function toWebReadableStream(body: unknown): ReadableStream<Uint8Array> {
+  if (!body) {
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    });
+  }
+  if (
+    typeof body === "object" &&
+    "transformToWebStream" in body &&
+    typeof (body as { transformToWebStream: unknown }).transformToWebStream === "function"
+  ) {
+    return (body as { transformToWebStream(): ReadableStream<Uint8Array> }).transformToWebStream();
+  }
+  if (body instanceof ReadableStream) {
+    return body as ReadableStream<Uint8Array>;
+  }
+  if (body instanceof Readable) {
+    return Readable.toWeb(body) as unknown as ReadableStream<Uint8Array>;
+  }
+  if (body instanceof Uint8Array) {
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(body);
+        controller.close();
+      },
+    });
+  }
+  throw new AppError("INTERNAL_ERROR", 500, "Unsupported S3 response body stream.");
+}
+
+function normalizePrefix(raw: string | undefined): string {
+  if (!raw) return "";
+  const trimmed = raw.trim().replace(/^\/+|\/+$/g, "");
+  return trimmed.length > 0 ? `${trimmed}/` : "";
+}
+
+function createS3Client(params: {
+  region: string;
+  endpoint?: string | undefined;
+  accessKeyId: string;
+  secretAccessKey: string;
+  forcePathStyle: boolean;
+}): S3Client {
+  const config: S3ClientConfig = {
+    region: params.region,
+    forcePathStyle: params.forcePathStyle,
+    credentials: {
+      accessKeyId: params.accessKeyId,
+      secretAccessKey: params.secretAccessKey,
+    },
+    // Avoid AWS SDK v3 default CRC32 checksum headers that some S3-compatible providers (R2/MinIO/B2) reject on presigned PUTs
+    requestChecksumCalculation: "WHEN_REQUIRED",
+    responseChecksumValidation: "WHEN_REQUIRED",
+  };
+  if (params.endpoint) {
+    config.endpoint = params.endpoint;
+  }
+  return new S3Client(config);
+}
+
+/**
+ * Universal S3-compatible object storage adapter supporting Cloudflare R2, AWS S3,
+ * Supabase Storage (S3 protocol), MinIO, Garage, Backblaze B2, and DigitalOcean Spaces.
+ */
+export class S3CompatibleAdapter implements StorageAdapter {
+  public readonly driverName = "s3" as const;
+  public readonly supportsPresignedUrls: boolean;
+
+  private readonly bucket: string;
+  private readonly keyPrefix: string;
+  private readonly client: S3Client;
+  private readonly presignClient: S3Client;
+
+  constructor(config: S3AdapterConfig) {
+    this.bucket = config.bucket;
+    this.keyPrefix = normalizePrefix(config.keyPrefix);
+    this.supportsPresignedUrls = config.directTransfer;
+
+    this.client = createS3Client({
+      region: config.region,
+      endpoint: config.endpoint,
+      accessKeyId: config.accessKeyId,
+      secretAccessKey: config.secretAccessKey,
+      forcePathStyle: config.forcePathStyle,
+    });
+
+    if (config.publicEndpoint && config.publicEndpoint !== config.endpoint) {
+      this.presignClient = createS3Client({
+        region: config.region,
+        endpoint: config.publicEndpoint,
+        accessKeyId: config.accessKeyId,
+        secretAccessKey: config.secretAccessKey,
+        forcePathStyle: config.forcePathStyle,
+      });
+    } else {
+      this.presignClient = this.client;
+    }
+  }
+
+  public resolveObjectKey(key: string): string {
+    const validated = StorageKeySchema.safeParse(key);
+    if (!validated.success) {
+      throw new AppError("VALIDATION_ERROR", 400, "Invalid storage key.");
+    }
+    return `${this.keyPrefix}${validated.data}`;
+  }
+
+  public async ping(): Promise<boolean> {
+    try {
+      await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public async putStream(params: {
+    key: string;
+    stream: ReadableStream<Uint8Array>;
+    contentLength?: number | undefined;
+    mimeType?: string | undefined;
+  }): Promise<PutStreamResult> {
+    const objectKey = this.resolveObjectKey(params.key);
+    const mimeType = params.mimeType ?? "application/octet-stream";
+
+    // Known contentLength <= 5 MiB: stream via single PutObject without multipart overhead
+    if (
+      params.contentLength !== undefined &&
+      params.contentLength <= MULTIPART_STREAM_CHUNK_BYTES
+    ) {
+      const chunks: Uint8Array[] = [];
+      const hasher = new Bun.CryptoHasher("sha256");
+      let totalSize = 0;
+      const reader = params.stream.getReader();
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength > 0) {
+            chunks.push(value);
+            hasher.update(value);
+            totalSize += value.byteLength;
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+
+      const body = new Uint8Array(totalSize);
+      let offset = 0;
+      for (const chunk of chunks) {
+        body.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+
+      await this.client.send(
+        new PutObjectCommand({
+          Bucket: this.bucket,
+          Key: objectKey,
+          Body: body,
+          ContentLength: totalSize,
+          ContentType: mimeType,
+        }),
+      );
+
+      return {
+        size: totalSize,
+        checksumSha256: hasher.digest("hex"),
+      };
+    }
+
+    // Stream arbitrary/unknown-size inputs in bounded 5 MiB chunks (never buffers whole file in RAM)
+    const hasher = new Bun.CryptoHasher("sha256");
+    let totalSize = 0;
+    const reader = params.stream.getReader();
+
+    let buffer = new Uint8Array(MULTIPART_STREAM_CHUNK_BYTES);
+    let bufferedLen = 0;
+    let providerUploadId: string | null = null;
+    const uploadedParts: UploadedPartInfo[] = [];
+    let partNumber = 1;
+
+    const flushMultipartBuffer = async (byteCount: number) => {
+      if (!providerUploadId) {
+        const init = await this.initMultipartUpload({ key: params.key, mimeType });
+        providerUploadId = init.providerUploadId;
+      }
+      const partData = buffer.slice(0, byteCount);
+      const uploaded = await this.uploadPart({
+        key: params.key,
+        providerUploadId,
+        partNumber,
+        data: partData,
+      });
+      uploadedParts.push(uploaded);
+      partNumber += 1;
+      bufferedLen = 0;
+    };
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+
+        hasher.update(value);
+        totalSize += value.byteLength;
+
+        let readOffset = 0;
+        while (readOffset < value.byteLength) {
+          const space = MULTIPART_STREAM_CHUNK_BYTES - bufferedLen;
+          const toCopy = Math.min(space, value.byteLength - readOffset);
+          buffer.set(value.subarray(readOffset, readOffset + toCopy), bufferedLen);
+          bufferedLen += toCopy;
+          readOffset += toCopy;
+
+          if (bufferedLen === MULTIPART_STREAM_CHUNK_BYTES) {
+            await flushMultipartBuffer(bufferedLen);
+          }
+        }
+      }
+
+      if (!providerUploadId) {
+        // Entire stream fit inside a single <= 5 MiB PutObject
+        const body = buffer.slice(0, bufferedLen);
+        await this.client.send(
+          new PutObjectCommand({
+            Bucket: this.bucket,
+            Key: objectKey,
+            Body: body,
+            ContentLength: body.byteLength,
+            ContentType: mimeType,
+          }),
+        );
+      } else {
+        if (bufferedLen > 0) {
+          await flushMultipartBuffer(bufferedLen);
+        }
+        await this.completeMultipartUpload({
+          key: params.key,
+          providerUploadId,
+          parts: uploadedParts,
+        });
+      }
+
+      // Release reusable chunk buffer immediately
+      buffer = new Uint8Array(0);
+
+      return {
+        size: totalSize,
+        checksumSha256: hasher.digest("hex"),
+      };
+    } catch (err) {
+      if (providerUploadId) {
+        await this.abortMultipartUpload({ key: params.key, providerUploadId }).catch(
+          () => undefined,
+        );
+      }
+      throw err;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  public async getStream(params: {
+    key: string;
+    range?: ByteRange | undefined;
+  }): Promise<StorageStreamResult> {
+    const objectKey = this.resolveObjectKey(params.key);
+    const stats = await this.stat(params.key);
+    if (!stats) {
+      throw new AppError("NODE_NOT_FOUND", 404, "Stored file content was not found.");
+    }
+
+    if (params.range) {
+      const { start, end } = params.range;
+      if (start < 0 || end < start || end >= stats.size) {
+        throw new AppError("RANGE_NOT_SATISFIABLE", 416, "Requested byte range is out of bounds.", {
+          totalSize: stats.size,
+        });
+      }
+    }
+
+    try {
+      const response = await this.client.send(
+        new GetObjectCommand({
+          Bucket: this.bucket,
+          Key: objectKey,
+          ...(params.range ? { Range: `bytes=${params.range.start}-${params.range.end}` } : {}),
+        }),
+      );
+
+      const contentLength = params.range
+        ? params.range.end - params.range.start + 1
+        : (response.ContentLength ?? stats.size);
+
+      return {
+        stream: toWebReadableStream(response.Body),
+        size: stats.size,
+        contentLength,
+      };
+    } catch (err) {
+      if (isS3NotFoundError(err)) {
+        throw new AppError("NODE_NOT_FOUND", 404, "Stored file content was not found.");
+      }
+      throw err;
+    }
+  }
+
+  public async stat(key: string): Promise<StorageStat | null> {
+    const objectKey = this.resolveObjectKey(key);
+    try {
+      const head = await this.client.send(
+        new HeadObjectCommand({
+          Bucket: this.bucket,
+          Key: objectKey,
+        }),
+      );
+      return {
+        size: head.ContentLength ?? 0,
+        etag: head.ETag,
+      };
+    } catch (err) {
+      if (isS3NotFoundError(err)) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  public async delete(key: string): Promise<void> {
+    const objectKey = this.resolveObjectKey(key);
+    await this.client.send(
+      new DeleteObjectCommand({
+        Bucket: this.bucket,
+        Key: objectKey,
+      }),
+    );
+  }
+
+  public async deleteMany(keys: readonly string[]): Promise<void> {
+    if (keys.length === 0) return;
+    const objectKeys = keys.map((k) => this.resolveObjectKey(k));
+
+    for (let i = 0; i < objectKeys.length; i += S3_DELETE_BATCH_LIMIT) {
+      const batch = objectKeys.slice(i, i + S3_DELETE_BATCH_LIMIT);
+      await this.client.send(
+        new DeleteObjectsCommand({
+          Bucket: this.bucket,
+          Delete: {
+            Objects: batch.map((Key) => ({ Key })),
+            Quiet: true,
+          },
+        }),
+      );
+    }
+  }
+
+  public async initMultipartUpload(params: {
+    key: string;
+    mimeType: string;
+  }): Promise<{ providerUploadId: string }> {
+    const objectKey = this.resolveObjectKey(params.key);
+    const created = await this.client.send(
+      new CreateMultipartUploadCommand({
+        Bucket: this.bucket,
+        Key: objectKey,
+        ContentType: params.mimeType || "application/octet-stream",
+      }),
+    );
+    if (!created.UploadId) {
+      throw new AppError("INTERNAL_ERROR", 500, "S3 did not return a multipart UploadId.");
+    }
+    return { providerUploadId: created.UploadId };
+  }
+
+  public async uploadPart(params: {
+    key: string;
+    providerUploadId: string;
+    partNumber: number;
+    data: Uint8Array;
+  }): Promise<UploadedPartInfo> {
+    const objectKey = this.resolveObjectKey(params.key);
+    if (
+      !Number.isInteger(params.partNumber) ||
+      params.partNumber < 1 ||
+      params.partNumber > 10000
+    ) {
+      throw new AppError("VALIDATION_ERROR", 400, "Invalid upload part number.");
+    }
+
+    const res = await this.client.send(
+      new UploadPartCommand({
+        Bucket: this.bucket,
+        Key: objectKey,
+        UploadId: params.providerUploadId,
+        PartNumber: params.partNumber,
+        Body: params.data,
+        ContentLength: params.data.byteLength,
+      }),
+    );
+    if (!res.ETag) {
+      throw new AppError(
+        "INTERNAL_ERROR",
+        500,
+        `S3 did not return ETag for part ${params.partNumber}.`,
+      );
+    }
+
+    return {
+      partNumber: params.partNumber,
+      etag: res.ETag,
+      size: params.data.byteLength,
+    };
+  }
+
+  public async completeMultipartUpload(params: {
+    key: string;
+    providerUploadId: string;
+    parts: readonly UploadedPartInfo[];
+  }): Promise<CompleteMultipartResult> {
+    const objectKey = this.resolveObjectKey(params.key);
+    const sortedParts = [...params.parts].sort((a, b) => a.partNumber - b.partNumber);
+
+    await this.client.send(
+      new CompleteMultipartUploadCommand({
+        Bucket: this.bucket,
+        Key: objectKey,
+        UploadId: params.providerUploadId,
+        MultipartUpload: {
+          Parts: sortedParts.map((part) => ({
+            PartNumber: part.partNumber,
+            ETag: part.etag,
+          })),
+        },
+      }),
+    );
+
+    // Mandatory post-completion HeadObject verification prevents presigned upload quota bypass
+    const actualStat = await this.stat(params.key);
+    if (!actualStat) {
+      throw new AppError(
+        "INTERNAL_ERROR",
+        500,
+        "Completed multipart object could not be verified in object storage.",
+      );
+    }
+
+    return {
+      size: actualStat.size,
+    };
+  }
+
+  public async abortMultipartUpload(params: {
+    key: string;
+    providerUploadId: string;
+  }): Promise<void> {
+    const objectKey = this.resolveObjectKey(params.key);
+    try {
+      await this.client.send(
+        new AbortMultipartUploadCommand({
+          Bucket: this.bucket,
+          Key: objectKey,
+          UploadId: params.providerUploadId,
+        }),
+      );
+    } catch (err) {
+      if (!isS3NotFoundError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  public async getPresignedDownloadUrl(params: {
+    key: string;
+    fileName: string;
+    mimeType: string;
+    inline: boolean;
+    expiresInSec: number;
+  }): Promise<string> {
+    const objectKey = this.resolveObjectKey(params.key);
+    const disposition = resolveContentDisposition({
+      mimeType: params.mimeType,
+      fileName: params.fileName,
+      forceDownload: !params.inline,
+    });
+
+    const command = new GetObjectCommand({
+      Bucket: this.bucket,
+      Key: objectKey,
+      ResponseContentType: disposition.safeContentType,
+      ResponseContentDisposition: disposition.contentDispositionHeader,
+    });
+
+    return getSignedUrl(this.presignClient, command, {
+      expiresIn: params.expiresInSec,
+    });
+  }
+
+  public async getPresignedPartUploadUrl(params: {
+    key: string;
+    providerUploadId: string;
+    partNumber: number;
+    expiresInSec: number;
+  }): Promise<string> {
+    const objectKey = this.resolveObjectKey(params.key);
+    const command = new UploadPartCommand({
+      Bucket: this.bucket,
+      Key: objectKey,
+      UploadId: params.providerUploadId,
+      PartNumber: params.partNumber,
+    });
+
+    return getSignedUrl(this.presignClient, command, {
+      expiresIn: params.expiresInSec,
+    });
+  }
+}
