@@ -1,0 +1,186 @@
+import { and, eq, gt, lt, sql } from "drizzle-orm";
+import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
+import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
+import { invitesPg, sessionsPg, usersPg } from "../schema/pg";
+import { invitesSqlite, sessionsSqlite, usersSqlite } from "../schema/sqlite";
+import type { InviteRow, NewInviteInput } from "../schema/types";
+
+export type ConsumePasswordResetOutcome =
+  | { readonly ok: true; readonly userId: string }
+  | { readonly ok: false; readonly reason: "INVALID_INVITE_TOKEN" };
+
+export interface InviteRepository {
+  create(input: NewInviteInput): Promise<InviteRow>;
+  findByTokenHash(tokenHash: string): Promise<InviteRow | null>;
+  consumePasswordReset(params: {
+    tokenHash: string;
+    newPasswordHash: string;
+    now?: number;
+  }): Promise<ConsumePasswordResetOutcome>;
+  deleteExpired(now?: number): Promise<number>;
+}
+
+export function createSqliteInviteRepository(db: BunSQLiteDatabase): InviteRepository {
+  return {
+    async create(input) {
+      const [created] = await db
+        .insert(invitesSqlite)
+        .values({
+          id: input.id ?? Bun.randomUUIDv7(),
+          tokenHash: input.tokenHash,
+          type: input.type,
+          targetUserId: input.targetUserId ?? null,
+          createdBy: input.createdBy,
+          maxUses: input.maxUses ?? 1,
+          usedCount: 0,
+          expiresAt: input.expiresAt,
+          createdAt: input.createdAt ?? Date.now(),
+        })
+        .returning();
+      if (!created) {
+        throw new Error("Failed to create invite token.");
+      }
+      return created;
+    },
+
+    async findByTokenHash(tokenHash) {
+      const [row] = await db
+        .select()
+        .from(invitesSqlite)
+        .where(eq(invitesSqlite.tokenHash, tokenHash))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async consumePasswordReset(params) {
+      const now = params.now ?? Date.now();
+      return db.transaction((tx): ConsumePasswordResetOutcome => {
+        const [consumed] = tx
+          .update(invitesSqlite)
+          .set({ usedCount: sql`${invitesSqlite.usedCount} + 1` })
+          .where(
+            and(
+              eq(invitesSqlite.tokenHash, params.tokenHash),
+              eq(invitesSqlite.type, "PASSWORD_RESET"),
+              gt(invitesSqlite.expiresAt, now),
+              lt(invitesSqlite.usedCount, invitesSqlite.maxUses),
+            ),
+          )
+          .returning()
+          .all();
+
+        if (!consumed || !consumed.targetUserId) {
+          return { ok: false, reason: "INVALID_INVITE_TOKEN" };
+        }
+
+        const updatedUsers = tx
+          .update(usersSqlite)
+          .set({
+            passwordHash: params.newPasswordHash,
+            updatedAt: now,
+          })
+          .where(eq(usersSqlite.id, consumed.targetUserId))
+          .returning({ id: usersSqlite.id })
+          .all();
+
+        if (updatedUsers.length === 0) {
+          return { ok: false, reason: "INVALID_INVITE_TOKEN" };
+        }
+
+        // Revoke all active sessions upon password reset
+        tx.delete(sessionsSqlite).where(eq(sessionsSqlite.userId, consumed.targetUserId)).run();
+
+        return { ok: true, userId: consumed.targetUserId };
+      });
+    },
+
+    async deleteExpired(now = Date.now()) {
+      const deleted = await db
+        .delete(invitesSqlite)
+        .where(lt(invitesSqlite.expiresAt, now))
+        .returning({ id: invitesSqlite.id });
+      return deleted.length;
+    },
+  };
+}
+
+export function createPgInviteRepository(db: PostgresJsDatabase): InviteRepository {
+  return {
+    async create(input) {
+      const [created] = await db
+        .insert(invitesPg)
+        .values({
+          id: input.id ?? Bun.randomUUIDv7(),
+          tokenHash: input.tokenHash,
+          type: input.type,
+          targetUserId: input.targetUserId ?? null,
+          createdBy: input.createdBy,
+          maxUses: input.maxUses ?? 1,
+          usedCount: 0,
+          expiresAt: input.expiresAt,
+          createdAt: input.createdAt ?? Date.now(),
+        })
+        .returning();
+      if (!created) {
+        throw new Error("Failed to create invite token.");
+      }
+      return created;
+    },
+
+    async findByTokenHash(tokenHash) {
+      const [row] = await db
+        .select()
+        .from(invitesPg)
+        .where(eq(invitesPg.tokenHash, tokenHash))
+        .limit(1);
+      return row ?? null;
+    },
+
+    async consumePasswordReset(params) {
+      const now = params.now ?? Date.now();
+      return db.transaction(async (tx): Promise<ConsumePasswordResetOutcome> => {
+        const [consumed] = await tx
+          .update(invitesPg)
+          .set({ usedCount: sql`${invitesPg.usedCount} + 1` })
+          .where(
+            and(
+              eq(invitesPg.tokenHash, params.tokenHash),
+              eq(invitesPg.type, "PASSWORD_RESET"),
+              gt(invitesPg.expiresAt, now),
+              lt(invitesPg.usedCount, invitesPg.maxUses),
+            ),
+          )
+          .returning();
+
+        if (!consumed || !consumed.targetUserId) {
+          return { ok: false, reason: "INVALID_INVITE_TOKEN" };
+        }
+
+        const updatedUsers = await tx
+          .update(usersPg)
+          .set({
+            passwordHash: params.newPasswordHash,
+            updatedAt: now,
+          })
+          .where(eq(usersPg.id, consumed.targetUserId))
+          .returning({ id: usersPg.id });
+
+        if (updatedUsers.length === 0) {
+          return { ok: false, reason: "INVALID_INVITE_TOKEN" };
+        }
+
+        await tx.delete(sessionsPg).where(eq(sessionsPg.userId, consumed.targetUserId));
+
+        return { ok: true, userId: consumed.targetUserId };
+      });
+    },
+
+    async deleteExpired(now = Date.now()) {
+      const deleted = await db
+        .delete(invitesPg)
+        .where(lt(invitesPg.expiresAt, now))
+        .returning({ id: invitesPg.id });
+      return deleted.length;
+    },
+  };
+}

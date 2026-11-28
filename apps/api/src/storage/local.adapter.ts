@@ -1,0 +1,299 @@
+import { mkdirSync } from "node:fs";
+import { stat as fsStat, mkdir, open, rename, rm, unlink } from "node:fs/promises";
+import { dirname, resolve, sep } from "node:path";
+import { StorageKeySchema, UUID_V7_REGEX } from "@vexel/shared";
+import { AppError } from "../errors/app-error";
+import type {
+  CompleteMultipartResult,
+  PutStreamResult,
+  StorageAdapter,
+  StorageStat,
+  StorageStreamResult,
+  UploadedPartInfo,
+} from "./adapter";
+
+function isSystemErrorWithCode(err: unknown, code: string): boolean {
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    "code" in err &&
+    (err as { code?: unknown }).code === code
+  );
+}
+
+/**
+ * Sharded local blob storage adapter with same-volume atomic temp renames,
+ * incremental SHA-256 verification, and zero-copy Bun.file().slice() HTTP Range streaming.
+ */
+export class LocalDiskAdapter implements StorageAdapter {
+  public readonly driverName = "local" as const;
+  public readonly supportsPresignedUrls = false as const;
+  private readonly rootDir: string;
+  private readonly tmpWritesDir: string;
+  private readonly tmpUploadsDir: string;
+
+  constructor(dataDir: string) {
+    this.rootDir = resolve(dataDir);
+    this.tmpWritesDir = resolve(this.rootDir, "tmp", "writes");
+    this.tmpUploadsDir = resolve(this.rootDir, "tmp", "uploads");
+
+    mkdirSync(resolve(this.rootDir, "blobs"), { recursive: true });
+    mkdirSync(resolve(this.rootDir, "thumbs"), { recursive: true });
+    mkdirSync(this.tmpWritesDir, { recursive: true });
+    mkdirSync(this.tmpUploadsDir, { recursive: true });
+  }
+
+  public resolveShardedPath(key: string): string {
+    const validated = StorageKeySchema.safeParse(key);
+    if (!validated.success) {
+      throw new AppError("VALIDATION_ERROR", 400, "Invalid storage key.");
+    }
+
+    const slashIndex = key.indexOf("/");
+    const namespace = key.slice(0, slashIndex);
+    const fileName = key.slice(slashIndex + 1);
+    const dotIndex = fileName.indexOf(".");
+    const stem = dotIndex === -1 ? fileName : fileName.slice(0, dotIndex);
+    const cleanHexOrAlpha = stem.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();
+    const padded = cleanHexOrAlpha.padStart(4, "0");
+    const shard1 = padded.slice(-4, -2);
+    const shard2 = padded.slice(-2);
+
+    const targetPath = resolve(this.rootDir, namespace, shard1, shard2, fileName);
+    if (!targetPath.startsWith(this.rootDir + sep)) {
+      throw new AppError("VALIDATION_ERROR", 400, "Storage path escaped data root.");
+    }
+    return targetPath;
+  }
+
+  private resolveUploadTempDir(providerUploadId: string): string {
+    if (!UUID_V7_REGEX.test(providerUploadId)) {
+      throw new AppError("VALIDATION_ERROR", 400, "Invalid upload session identifier.");
+    }
+    const dir = resolve(this.tmpUploadsDir, providerUploadId);
+    if (!dir.startsWith(this.tmpUploadsDir + sep)) {
+      throw new AppError("VALIDATION_ERROR", 400, "Upload directory escaped temp root.");
+    }
+    return dir;
+  }
+
+  public async putStream(params: {
+    key: string;
+    stream: ReadableStream<Uint8Array>;
+    contentLength?: number | undefined;
+    mimeType?: string | undefined;
+  }): Promise<PutStreamResult> {
+    const finalPath = this.resolveShardedPath(params.key);
+    const tmpPath = resolve(this.tmpWritesDir, `${Bun.randomUUIDv7()}.tmp`);
+    const hasher = new Bun.CryptoHasher("sha256");
+    let bytesWritten = 0;
+
+    const handle = await open(tmpPath, "w", 0o640);
+    const reader = params.stream.getReader();
+
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          await handle.write(value);
+          hasher.update(value);
+          bytesWritten += value.byteLength;
+        }
+      }
+      await handle.sync();
+    } catch (err) {
+      await handle.close().catch(() => undefined);
+      await unlink(tmpPath).catch(() => undefined);
+      throw err;
+    } finally {
+      reader.releaseLock();
+    }
+
+    await handle.close();
+    await mkdir(dirname(finalPath), { recursive: true });
+    await rename(tmpPath, finalPath);
+
+    return {
+      size: bytesWritten,
+      checksumSha256: hasher.digest("hex"),
+    };
+  }
+
+  public async getStream(params: {
+    key: string;
+    range?: { readonly start: number; readonly end: number } | undefined;
+  }): Promise<StorageStreamResult> {
+    const finalPath = this.resolveShardedPath(params.key);
+    const stats = await this.stat(params.key);
+    if (!stats) {
+      throw new AppError("NODE_NOT_FOUND", 404, "Stored file content was not found.");
+    }
+
+    const bunFile = Bun.file(finalPath);
+    if (!params.range) {
+      return {
+        stream: bunFile.stream(),
+        size: stats.size,
+        contentLength: stats.size,
+      };
+    }
+
+    const { start, end } = params.range;
+    if (start < 0 || end < start || end >= stats.size) {
+      throw new AppError("RANGE_NOT_SATISFIABLE", 416, "Requested byte range is out of bounds.");
+    }
+
+    const contentLength = end - start + 1;
+    const sliced = bunFile.slice(start, end + 1);
+    return {
+      stream: sliced.stream(),
+      size: stats.size,
+      contentLength,
+    };
+  }
+
+  public async stat(key: string): Promise<StorageStat | null> {
+    const finalPath = this.resolveShardedPath(key);
+    try {
+      const s = await fsStat(finalPath);
+      if (!s.isFile()) return null;
+      return {
+        size: s.size,
+        etag: `"${s.size.toString(16)}-${Math.trunc(s.mtimeMs).toString(16)}"`,
+      };
+    } catch (err) {
+      if (isSystemErrorWithCode(err, "ENOENT")) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  public async delete(key: string): Promise<void> {
+    const finalPath = this.resolveShardedPath(key);
+    try {
+      await unlink(finalPath);
+    } catch (err) {
+      if (!isSystemErrorWithCode(err, "ENOENT")) {
+        throw err;
+      }
+    }
+  }
+
+  public async deleteMany(keys: readonly string[]): Promise<void> {
+    await Promise.all(keys.map((key) => this.delete(key)));
+  }
+
+  public async initMultipartUpload(_params: {
+    key: string;
+    mimeType: string;
+  }): Promise<{ providerUploadId: string }> {
+    const providerUploadId = Bun.randomUUIDv7();
+    const dir = this.resolveUploadTempDir(providerUploadId);
+    await mkdir(dir, { recursive: true });
+    return { providerUploadId };
+  }
+
+  public async uploadPart(params: {
+    key: string;
+    providerUploadId: string;
+    partNumber: number;
+    data: Uint8Array;
+  }): Promise<UploadedPartInfo> {
+    this.resolveShardedPath(params.key);
+    if (
+      !Number.isInteger(params.partNumber) ||
+      params.partNumber < 1 ||
+      params.partNumber > 10000
+    ) {
+      throw new AppError("VALIDATION_ERROR", 400, "Invalid upload part number.");
+    }
+
+    const dir = this.resolveUploadTempDir(params.providerUploadId);
+    await mkdir(dir, { recursive: true });
+    const partName = `part_${params.partNumber.toString().padStart(5, "0")}`;
+    const partPath = resolve(dir, partName);
+
+    const hasher = new Bun.CryptoHasher("sha256");
+    hasher.update(params.data);
+    const etag = `"${hasher.digest("hex")}"`;
+
+    await Bun.write(partPath, params.data);
+
+    return {
+      partNumber: params.partNumber,
+      etag,
+      size: params.data.byteLength,
+    };
+  }
+
+  public async completeMultipartUpload(params: {
+    key: string;
+    providerUploadId: string;
+    parts: readonly UploadedPartInfo[];
+  }): Promise<CompleteMultipartResult> {
+    const finalPath = this.resolveShardedPath(params.key);
+    const dir = this.resolveUploadTempDir(params.providerUploadId);
+    const assembledTmpPath = resolve(dir, "assembled.tmp");
+
+    const sortedParts = [...params.parts].sort((a, b) => a.partNumber - b.partNumber);
+    const hasher = new Bun.CryptoHasher("sha256");
+    let totalBytes = 0;
+
+    const outHandle = await open(assembledTmpPath, "w", 0o640);
+    try {
+      for (const part of sortedParts) {
+        const partName = `part_${part.partNumber.toString().padStart(5, "0")}`;
+        const partPath = resolve(dir, partName);
+        const partFile = Bun.file(partPath);
+        if (!(await partFile.exists())) {
+          throw new AppError(
+            "UPLOAD_PART_MISMATCH",
+            400,
+            `Missing uploaded part ${part.partNumber}.`,
+          );
+        }
+
+        const reader = partFile.stream().getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength > 0) {
+              await outHandle.write(value);
+              hasher.update(value);
+              totalBytes += value.byteLength;
+            }
+          }
+        } finally {
+          reader.releaseLock();
+        }
+      }
+      await outHandle.sync();
+    } catch (err) {
+      await outHandle.close().catch(() => undefined);
+      await unlink(assembledTmpPath).catch(() => undefined);
+      throw err;
+    }
+
+    await outHandle.close();
+    await mkdir(dirname(finalPath), { recursive: true });
+    await rename(assembledTmpPath, finalPath);
+    await rm(dir, { recursive: true, force: true });
+
+    return {
+      size: totalBytes,
+      checksumSha256: hasher.digest("hex"),
+    };
+  }
+
+  public async abortMultipartUpload(params: {
+    key: string;
+    providerUploadId: string;
+  }): Promise<void> {
+    this.resolveShardedPath(params.key);
+    const dir = this.resolveUploadTempDir(params.providerUploadId);
+    await rm(dir, { recursive: true, force: true });
+  }
+}

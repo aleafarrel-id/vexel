@@ -1,0 +1,66 @@
+import { z } from "zod";
+import { REGISTRATION_MODES, USER_ROLES } from "../constants";
+
+export const EmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .email("Enter a valid email address.")
+  .max(254);
+
+export const PasswordSchema = z
+  .string()
+  .min(8, "Password must be at least 8 characters.")
+  .max(128, "Password cannot exceed 128 characters.");
+
+export const DisplayNameSchema = z
+  .string()
+  .trim()
+  .min(1, "Name is required.")
+  .max(100, "Name cannot exceed 100 characters.");
+
+export const SetupRequestSchema = z.object({
+  name: DisplayNameSchema,
+  email: EmailSchema,
+  password: PasswordSchema,
+});
+export type SetupRequest = z.infer<typeof SetupRequestSchema>;
+
+export const RegisterRequestSchema = z.object({
+  name: DisplayNameSchema,
+  email: EmailSchema,
+  password: PasswordSchema,
+  inviteToken: z.string().trim().min(1).max(256).optional(),
+});
+export type RegisterRequest = z.infer<typeof RegisterRequestSchema>;
+
+export const LoginRequestSchema = z.object({
+  email: EmailSchema,
+  password: z.string().min(1, "Password is required.").max(128),
+});
+export type LoginRequest = z.infer<typeof LoginRequestSchema>;
+
+export const ResetPasswordRequestSchema = z.object({
+  token: z.string().trim().min(16, "Invalid reset token.").max(256),
+  newPassword: PasswordSchema,
+});
+export type ResetPasswordRequest = z.infer<typeof ResetPasswordRequestSchema>;
+
+export const PublicUserSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  name: z.string(),
+  role: z.enum(USER_ROLES),
+  storageQuota: z.number(),
+  storageUsed: z.number(),
+  createdAt: z.number(),
+});
+export type PublicUser = z.infer<typeof PublicUserSchema>;
+
+export const SystemStatusSchema = z.object({
+  needsSetup: z.boolean(),
+  instanceName: z.string(),
+  registrationMode: z.enum(REGISTRATION_MODES),
+  maxUploadSizeBytes: z.number(),
+});
+export type SystemStatus = z.infer<typeof SystemStatusSchema>;
