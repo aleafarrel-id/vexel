@@ -58,7 +58,7 @@ export const notFoundHandler: NotFoundHandler = (c) => {
   return c.json(
     {
       error: {
-        code: "NODE_NOT_FOUND" as const,
+        code: "NOT_FOUND" as const,
         message: `Route ${c.req.method} ${c.req.path} was not found.`,
       },
     },

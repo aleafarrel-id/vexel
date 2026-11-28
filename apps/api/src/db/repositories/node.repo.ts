@@ -419,7 +419,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
       if (params.moves.length === 0) return;
       const now = params.now ?? Date.now();
 
-      db.transaction((tx) => {
+      return db.transaction((tx) => {
         for (const move of params.moves) {
           tx.update(nodesSqlite)
             .set({ parentId: move.newParentId, updatedAt: now })

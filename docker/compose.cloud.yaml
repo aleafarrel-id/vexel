@@ -78,6 +78,10 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-true}
       DB_DRIVER: postgres
       DATABASE_URL: postgresql://${POSTGRES_USER:-vexel}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-vexel}
+      # Optional: set to a direct (non-pooled) connection URL when using an external
+      # connection pooler (e.g. PgBouncer, Supabase Supavisor, Neon pooler) so that
+      # Drizzle can still run DDL migrations that require a non-pooled connection.
+      DIRECT_DATABASE_URL: ${DIRECT_DATABASE_URL:-}
       DB_POOL_MAX: ${DB_POOL_MAX:-10}
       DB_SSL: ${DB_SSL:-disable}
       STORAGE_DRIVER: s3

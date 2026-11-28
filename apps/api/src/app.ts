@@ -45,12 +45,27 @@ export function createApp(deps: AppDependencies) {
 
   baseApp.use("*", securityHeadersMiddleware);
 
+  // Build the allowed-origin set from FRONTEND_URL + any extra ALLOWED_ORIGINS.
+  // We reflect the matched origin back (instead of a wildcard) so credentials work
+  // across multiple trusted domains (e.g. reverse-proxy aliases, Tailscale domains).
+  const allowedOrigins = new Set<string>();
   if (deps.env.FRONTEND_URL) {
-    const allowedOrigin = new URL(deps.env.FRONTEND_URL).origin;
+    allowedOrigins.add(new URL(deps.env.FRONTEND_URL).origin);
+  }
+  if (deps.env.ALLOWED_ORIGINS) {
+    for (const raw of deps.env.ALLOWED_ORIGINS.split(",")) {
+      try {
+        allowedOrigins.add(new URL(raw.trim()).origin);
+      } catch {
+        // skip malformed entries
+      }
+    }
+  }
+  if (allowedOrigins.size > 0) {
     baseApp.use(
       "/api/*",
       cors({
-        origin: allowedOrigin,
+        origin: (origin) => (allowedOrigins.has(origin) ? origin : null),
         credentials: true,
         allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allowHeaders: ["Content-Type", "Range"],
