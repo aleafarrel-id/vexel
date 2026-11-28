@@ -1,0 +1,276 @@
+import { randomBytes } from "node:crypto";
+import type {
+  LoginRequest,
+  PublicUser,
+  RegisterRequest,
+  ResetPasswordRequest,
+  SetupRequest,
+  SystemStatus,
+} from "@vexel/shared";
+import type { Repositories } from "../db";
+import type { UserRow } from "../db/schema/types";
+import { AppError } from "../errors/app-error";
+
+export const SESSION_COOKIE_NAME = "vexel_session";
+export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 days
+const SESSION_DURATION_MS = SESSION_MAX_AGE_SECONDS * 1000;
+
+const ARGON2_OPTIONS = {
+  algorithm: "argon2id" as const,
+  memoryCost: 19456, // 19 MiB per OWASP recommendation
+  timeCost: 2,
+};
+
+export function hashOpaqueToken(rawToken: string): string {
+  const hasher = new Bun.CryptoHasher("sha256");
+  hasher.update(rawToken);
+  return hasher.digest("hex");
+}
+
+export function generateOpaqueToken(byteLength = 32): {
+  readonly rawToken: string;
+  readonly tokenHash: string;
+} {
+  const rawToken = randomBytes(byteLength).toString("base64url");
+  return {
+    rawToken,
+    tokenHash: hashOpaqueToken(rawToken),
+  };
+}
+
+export function toPublicUser(user: UserRow): PublicUser {
+  return {
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+    storageQuota: user.storageQuota,
+    storageUsed: user.storageUsed,
+    createdAt: user.createdAt,
+  };
+}
+
+export interface RequestClientMeta {
+  readonly ipAddress?: string | null | undefined;
+  readonly userAgent?: string | null | undefined;
+}
+
+export interface AuthSessionResult {
+  readonly user: PublicUser;
+  readonly rawSessionToken: string;
+}
+
+export class AuthService {
+  private readonly repos: Repositories;
+  private dummyPasswordHashPromise: Promise<string> | null = null;
+
+  constructor(repos: Repositories) {
+    this.repos = repos;
+  }
+
+  private getDummyPasswordHash(): Promise<string> {
+    if (!this.dummyPasswordHashPromise) {
+      this.dummyPasswordHashPromise = Bun.password.hash(
+        "vexel-dummy-timing-equalizer-password",
+        ARGON2_OPTIONS,
+      );
+    }
+    return this.dummyPasswordHashPromise;
+  }
+
+  public async getSystemStatus(): Promise<SystemStatus> {
+    const [userCount, settings] = await Promise.all([
+      this.repos.users.countUsers(),
+      this.repos.settings.getAll(),
+    ]);
+
+    return {
+      needsSetup: userCount === 0,
+      instanceName: settings.instance_name,
+      registrationMode: settings.registration_mode,
+      maxUploadSizeBytes: settings.max_file_size_bytes,
+    };
+  }
+
+  public async setupFirstAdmin(
+    input: SetupRequest,
+    meta: RequestClientMeta,
+  ): Promise<AuthSessionResult> {
+    const existingCount = await this.repos.users.countUsers();
+    if (existingCount > 0) {
+      throw new AppError(
+        "SETUP_ALREADY_COMPLETED",
+        403,
+        "Initial setup has already been completed.",
+      );
+    }
+
+    const passwordHash = await Bun.password.hash(input.password, ARGON2_OPTIONS);
+    const { rawToken, tokenHash } = generateOpaqueToken(32);
+
+    const outcome = await this.repos.users.createFirstAdminWithSession({
+      user: {
+        email: input.email,
+        name: input.name,
+        passwordHash,
+        role: "ADMIN",
+        storageQuota: -1,
+      },
+      session: {
+        tokenHash,
+        ipAddress: meta.ipAddress ?? null,
+        userAgent: meta.userAgent ?? null,
+        expiresAt: Date.now() + SESSION_DURATION_MS,
+      },
+    });
+
+    if (!outcome.ok) {
+      throw new AppError(
+        "SETUP_ALREADY_COMPLETED",
+        403,
+        "Initial setup has already been completed.",
+      );
+    }
+
+    return {
+      user: toPublicUser(outcome.user),
+      rawSessionToken: rawToken,
+    };
+  }
+
+  public async register(
+    input: RegisterRequest,
+    meta: RequestClientMeta,
+  ): Promise<AuthSessionResult> {
+    const [userCount, settings] = await Promise.all([
+      this.repos.users.countUsers(),
+      this.repos.settings.getAll(),
+    ]);
+
+    if (userCount === 0) {
+      throw new AppError(
+        "SETUP_REQUIRED",
+        403,
+        "Complete the initial administrator setup before creating accounts.",
+      );
+    }
+
+    if (settings.registration_mode === "CLOSED") {
+      throw new AppError("REGISTRATION_CLOSED", 403, "Public registration is currently disabled.");
+    }
+
+    let inviteTokenHash: string | undefined;
+    if (settings.registration_mode === "INVITE_ONLY") {
+      if (!input.inviteToken) {
+        throw new AppError(
+          "INVALID_INVITE_TOKEN",
+          400,
+          "An invitation code is required to create an account.",
+        );
+      }
+      inviteTokenHash = hashOpaqueToken(input.inviteToken);
+    }
+
+    const passwordHash = await Bun.password.hash(input.password, ARGON2_OPTIONS);
+    const { rawToken, tokenHash } = generateOpaqueToken(32);
+
+    const outcome = await this.repos.users.registerUserWithSession({
+      user: {
+        email: input.email,
+        name: input.name,
+        passwordHash,
+        role: "USER",
+        storageQuota: settings.default_quota_bytes,
+      },
+      session: {
+        tokenHash,
+        ipAddress: meta.ipAddress ?? null,
+        userAgent: meta.userAgent ?? null,
+        expiresAt: Date.now() + SESSION_DURATION_MS,
+      },
+      inviteTokenHash,
+    });
+
+    if (!outcome.ok) {
+      if (outcome.reason === "INVALID_INVITE_TOKEN") {
+        throw new AppError(
+          "INVALID_INVITE_TOKEN",
+          400,
+          "This invitation code is invalid or has expired.",
+        );
+      }
+      throw new AppError(
+        "VALIDATION_ERROR",
+        409,
+        "Unable to register with the provided email address.",
+      );
+    }
+
+    return {
+      user: toPublicUser(outcome.user),
+      rawSessionToken: rawToken,
+    };
+  }
+
+  public async login(input: LoginRequest, meta: RequestClientMeta): Promise<AuthSessionResult> {
+    const user = await this.repos.users.findByEmail(input.email);
+    if (!user) {
+      // Equalize Argon2id verification latency to prevent email enumeration via timing
+      const dummyHash = await this.getDummyPasswordHash();
+      await Bun.password.verify(input.password, dummyHash);
+      throw new AppError("INVALID_CREDENTIALS", 401, "Invalid email or password.");
+    }
+
+    const passwordValid = await Bun.password.verify(input.password, user.passwordHash);
+    if (!passwordValid) {
+      throw new AppError("INVALID_CREDENTIALS", 401, "Invalid email or password.");
+    }
+
+    if (!user.isActive) {
+      throw new AppError(
+        "ACCOUNT_SUSPENDED",
+        403,
+        "This account has been suspended. Contact your administrator.",
+      );
+    }
+
+    // Always issue a fresh random session token on login to prevent session fixation
+    const { rawToken, tokenHash } = generateOpaqueToken(32);
+    await this.repos.sessions.create({
+      userId: user.id,
+      tokenHash,
+      ipAddress: meta.ipAddress ?? null,
+      userAgent: meta.userAgent ?? null,
+      expiresAt: Date.now() + SESSION_DURATION_MS,
+    });
+
+    return {
+      user: toPublicUser(user),
+      rawSessionToken: rawToken,
+    };
+  }
+
+  public async logout(rawSessionToken: string | undefined): Promise<void> {
+    if (!rawSessionToken) return;
+    const tokenHash = hashOpaqueToken(rawSessionToken);
+    await this.repos.sessions.deleteByTokenHash(tokenHash);
+  }
+
+  public async resetPassword(input: ResetPasswordRequest): Promise<void> {
+    const tokenHash = hashOpaqueToken(input.token);
+    const newPasswordHash = await Bun.password.hash(input.newPassword, ARGON2_OPTIONS);
+
+    const outcome = await this.repos.invites.consumePasswordReset({
+      tokenHash,
+      newPasswordHash,
+    });
+
+    if (!outcome.ok) {
+      throw new AppError(
+        "INVALID_INVITE_TOKEN",
+        400,
+        "This password reset link is invalid or has already been used.",
+      );
+    }
+  }
+}

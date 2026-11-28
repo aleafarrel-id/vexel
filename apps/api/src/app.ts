@@ -1,26 +1,103 @@
-import { DEFAULT_MAX_FILE_SIZE_BYTES } from "@vexel/shared";
 import { Hono } from "hono";
-import { type AppEnv, parseEnv } from "./config/env";
+import { cors } from "hono/cors";
+import pino, { type Logger } from "pino";
+import type { AppEnv } from "./config/env";
+import { resolveAppSecret } from "./config/secret";
+import type { DatabaseContext } from "./db";
+import { createCsrfMiddleware } from "./middleware/csrf.middleware";
+import {
+  createErrorHandler,
+  notFoundHandler,
+  securityHeadersMiddleware,
+} from "./middleware/error.middleware";
+import { SlidingWindowRateLimiter } from "./middleware/rate-limit.middleware";
+import { createAuthRoutes } from "./routes/auth.route";
+import { createNodesRoutes } from "./routes/nodes.route";
+import { createSystemRoutes } from "./routes/system.route";
+import { AuthService } from "./services/auth.service";
+import { NodeService } from "./services/node.service";
+import type { StorageAdapter } from "./storage/adapter";
+import type { HonoAppBindings } from "./types/context";
 
-export function createApp(env: AppEnv = parseEnv()) {
-  const app = new Hono()
-    .get("/api/health", (c) => {
-      return c.json({
-        status: "ok" as const,
-        db: env.DB_DRIVER,
-        storage: env.STORAGE_DRIVER,
-      });
-    })
-    .get("/api/system/status", (c) => {
-      return c.json({
-        needsSetup: true,
-        instanceName: "Vexel",
-        registrationMode: "INVITE_ONLY" as const,
-        maxUploadSizeBytes: DEFAULT_MAX_FILE_SIZE_BYTES,
-      });
-    });
-
-  return app;
+export interface AppDependencies {
+  readonly env: AppEnv;
+  readonly db: DatabaseContext;
+  readonly storage: StorageAdapter;
+  readonly logger?: Logger | undefined;
+  readonly rateLimiter?: SlidingWindowRateLimiter | undefined;
 }
 
-export type AppType = ReturnType<typeof createApp>;
+export function createApp(deps: AppDependencies) {
+  const logger =
+    deps.logger ??
+    pino({
+      level: deps.env.NODE_ENV === "test" ? "silent" : "info",
+    });
+
+  // Ensure persistent HMAC secret is initialized in <DATA_DIR>/config/secret.key
+  resolveAppSecret(deps.env);
+
+  const rateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
+  const authService = new AuthService(deps.db.repos);
+  const nodeService = new NodeService(deps.db.repos, deps.storage);
+
+  const baseApp = new Hono<HonoAppBindings>();
+
+  baseApp.use("*", securityHeadersMiddleware);
+
+  if (deps.env.FRONTEND_URL) {
+    const allowedOrigin = new URL(deps.env.FRONTEND_URL).origin;
+    baseApp.use(
+      "/api/*",
+      cors({
+        origin: allowedOrigin,
+        credentials: true,
+        allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allowHeaders: ["Content-Type", "Range"],
+        exposeHeaders: ["Content-Range", "Accept-Ranges", "Content-Disposition", "ETag"],
+      }),
+    );
+  }
+
+  baseApp.use("/api/*", createCsrfMiddleware(deps.env));
+  baseApp.onError(createErrorHandler(logger));
+  baseApp.notFound(notFoundHandler);
+
+  const app = baseApp
+    .route(
+      "/api",
+      createSystemRoutes({
+        env: deps.env,
+        db: deps.db,
+        storage: deps.storage,
+        authService,
+        rateLimiter,
+      }),
+    )
+    .route(
+      "/api/auth",
+      createAuthRoutes({
+        env: deps.env,
+        repos: deps.db.repos,
+        authService,
+        rateLimiter,
+      }),
+    )
+    .route(
+      "/api/nodes",
+      createNodesRoutes({
+        repos: deps.db.repos,
+        nodeService,
+      }),
+    );
+
+  return {
+    app,
+    authService,
+    nodeService,
+    rateLimiter,
+    logger,
+  };
+}
+
+export type AppType = ReturnType<typeof createApp>["app"];

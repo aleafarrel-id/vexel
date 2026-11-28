@@ -60,7 +60,7 @@ flowchart LR
 - Implement `/api/nodes/*` CRUD: cursor-paginated folder listing + breadcrumbs, search, create folder, rename, move (with anti-circular Materialized Path check and atomic prefix rewrite), star, soft-delete to Trash, restore (with orphaned-parent root fallback), permanent delete (recursive blob cleanup + quota decrement), single-file download/inline stream (anti-XSS headers), and streaming multi-node ZIP archive (`fflate`).
 
 ### Acceptance Gate
-- [ ] Unit & integration tests (`bun test`) cover 100% of Auth setup lock, cross-user isolation (`403`/`404`), circular folder move rejection, atomic quota enforcement, HTTP Range slicing, and safe MIME headers.
+- [x] Unit & integration tests (`bun test`) cover 100% of Auth setup lock, cross-user isolation (`403`/`404`), circular folder move rejection, atomic quota enforcement, HTTP Range slicing, and safe MIME headers.
 
 ---
 

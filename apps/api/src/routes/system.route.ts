@@ -1,0 +1,96 @@
+import { zValidator } from "@hono/zod-validator";
+import { SetupRequestSchema } from "@vexel/shared";
+import { type Context, Hono } from "hono";
+import { deleteCookie, setCookie } from "hono/cookie";
+import { type AppEnv, resolveCookieSecure } from "../config/env";
+import type { DatabaseContext } from "../db";
+import {
+  type SlidingWindowRateLimiter,
+  createRateLimitMiddleware,
+  resolveClientIp,
+} from "../middleware/rate-limit.middleware";
+import { zodHook } from "../middleware/validate";
+import {
+  type AuthService,
+  SESSION_COOKIE_NAME,
+  SESSION_MAX_AGE_SECONDS,
+} from "../services/auth.service";
+import type { StorageAdapter } from "../storage/adapter";
+import type { HonoAppBindings } from "../types/context";
+
+export function writeSessionCookie(c: Context, rawToken: string, env: AppEnv): void {
+  const isSecure = resolveCookieSecure({
+    cookieSecureEnv: env.COOKIE_SECURE,
+    appUrl: env.APP_URL,
+    trustProxy: env.TRUST_PROXY,
+    forwardedProtoHeader: c.req.header("x-forwarded-proto"),
+  });
+
+  setCookie(c, SESSION_COOKIE_NAME, rawToken, {
+    httpOnly: true,
+    sameSite: "Lax",
+    path: "/",
+    maxAge: SESSION_MAX_AGE_SECONDS,
+    secure: isSecure,
+  });
+}
+
+export function clearSessionCookie(c: Context, env: AppEnv): void {
+  const isSecure = resolveCookieSecure({
+    cookieSecureEnv: env.COOKIE_SECURE,
+    appUrl: env.APP_URL,
+    trustProxy: env.TRUST_PROXY,
+    forwardedProtoHeader: c.req.header("x-forwarded-proto"),
+  });
+
+  deleteCookie(c, SESSION_COOKIE_NAME, {
+    path: "/",
+    secure: isSecure,
+  });
+}
+
+export interface SystemRouteDeps {
+  readonly env: AppEnv;
+  readonly db: DatabaseContext;
+  readonly storage: StorageAdapter;
+  readonly authService: AuthService;
+  readonly rateLimiter: SlidingWindowRateLimiter;
+}
+
+export function createSystemRoutes(deps: SystemRouteDeps) {
+  const setupRateLimit = createRateLimitMiddleware({
+    limiter: deps.rateLimiter,
+    env: deps.env,
+    keyPrefix: "setup",
+    maxRequests: 10,
+    windowMs: 5 * 60 * 1000,
+  });
+
+  return new Hono<HonoAppBindings>()
+    .get("/health", async (c) => {
+      const dbOk = await deps.db.ping();
+      return c.json(
+        {
+          status: dbOk ? ("ok" as const) : ("degraded" as const),
+          db: dbOk ? ("ok" as const) : ("error" as const),
+          dbDriver: deps.db.driver,
+          storage: deps.storage.driverName,
+        },
+        dbOk ? 200 : 503,
+      );
+    })
+    .get("/system/status", async (c) => {
+      const status = await deps.authService.getSystemStatus();
+      return c.json(status, 200);
+    })
+    .post("/setup", setupRateLimit, zValidator("json", SetupRequestSchema, zodHook), async (c) => {
+      const input = c.req.valid("json");
+      const result = await deps.authService.setupFirstAdmin(input, {
+        ipAddress: resolveClientIp(c, deps.env),
+        userAgent: c.req.header("user-agent"),
+      });
+
+      writeSessionCookie(c, result.rawSessionToken, deps.env);
+      return c.json({ user: result.user }, 201);
+    });
+}

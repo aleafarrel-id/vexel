@@ -1,0 +1,144 @@
+import { zValidator } from "@hono/zod-validator";
+import {
+  BatchNodeIdsRequestSchema,
+  ContentDownloadQuerySchema,
+  CreateFolderRequestSchema,
+  ListNodesQuerySchema,
+  MoveNodesRequestSchema,
+  NodeIdParamSchema,
+  RenameNodeRequestSchema,
+  SearchNodesQuerySchema,
+  StarNodeRequestSchema,
+  resolveContentDisposition,
+} from "@vexel/shared";
+import { Hono } from "hono";
+import type { Repositories } from "../db";
+import { createRequireAuth } from "../middleware/auth.middleware";
+import { zodHook } from "../middleware/validate";
+import type { NodeService } from "../services/node.service";
+import type { HonoAppBindings } from "../types/context";
+
+export interface NodesRouteDeps {
+  readonly repos: Repositories;
+  readonly nodeService: NodeService;
+}
+
+export function createNodesRoutes(deps: NodesRouteDeps) {
+  const requireAuth = createRequireAuth(deps.repos);
+
+  return new Hono<HonoAppBindings>()
+    .use("*", requireAuth)
+    .get("/", zValidator("query", ListNodesQuerySchema, zodHook), async (c) => {
+      const user = c.get("user");
+      const query = c.req.valid("query");
+      const result = await deps.nodeService.listFolder(user.id, query);
+      return c.json(result, 200);
+    })
+    .get("/search", zValidator("query", SearchNodesQuerySchema, zodHook), async (c) => {
+      const user = c.get("user");
+      const query = c.req.valid("query");
+      const result = await deps.nodeService.search(user.id, query);
+      return c.json(result, 200);
+    })
+    .post("/folder", zValidator("json", CreateFolderRequestSchema, zodHook), async (c) => {
+      const user = c.get("user");
+      const input = c.req.valid("json");
+      const node = await deps.nodeService.createFolder(user.id, input);
+      return c.json({ node }, 201);
+    })
+    .patch(
+      "/:id/rename",
+      zValidator("param", NodeIdParamSchema, zodHook),
+      zValidator("json", RenameNodeRequestSchema, zodHook),
+      async (c) => {
+        const user = c.get("user");
+        const { id } = c.req.valid("param");
+        const { name } = c.req.valid("json");
+        const node = await deps.nodeService.renameNode(user.id, id, name);
+        return c.json({ node }, 200);
+      },
+    )
+    .patch("/move", zValidator("json", MoveNodesRequestSchema, zodHook), async (c) => {
+      const user = c.get("user");
+      const input = c.req.valid("json");
+      const result = await deps.nodeService.moveNodes(user.id, input);
+      return c.json(result, 200);
+    })
+    .patch(
+      "/:id/star",
+      zValidator("param", NodeIdParamSchema, zodHook),
+      zValidator("json", StarNodeRequestSchema, zodHook),
+      async (c) => {
+        const user = c.get("user");
+        const { id } = c.req.valid("param");
+        const { isStarred } = c.req.valid("json");
+        const node = await deps.nodeService.setStarred(user.id, id, isStarred);
+        return c.json({ node }, 200);
+      },
+    )
+    .post("/trash", zValidator("json", BatchNodeIdsRequestSchema, zodHook), async (c) => {
+      const user = c.get("user");
+      const { nodeIds } = c.req.valid("json");
+      const result = await deps.nodeService.trashNodes(user.id, nodeIds);
+      return c.json(result, 200);
+    })
+    .post("/restore", zValidator("json", BatchNodeIdsRequestSchema, zodHook), async (c) => {
+      const user = c.get("user");
+      const { nodeIds } = c.req.valid("json");
+      const result = await deps.nodeService.restoreNodes(user.id, nodeIds);
+      return c.json(result, 200);
+    })
+    .delete("/permanent", zValidator("json", BatchNodeIdsRequestSchema, zodHook), async (c) => {
+      const user = c.get("user");
+      const { nodeIds } = c.req.valid("json");
+      const result = await deps.nodeService.permanentlyDeleteNodes(user.id, nodeIds);
+      return c.json(result, 200);
+    })
+    .get(
+      "/:id/content",
+      zValidator("param", NodeIdParamSchema, zodHook),
+      zValidator("query", ContentDownloadQuerySchema, zodHook),
+      async (c) => {
+        const user = c.get("user");
+        const { id } = c.req.valid("param");
+        const { download } = c.req.valid("query");
+        const forceDownload = download === "1" || download === "true";
+
+        const outcome = await deps.nodeService.streamFileContent({
+          ownerId: user.id,
+          nodeId: id,
+          forceDownload,
+          rangeHeader: c.req.header("range"),
+        });
+
+        return new Response(outcome.stream, {
+          status: outcome.status,
+          headers: outcome.headers,
+        });
+      },
+    )
+    .post("/archive", zValidator("json", BatchNodeIdsRequestSchema, zodHook), async (c) => {
+      const user = c.get("user");
+      const { nodeIds } = c.req.valid("json");
+      const { stream, archiveFileName } = await deps.nodeService.createArchiveZipStream({
+        ownerId: user.id,
+        nodeIds,
+      });
+
+      const disposition = resolveContentDisposition({
+        mimeType: "application/zip",
+        fileName: archiveFileName,
+        forceDownload: true,
+      });
+
+      return new Response(stream, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/zip",
+          "Content-Disposition": disposition.contentDispositionHeader,
+          "Cache-Control": "private, no-store",
+          ...disposition.securityHeaders,
+        },
+      });
+    });
+}
