@@ -1,0 +1,15 @@
+<svg width="321" height="320" viewBox="0 0 321 320" fill="none" xmlns="http://www.w3.org/2000/svg">
+<path d="M123.731 104.212C138.08 95.9282 149.712 102.644 149.712 119.212V133.4C149.712 137.818 146.61 143.19 142.784 145.4L80.9282 181.112C77.1019 183.321 74 181.53 74 177.112V152.925C74 141.879 81.7547 128.448 91.3205 122.925L123.731 104.212Z" fill="#ACC5F7"/>
+<rect width="174.85" height="120.938" rx="20" transform="matrix(0.866025 -0.5 0 1 74 155.242)" fill="url(#paint0_linear_2_2)"/>
+<rect width="174.85" height="87.6997" rx="20" transform="matrix(0.866025 -0.5 -0.258819 0.965926 97.6984 184.594)" fill="url(#paint1_linear_2_2)"/>
+<defs>
+<linearGradient id="paint0_linear_2_2" x1="87.4248" y1="0" x2="87.4248" y2="120.938" gradientUnits="userSpaceOnUse">
+<stop stop-color="#ACC5F7"/>
+<stop offset="0.639423" stop-color="#4895F9"/>
+</linearGradient>
+<linearGradient id="paint1_linear_2_2" x1="87.4248" y1="0" x2="87.4248" y2="87.6997" gradientUnits="userSpaceOnUse">
+<stop offset="0.0480769" stop-color="#ACC5F7"/>
+<stop offset="0.889423" stop-color="#4895F9"/>
+</linearGradient>
+</defs>
+</svg>

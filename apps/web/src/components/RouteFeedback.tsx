@@ -6,6 +6,7 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { useRouter } from "@tanstack/react-router";
 import { AuthShell } from "../features/auth/AuthShell";
 import { ShieldIcon } from "../lib/icons";
+import { EmptyIllustration } from "./EmptyIllustration";
 
 export function RoutePendingFallback() {
   return (
@@ -23,7 +24,7 @@ export function RouteNotFoundPage() {
         headingLevel={2}
         title="Nothing at this address"
         description="Return to the main workspace to continue."
-        icon={<Icon icon={ShieldIcon} size="lg" color="secondary" />}
+        icon={<EmptyIllustration src="/not-found-empty-state.svg" size={140} />}
         actions={<Button href="/" variant="primary" label="Go to workspace" />}
       />
     </AuthShell>

@@ -51,6 +51,13 @@
   object-fit: contain;
 }
 
+[data-vexel-empty-illustration] {
+  display: block;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation: none;
