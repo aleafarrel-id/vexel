@@ -546,8 +546,8 @@ export const vexelBlueTheme = {
     },
     "side-nav-item": {
       "selected": {
-        "backgroundColor": "var(--color-accent-muted)",
-        "color": "var(--color-text-accent)"
+        "backgroundColor": "transparent",
+        "color": "var(--color-text-primary)"
       }
     },
     "top-nav-item": {

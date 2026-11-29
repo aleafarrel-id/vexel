@@ -1,6 +1,5 @@
 import { AppShell } from "@astryxdesign/core/AppShell";
 import { Button } from "@astryxdesign/core/Button";
-import { Divider } from "@astryxdesign/core/Divider";
 import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -215,13 +214,11 @@ export function DriveWorkspaceShell() {
               ))}
             </VStack>
           </SideNavSection>
-          <Divider />
         </SideNav>
       }
     >
       <Layout
         height="fill"
-        defaultHasDividers
         header={
           <LayoutHeader label="Workspace toolbar" padding={4}>
             <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
@@ -234,6 +231,7 @@ export function DriveWorkspaceShell() {
                     label: "Create",
                     icon: <Icon icon={PlusIcon} size="sm" />,
                   }}
+                  hasChevron={false}
                   placement="below"
                   alignment="end"
                   menuWidth={200}

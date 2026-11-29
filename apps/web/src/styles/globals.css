@@ -171,3 +171,30 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* OneDrive-style active SideNav item: left accent indicator + accent icon only */
+.astryx-side-nav-item[data-selected="selected"] {
+  position: relative;
+  background-color: transparent !important;
+  color: var(--color-text-primary) !important;
+}
+
+.astryx-side-nav-item[data-selected="selected"]:hover {
+  background-color: var(--color-background-hover) !important;
+}
+
+.astryx-side-nav-item[data-selected="selected"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: var(--spacing-4);
+  border-radius: var(--radius-full);
+  background-color: var(--color-accent);
+}
+
+.astryx-side-nav-item[data-selected="selected"] svg {
+  color: var(--color-accent);
+}
