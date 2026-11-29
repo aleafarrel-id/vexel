@@ -19,13 +19,17 @@ import {
   ExpandSidebarIcon,
   FolderIcon,
   FolderPlusIcon,
+  FolderSolidIcon,
+  LinkBoldIcon,
   LinkIcon,
   LogOutIcon,
   PlusIcon,
   SettingsIcon,
   StarIcon,
+  StarSolidIcon,
   StorageIcon,
   TrashIcon,
+  TrashSolidIcon,
   UploadIcon,
 } from "../../lib/icons";
 import { useLogout, useMe } from "../../lib/queries/auth.queries";
@@ -41,6 +45,7 @@ interface DriveDestination {
   readonly emptyTitle: string;
   readonly emptyDescription: string;
   readonly icon: IconType;
+  readonly activeIcon: IconType;
 }
 
 const DRIVE_DESTINATIONS: readonly DriveDestination[] = [
@@ -51,6 +56,7 @@ const DRIVE_DESTINATIONS: readonly DriveDestination[] = [
     emptyDescription:
       "Drag files or folders here, or use Create in the toolbar above to start organizing your cloud storage.",
     icon: FolderIcon,
+    activeIcon: FolderSolidIcon,
   },
   {
     id: "starred",
@@ -58,6 +64,7 @@ const DRIVE_DESTINATIONS: readonly DriveDestination[] = [
     emptyTitle: "No starred items yet",
     emptyDescription: "Star important files and folders so you can reach them in a single click.",
     icon: StarIcon,
+    activeIcon: StarSolidIcon,
   },
   {
     id: "shared",
@@ -66,6 +73,7 @@ const DRIVE_DESTINATIONS: readonly DriveDestination[] = [
     emptyDescription:
       "Create password-protected or expiring capability links for any file or folder.",
     icon: LinkIcon,
+    activeIcon: LinkBoldIcon,
   },
   {
     id: "trash",
@@ -73,6 +81,7 @@ const DRIVE_DESTINATIONS: readonly DriveDestination[] = [
     emptyTitle: "Trash is empty",
     emptyDescription: "Items moved to Trash stay recoverable for 30 days before permanent cleanup.",
     icon: TrashIcon,
+    activeIcon: TrashSolidIcon,
   },
 ];
 
@@ -203,15 +212,18 @@ export function DriveWorkspaceShell() {
         >
           <SideNavSection title="Drive" isHeaderHidden>
             <VStack gap={2}>
-              {DRIVE_DESTINATIONS.map((destination) => (
-                <SideNavItem
-                  key={destination.id}
-                  label={destination.label}
-                  icon={destination.icon}
-                  isSelected={destination.id === selectedId}
-                  onClick={() => setSelectedId(destination.id)}
-                />
-              ))}
+              {DRIVE_DESTINATIONS.map((destination) => {
+                const isSelected = destination.id === selectedId;
+                return (
+                  <SideNavItem
+                    key={destination.id}
+                    label={destination.label}
+                    icon={isSelected ? destination.activeIcon : destination.icon}
+                    isSelected={isSelected}
+                    onClick={() => setSelectedId(destination.id)}
+                  />
+                );
+              })}
             </VStack>
           </SideNavSection>
         </SideNav>
