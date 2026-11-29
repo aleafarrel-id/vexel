@@ -1,7 +1,12 @@
+/* ==========================================================================
+   1. Astryx Design System Foundation
+   ========================================================================== */
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
 
-/* Refined theme-aware custom scrollbar (tokens only, respects light & dark mode) */
+/* ==========================================================================
+   2. Global Scrollbar (Theme-Aware Tokens)
+   ========================================================================== */
 *::-webkit-scrollbar {
   width: var(--spacing-2);
   height: var(--spacing-2);
@@ -30,7 +35,7 @@
   background: transparent;
 }
 
-/* Firefox fallback: kept inside @supports so Chrome 121+ retains rounded pill thumbs */
+/* Firefox fallback kept in @supports so Chromium retains rounded pill thumbs */
 @supports not selector(::-webkit-scrollbar) {
   * {
     scrollbar-width: thin;
@@ -38,7 +43,14 @@
   }
 }
 
-/* View Transitions API — smooth GPU-composited radial theme reveal */
+/* ==========================================================================
+   3. Brand Primitives & View Transitions
+   ========================================================================== */
+[data-vexel-logo] {
+  display: block;
+  object-fit: contain;
+}
+
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation: none;
@@ -53,36 +65,15 @@
   z-index: 9999;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(root),
-  ::view-transition-new(root) {
-    animation-duration: 0.01ms !important;
-  }
-}
-
-/* Auth & Setup full-bleed atmospheric backdrop */
+/* ==========================================================================
+   4. Auth & Setup Full-Bleed Backdrop
+   ========================================================================== */
 [data-vexel-auth-shell] {
   position: relative;
   min-height: 100dvh;
   width: 100%;
   overflow-x: clip;
   isolation: isolate;
-}
-
-[data-vexel-auth-backdrop] {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  min-width: 100vw;
-  min-height: 100vh;
-  height: 100lvh;
-  max-width: none;
-  object-fit: cover;
-  object-position: center;
-  z-index: -2;
-  pointer-events: none;
-  user-select: none;
 }
 
 [data-vexel-auth-shell]::before {
@@ -98,6 +89,21 @@
   );
 }
 
+[data-vexel-auth-backdrop] {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  min-width: 100vw;
+  min-height: 100vh;
+  height: 100lvh;
+  max-width: none;
+  object-fit: cover;
+  object-position: center;
+  z-index: -2;
+  pointer-events: none;
+  user-select: none;
+}
+
 [data-vexel-auth-stage] {
   width: 100%;
   min-height: 100dvh;
@@ -108,30 +114,35 @@
   animation: vexel-card-enter 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@keyframes vexel-card-enter {
-  from {
-    opacity: 0;
-    transform: translateY(10px) scale(0.985);
-  }
-
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+/* ==========================================================================
+   5. Workspace Components (Sidebar & Toasts)
+   ========================================================================== */
+.astryx-side-nav-item[data-selected="selected"] {
+  position: relative;
+  background-color: transparent !important;
+  color: var(--color-text-primary) !important;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  [data-vexel-auth-card-enter] {
-    animation: none;
-  }
+.astryx-side-nav-item[data-selected="selected"]:hover {
+  background-color: var(--color-background-hover) !important;
 }
 
-[data-vexel-logo] {
-  display: block;
-  object-fit: contain;
+.astryx-side-nav-item[data-selected="selected"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: var(--spacing-4);
+  border-radius: var(--radius-full);
+  background-color: var(--color-accent);
 }
 
-/* Solid, simple Toast styling — no glass/blur */
+.astryx-side-nav-item[data-selected="selected"] svg {
+  color: var(--color-accent);
+}
+
 .astryx-toast {
   background-color: var(--color-background-card) !important;
   color: var(--color-text-primary) !important;
@@ -166,35 +177,32 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .astryx-toast {
-    transition-duration: 0.01ms !important;
+/* ==========================================================================
+   6. Keyframes & Reduced Motion
+   ========================================================================== */
+@keyframes vexel-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
   }
 }
 
-/* OneDrive-style active SideNav item: left accent indicator + accent icon only */
-.astryx-side-nav-item[data-selected="selected"] {
-  position: relative;
-  background-color: transparent !important;
-  color: var(--color-text-primary) !important;
-}
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0.01ms !important;
+  }
 
-.astryx-side-nav-item[data-selected="selected"]:hover {
-  background-color: var(--color-background-hover) !important;
-}
+  [data-vexel-auth-card-enter] {
+    animation: none;
+  }
 
-.astryx-side-nav-item[data-selected="selected"]::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 3px;
-  height: var(--spacing-4);
-  border-radius: var(--radius-full);
-  background-color: var(--color-accent);
-}
-
-.astryx-side-nav-item[data-selected="selected"] svg {
-  color: var(--color-accent);
+  .astryx-toast {
+    transition-duration: 0.01ms !important;
+  }
 }

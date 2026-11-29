@@ -238,12 +238,14 @@ export function DriveWorkspaceShell() {
               <HStack vAlign="center" gap={2} wrap="wrap">
                 <ThemeSwitcher isCompact />
                 <DropdownMenu
-                  button={{
-                    variant: "primary",
-                    label: "Create",
-                    icon: <Icon icon={PlusIcon} size="sm" />,
-                  }}
-                  hasChevron={false}
+                  renderTrigger={(triggerProps) => (
+                    <Button
+                      {...triggerProps}
+                      variant="primary"
+                      label="Create"
+                      icon={<Icon icon={PlusIcon} size="sm" />}
+                    />
+                  )}
                   placement="below"
                   alignment="end"
                   menuWidth={200}

@@ -18,7 +18,6 @@ export {
   BiLockAlt as LockIcon,
   BiLogOut as LogOutIcon,
   BiMoon as MoonIcon,
-  BiPlus as PlusIcon,
   BiShieldQuarter as ShieldIcon,
   BiSolidFolder as FolderSolidIcon,
   BiSolidStar as StarSolidIcon,
@@ -33,4 +32,5 @@ export {
 export {
   LuPanelLeftClose as CollapseSidebarIcon,
   LuPanelLeftOpen as ExpandSidebarIcon,
+  LuPlus as PlusIcon,
 } from "react-icons/lu";
