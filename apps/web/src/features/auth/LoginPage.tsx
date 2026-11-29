@@ -8,13 +8,13 @@ import { Link } from "@astryxdesign/core/Link";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { useToast } from "@astryxdesign/core/Toast";
 import { useNavigate } from "@tanstack/react-router";
 import { LoginRequestSchema } from "@vexel/shared";
 import { type FormEvent, useState } from "react";
 import { CheckCircleIcon, LockIcon, MailIcon } from "../../lib/icons";
 import { useLogin } from "../../lib/queries/auth.queries";
 import { useSystemStatus } from "../../lib/queries/system.queries";
+import { useAppToast } from "../../lib/toast";
 import { AuthShell } from "./AuthShell";
 
 interface LoginFieldErrors {
@@ -29,7 +29,7 @@ export function LoginPage() {
   const [dismissedServerError, setDismissedServerError] = useState(false);
 
   const navigate = useNavigate();
-  const showToast = useToast();
+  const showToast = useAppToast();
   const { data: systemStatus } = useSystemStatus();
   const { mutate: login, isPending, isSuccess, error, reset: resetMutation } = useLogin();
 
@@ -50,7 +50,11 @@ export function LoginPage() {
     setFieldErrors({});
     login(parsed.data, {
       onSuccess: () => {
-        showToast({ body: "Signed in to your workspace.", uniqueID: "auth-login-ok" });
+        showToast({
+          title: "Welcome back",
+          description: "Signed in to your workspace.",
+          uniqueID: "auth-login-ok",
+        });
         void navigate({ to: "/drive", replace: true });
       },
     });
@@ -103,14 +107,13 @@ export function LoginPage() {
                   if (error) resetMutation();
                 }}
                 size="lg"
-                isRequired
                 hasAutoFocus
                 status={
                   fieldErrors.email ? { type: "error", message: fieldErrors.email } : undefined
                 }
               />
 
-              <VStack gap={1.5} width="100%">
+              <VStack gap={2} width="100%">
                 <TextInput
                   label="Password"
                   type="password"
@@ -127,7 +130,6 @@ export function LoginPage() {
                     if (error) resetMutation();
                   }}
                   size="lg"
-                  isRequired
                   status={
                     fieldErrors.password
                       ? { type: "error", message: fieldErrors.password }

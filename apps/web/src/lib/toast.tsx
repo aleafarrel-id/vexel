@@ -1,0 +1,186 @@
+import { Button } from "@astryxdesign/core/Button";
+import { Icon } from "@astryxdesign/core/Icon";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { type ToastContentRenderProps, useToast } from "@astryxdesign/core/Toast";
+import { type ReactNode, type PointerEvent as ReactPointerEvent, useCallback, useRef } from "react";
+import { CheckCircleIcon, CloseIcon, ShieldIcon } from "../lib/icons";
+
+export interface AppToastOptions {
+  readonly title: string;
+  readonly description?: string;
+  readonly type?: "info" | "error";
+  readonly uniqueID?: string;
+  readonly isAutoHide?: boolean;
+  readonly autoHideDuration?: number;
+}
+
+const DISMISS_DISTANCE_PX = 72;
+const FLICK_VELOCITY_PX_MS = 0.45;
+
+function SlidingToastContent({
+  title,
+  description,
+  type,
+  toast,
+}: {
+  readonly title: string;
+  readonly description?: string;
+  readonly type: "info" | "error";
+  readonly toast: ToastContentRenderProps;
+}) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startTime: number;
+    currentDx: number;
+    dragging: boolean;
+  } | null>(null);
+
+  const resetTransform = () => {
+    const host = containerRef.current?.closest(".astryx-toast") as HTMLElement | null;
+    if (!host) return;
+    host.style.removeProperty("--_vexel-toast-drag-x");
+    host.style.removeProperty("--_vexel-toast-drag-opacity");
+    host.removeAttribute("data-dragging");
+  };
+
+  const handlePointerDown = (e: ReactPointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, [role='button']")) return;
+
+    const host = containerRef.current?.closest(".astryx-toast") as HTMLElement | null;
+    if (!host) return;
+
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startTime: e.timeStamp,
+      currentDx: 0,
+      dragging: false,
+    };
+  };
+
+  const handlePointerMove = (e: ReactPointerEvent<HTMLElement>) => {
+    const state = dragStateRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+
+    const dx = e.clientX - state.startX;
+    if (!state.dragging && Math.abs(dx) < 6) return;
+
+    state.dragging = true;
+    state.currentDx = dx;
+
+    const host = containerRef.current?.closest(".astryx-toast") as HTMLElement | null;
+    if (!host) return;
+
+    host.setAttribute("data-dragging", "true");
+    host.style.setProperty("--_vexel-toast-drag-x", `${dx}px`);
+    const opacity = Math.max(0.25, 1 - Math.abs(dx) / 180);
+    host.style.setProperty("--_vexel-toast-drag-opacity", String(opacity));
+  };
+
+  const finishDrag = (e: ReactPointerEvent<HTMLElement>) => {
+    const state = dragStateRef.current;
+    if (!state || state.pointerId !== e.pointerId) return;
+    dragStateRef.current = null;
+
+    if (!state.dragging) return;
+    const dt = Math.max(e.timeStamp - state.startTime, 1);
+    const velocity = Math.abs(state.currentDx) / dt;
+    const shouldDismiss =
+      Math.abs(state.currentDx) >= DISMISS_DISTANCE_PX || velocity >= FLICK_VELOCITY_PX_MS;
+
+    if (shouldDismiss) {
+      const host = containerRef.current?.closest(".astryx-toast") as HTMLElement | null;
+      if (host) {
+        const directionSign = state.currentDx >= 0 ? 1 : -1;
+        host.removeAttribute("data-dragging");
+        host.setAttribute("data-vexel-dismissing", "true");
+        host.style.setProperty("--_vexel-toast-drag-x", `${directionSign * 360}px`);
+        host.style.setProperty("--_vexel-toast-drag-opacity", "0");
+      }
+      toast.dismiss();
+      return;
+    }
+
+    resetTransform();
+  };
+
+  return (
+    <HStack
+      ref={containerRef}
+      vAlign="center"
+      hAlign="between"
+      gap={3}
+      width="100%"
+      data-vexel-toast-inner=""
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={finishDrag}
+      onPointerCancel={finishDrag}
+    >
+      <HStack vAlign="center" gap={3} width="100%">
+        <Icon
+          icon={type === "error" ? ShieldIcon : CheckCircleIcon}
+          size="md"
+          color={type === "error" ? "error" : "accent"}
+        />
+        <VStack gap={0.5} width="100%">
+          <Text type="label" color="primary" weight="semibold">
+            {title}
+          </Text>
+          {description ? (
+            <Text type="supporting" color="secondary" size="sm">
+              {description}
+            </Text>
+          ) : null}
+        </VStack>
+      </HStack>
+
+      <Button
+        variant="ghost"
+        size="sm"
+        isIconOnly
+        label="Dismiss notification"
+        icon={<Icon icon={CloseIcon} size="sm" color="secondary" />}
+        onClick={toast.dismiss}
+      />
+    </HStack>
+  );
+}
+
+/**
+ * App-wide notification hook rendering frosted vexel-blue toasts with smooth slide-in motion
+ * and pointer/touch slide-to-dismiss support.
+ */
+export function useAppToast() {
+  const showAstryxToast = useToast();
+
+  return useCallback(
+    (options: AppToastOptions): void => {
+      const toastType = options.type ?? "info";
+      const renderBody = (toast: ToastContentRenderProps): ReactNode => (
+        <SlidingToastContent
+          title={options.title}
+          description={options.description}
+          type={toastType}
+          toast={toast}
+        />
+      );
+
+      showAstryxToast({
+        body: options.description ? `${options.title}: ${options.description}` : options.title,
+        type: toastType,
+        uniqueID: options.uniqueID,
+        isAutoHide: options.isAutoHide ?? toastType !== "error",
+        autoHideDuration: options.autoHideDuration ?? 4500,
+        renderContent: renderBody,
+      });
+    },
+    [showAstryxToast],
+  );
+}

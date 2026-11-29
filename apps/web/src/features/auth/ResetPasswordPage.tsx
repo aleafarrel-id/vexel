@@ -7,12 +7,12 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Link } from "@astryxdesign/core/Link";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { useToast } from "@astryxdesign/core/Toast";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { ResetPasswordRequestSchema } from "@vexel/shared";
 import { type FormEvent, useEffect, useState } from "react";
 import { ArrowBackIcon, CheckCircleIcon, KeyIcon, LockIcon } from "../../lib/icons";
 import { useResetPassword } from "../../lib/queries/auth.queries";
+import { useAppToast } from "../../lib/toast";
 import { AuthShell } from "./AuthShell";
 
 interface ResetFieldErrors {
@@ -50,7 +50,7 @@ export function ResetPasswordPage() {
   }, [tokenParam]);
 
   const navigate = useNavigate();
-  const showToast = useToast();
+  const showToast = useAppToast();
   const {
     mutate: resetPassword,
     isPending,
@@ -90,7 +90,8 @@ export function ResetPasswordPage() {
     resetPassword(parsed.data, {
       onSuccess: () => {
         showToast({
-          body: "Your password has been updated. Please sign in.",
+          title: "Password updated",
+          description: "Please sign in with your new password.",
           uniqueID: "auth-reset-ok",
         });
       },

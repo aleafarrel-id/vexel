@@ -3,6 +3,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import type { ReactNode } from "react";
+import { BrandLogo } from "../../components/BrandLogo";
 import { useSystemStatus } from "../../lib/queries/system.queries";
 import { useThemeStore } from "../../stores/theme.store";
 
@@ -10,6 +11,7 @@ interface AuthShellProps {
   readonly title: string;
   readonly subtitle: string;
   readonly maxWidth?: number;
+  readonly cardPadding?: 5 | 6 | 8;
   readonly children: ReactNode;
 }
 
@@ -18,7 +20,13 @@ interface AuthShellProps {
  * Automatically honors the user's saved theme choice or defaults to the device's
  * system theme without rendering a separate theme switcher on auth screens.
  */
-export function AuthShell({ title, subtitle, maxWidth = 440, children }: AuthShellProps) {
+export function AuthShell({
+  title,
+  subtitle,
+  maxWidth = 420,
+  cardPadding = 8,
+  children,
+}: AuthShellProps) {
   const resolvedMode = useThemeStore((s) => s.resolvedMode);
   const { data: systemStatus } = useSystemStatus();
   const instanceName = systemStatus?.instanceName?.trim() || "Vexel";
@@ -47,27 +55,21 @@ export function AuthShell({ title, subtitle, maxWidth = 440, children }: AuthShe
         <VStack
           width="100%"
           maxWidth={maxWidth}
-          gap={4}
+          gap={5}
           hAlign="center"
           data-vexel-auth-card-enter=""
         >
-          <Card width="100%" padding={6} elevation="high">
+          <Card width="100%" padding={cardPadding} elevation="high">
             <VStack gap={6} width="100%" hAlign="stretch">
-              <VStack gap={3} hAlign="center">
-                <HStack gap={2} vAlign="center" hAlign="center">
-                  <img
-                    src="/vexel-logo.svg"
-                    alt=""
-                    aria-hidden="true"
-                    width={30}
-                    height={30}
-                    data-vexel-logo=""
-                  />
+              <VStack gap={4} hAlign="center">
+                <HStack gap={3} vAlign="center" hAlign="center">
+                  <BrandLogo size={32} />
                   <Text type="large" weight="semibold">
                     {instanceName}
                   </Text>
                 </HStack>
-                <VStack gap={1} hAlign="center">
+
+                <VStack gap={1.5} hAlign="center">
                   <Heading level={1}>{title}</Heading>
                   <Text type="body" color="secondary" size="sm" justify="center" textWrap="balance">
                     {subtitle}

@@ -1,6 +1,43 @@
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
 
+/* Refined theme-aware custom scrollbar (tokens only, respects light & dark mode) */
+*::-webkit-scrollbar {
+  width: var(--spacing-2);
+  height: var(--spacing-2);
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--color-text-secondary) 28%, transparent);
+  border-radius: var(--radius-full);
+  border: var(--spacing-0-5) solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--color-text-secondary) 48%, transparent);
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in srgb, var(--color-accent) 65%, transparent);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Firefox fallback: kept inside @supports so Chrome 121+ retains rounded pill thumbs */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--color-text-secondary) 28%, transparent) transparent;
+  }
+}
+
 /* View Transitions API — smooth GPU-composited radial theme reveal */
 ::view-transition-old(root),
 ::view-transition-new(root) {
@@ -17,7 +54,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-
   ::view-transition-old(root),
   ::view-transition-new(root) {
     animation-duration: 0.01ms !important;
@@ -55,9 +91,11 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: radial-gradient(ellipse 80% 70% at 50% 42%,
-      color-mix(in srgb, var(--color-background-body) 18%, transparent) 0%,
-      color-mix(in srgb, var(--color-background-body) 52%, transparent) 100%);
+  background: radial-gradient(
+    ellipse 80% 70% at 50% 42%,
+    color-mix(in srgb, var(--color-background-body) 18%, transparent) 0%,
+    color-mix(in srgb, var(--color-background-body) 52%, transparent) 100%
+  );
 }
 
 [data-vexel-auth-stage] {
@@ -91,4 +129,48 @@
 [data-vexel-logo] {
   display: block;
   object-fit: contain;
+}
+
+/* Theme-aligned frosted glass Toast styling + smooth horizontal slide entrance/dismissal */
+.astryx-toast {
+  background-color: color-mix(in srgb, var(--color-background-card) 86%, transparent) !important;
+  backdrop-filter: blur(18px) saturate(1.45);
+  -webkit-backdrop-filter: blur(18px) saturate(1.45);
+  color: var(--color-text-primary) !important;
+  border: 1px solid var(--color-border-emphasized);
+  border-inline-start: 3px solid var(--color-accent);
+  box-shadow: var(--shadow-med);
+  touch-action: pan-y;
+  cursor: grab;
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms
+    cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.astryx-toast[data-type="error"] {
+  border-inline-start-color: var(--color-error);
+}
+
+.astryx-toast[data-dragging="true"],
+.astryx-toast[data-vexel-dismissing="true"] {
+  transform: translate3d(var(--_vexel-toast-drag-x, 0px), 0, 0) !important;
+  opacity: var(--_vexel-toast-drag-opacity, 1) !important;
+}
+
+.astryx-toast[data-dragging="true"] {
+  cursor: grabbing;
+  transition: none !important;
+  user-select: none;
+}
+
+@starting-style {
+  .astryx-toast {
+    opacity: 0;
+    transform: translate3d(var(--spacing-8), 0, 0) scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .astryx-toast {
+    transition-duration: 0.01ms !important;
+  }
 }

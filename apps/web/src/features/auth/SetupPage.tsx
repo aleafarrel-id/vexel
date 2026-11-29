@@ -5,12 +5,12 @@ import { FormLayout } from "@astryxdesign/core/FormLayout";
 import { Icon } from "@astryxdesign/core/Icon";
 import { VStack } from "@astryxdesign/core/Stack";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { useToast } from "@astryxdesign/core/Toast";
 import { useNavigate } from "@tanstack/react-router";
 import { SetupRequestSchema } from "@vexel/shared";
 import { type FormEvent, useState } from "react";
 import { CheckCircleIcon, KeyIcon, MailIcon, UserIcon } from "../../lib/icons";
 import { useSetup } from "../../lib/queries/auth.queries";
+import { useAppToast } from "../../lib/toast";
 import { AuthShell } from "./AuthShell";
 
 interface SetupFieldErrors {
@@ -28,7 +28,7 @@ export function SetupPage() {
   const [fieldErrors, setFieldErrors] = useState<SetupFieldErrors>({});
 
   const navigate = useNavigate();
-  const showToast = useToast();
+  const showToast = useAppToast();
   const { mutate: setup, isPending, isSuccess, error, reset: resetMutation } = useSetup();
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -56,7 +56,11 @@ export function SetupPage() {
     setFieldErrors({});
     setup(parsed.data, {
       onSuccess: () => {
-        showToast({ body: "Workspace created. Welcome to Vexel.", uniqueID: "auth-setup-ok" });
+        showToast({
+          title: "Workspace created",
+          description: "Welcome to Vexel.",
+          uniqueID: "auth-setup-ok",
+        });
         void navigate({ to: "/drive", replace: true });
       },
     });
@@ -65,8 +69,9 @@ export function SetupPage() {
   return (
     <AuthShell
       title="Set up your workspace"
-      subtitle="Create the primary administrator account for this workspace."
-      maxWidth={460}
+      subtitle="Your first account becomes the primary administrator for this server."
+      cardPadding={6}
+      maxWidth={440}
     >
       {isSuccess ? (
         <EmptyState
@@ -77,16 +82,10 @@ export function SetupPage() {
           icon={<Icon icon={CheckCircleIcon} size="lg" color="accent" />}
         />
       ) : (
-        <VStack gap={5} width="100%">
+        <VStack gap={4} width="100%">
           {error ? (
             <Banner status="error" title="Setup could not complete" description={error.message} />
-          ) : (
-            <Banner
-              status="info"
-              title="One-time setup"
-              description="Your first account automatically becomes the workspace administrator."
-            />
-          )}
+          ) : null}
 
           <form noValidate onSubmit={handleSubmit}>
             <FormLayout>

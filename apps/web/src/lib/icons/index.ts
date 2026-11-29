@@ -22,4 +22,5 @@ export {
   BiTrash as TrashIcon,
   BiUpload as UploadIcon,
   BiUser as UserIcon,
+  BiX as CloseIcon,
 } from "react-icons/bi";

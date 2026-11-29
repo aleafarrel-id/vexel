@@ -5,18 +5,16 @@ import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Icon, type IconType } from "@astryxdesign/core/Icon";
 import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
-import { NavIcon } from "@astryxdesign/core/NavIcon";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { useToast } from "@astryxdesign/core/Toast";
 import { useNavigate } from "@tanstack/react-router";
 import { DEFAULT_USER_QUOTA_BYTES, formatBytes } from "@vexel/shared";
 import { useState } from "react";
+import { BrandLogo } from "../../components/BrandLogo";
 import { ThemeSwitcher } from "../../components/ThemeSwitcher";
 import {
-  CloudIcon,
   FolderIcon,
   FolderPlusIcon,
   LinkIcon,
@@ -28,6 +26,7 @@ import {
 } from "../../lib/icons";
 import { useLogout, useMe } from "../../lib/queries/auth.queries";
 import { useSystemStatus } from "../../lib/queries/system.queries";
+import { useAppToast } from "../../lib/toast";
 import { useAuthStore } from "../../stores/auth.store";
 
 type DriveDestinationId = "my-files" | "starred" | "shared" | "trash";
@@ -46,7 +45,7 @@ const DRIVE_DESTINATIONS: readonly DriveDestination[] = [
     label: "My Files",
     emptyTitle: "Your drive is ready",
     emptyDescription:
-      "Drop files or folders anywhere in this workspace, or upload directly to start organizing your cloud storage.",
+      "Drag files or folders here, or use Upload in the toolbar above to start organizing your cloud storage.",
     icon: FolderIcon,
   },
   {
@@ -76,7 +75,7 @@ const DRIVE_DESTINATIONS: readonly DriveDestination[] = [
 export function DriveWorkspaceShell() {
   const [selectedId, setSelectedId] = useState<DriveDestinationId>("my-files");
   const navigate = useNavigate();
-  const showToast = useToast();
+  const showToast = useAppToast();
 
   const storeUser = useAuthStore((s) => s.user);
   const { data: queryUser } = useMe();
@@ -98,7 +97,7 @@ export function DriveWorkspaceShell() {
   const handleSignOut = () => {
     logout(undefined, {
       onSettled: () => {
-        showToast({ body: "Signed out.", uniqueID: "auth-logout-ok" });
+        showToast({ title: "Signed out", uniqueID: "auth-logout-ok" });
         void navigate({ to: "/login", replace: true });
       },
     });
@@ -110,29 +109,13 @@ export function DriveWorkspaceShell() {
       sideNav={
         <SideNav
           collapsible
-          resizable={{ defaultWidth: 280, minWidth: 220, maxWidth: 380 }}
+          resizable={{ defaultWidth: 268, minWidth: 220, maxWidth: 360 }}
           header={
             <SideNavHeading
               heading={instanceName}
               subheading={currentUser?.name ?? "Cloud Workspace"}
-              icon={<NavIcon icon={<Icon icon={CloudIcon} size="sm" />} />}
+              icon={<BrandLogo size={26} />}
             />
-          }
-          topContent={
-            <VStack paddingInline={2} paddingBlock={1}>
-              <Button
-                variant="primary"
-                label="Upload Files"
-                width="100%"
-                icon={<Icon icon={UploadIcon} size="sm" />}
-                onClick={() => {
-                  showToast({
-                    body: "File upload workspace opens in Milestone 3.",
-                    uniqueID: "drive-upload-preview",
-                  });
-                }}
-              />
-            </VStack>
           }
           footer={
             <VStack gap={3} padding={2}>
@@ -156,7 +139,8 @@ export function DriveWorkspaceShell() {
                   icon={SettingsIcon}
                   onClick={() => {
                     showToast({
-                      body: "Settings & Admin panels open in Milestones 3-4.",
+                      title: "Coming in Milestone 3-4",
+                      description: "Settings & Admin console are next on the roadmap.",
                       uniqueID: "drive-settings-preview",
                     });
                   }}
@@ -201,7 +185,8 @@ export function DriveWorkspaceShell() {
                   icon={<Icon icon={FolderPlusIcon} size="sm" />}
                   onClick={() => {
                     showToast({
-                      body: "Folder actions open in Milestone 3.",
+                      title: "Folder actions",
+                      description: "File & folder creation lands in Milestone 3.",
                       uniqueID: "drive-folder-preview",
                     });
                   }}
@@ -212,7 +197,8 @@ export function DriveWorkspaceShell() {
                   icon={<Icon icon={UploadIcon} size="sm" />}
                   onClick={() => {
                     showToast({
-                      body: "Upload queue opens in Milestone 3.",
+                      title: "Upload queue",
+                      description: "Resumable chunked uploads open in Milestone 3.",
                       uniqueID: "drive-upload-preview",
                     });
                   }}
@@ -229,32 +215,6 @@ export function DriveWorkspaceShell() {
                 title={activeDestination?.emptyTitle ?? "Your drive is ready"}
                 description={activeDestination?.emptyDescription}
                 icon={<Icon icon={activeDestination?.icon ?? FolderIcon} size="lg" />}
-                actions={
-                  <HStack gap={2} wrap="wrap" hAlign="center">
-                    <Button
-                      variant="primary"
-                      label="Upload Files"
-                      icon={<Icon icon={UploadIcon} size="sm" />}
-                      onClick={() => {
-                        showToast({
-                          body: "Upload queue opens in Milestone 3.",
-                          uniqueID: "drive-upload-preview",
-                        });
-                      }}
-                    />
-                    <Button
-                      variant="secondary"
-                      label="New Folder"
-                      icon={<Icon icon={FolderPlusIcon} size="sm" />}
-                      onClick={() => {
-                        showToast({
-                          body: "Folder actions open in Milestone 3.",
-                          uniqueID: "drive-folder-preview",
-                        });
-                      }}
-                    />
-                  </HStack>
-                }
               />
             </VStack>
           </LayoutContent>

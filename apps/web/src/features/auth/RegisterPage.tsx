@@ -8,7 +8,6 @@ import { Link } from "@astryxdesign/core/Link";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { useToast } from "@astryxdesign/core/Toast";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { RegisterRequestSchema } from "@vexel/shared";
 import { type FormEvent, useEffect, useState } from "react";
@@ -22,6 +21,7 @@ import {
 } from "../../lib/icons";
 import { useRegister } from "../../lib/queries/auth.queries";
 import { useSystemStatus } from "../../lib/queries/system.queries";
+import { useAppToast } from "../../lib/toast";
 import { AuthShell } from "./AuthShell";
 
 interface RegisterFieldErrors {
@@ -50,7 +50,7 @@ export function RegisterPage() {
   }, [inviteParam]);
 
   const navigate = useNavigate();
-  const showToast = useToast();
+  const showToast = useAppToast();
   const { data: systemStatus } = useSystemStatus();
   const { mutate: register, isPending, isSuccess, error, reset: resetMutation } = useRegister();
 
@@ -98,7 +98,11 @@ export function RegisterPage() {
     setFieldErrors({});
     register(parsed.data, {
       onSuccess: () => {
-        showToast({ body: "Account created. Welcome to Vexel.", uniqueID: "auth-register-ok" });
+        showToast({
+          title: "Account created",
+          description: "Welcome to Vexel.",
+          uniqueID: "auth-register-ok",
+        });
         void navigate({ to: "/drive", replace: true });
       },
     });
@@ -128,6 +132,7 @@ export function RegisterPage() {
     <AuthShell
       title="Create an account"
       subtitle="Set up your personal space to store and share files."
+      cardPadding={6}
     >
       {isSuccess ? (
         <EmptyState
