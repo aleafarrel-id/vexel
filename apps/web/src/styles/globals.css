@@ -17,6 +17,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+
   ::view-transition-old(root),
   ::view-transition-new(root) {
     animation-duration: 0.01ms !important;
@@ -37,6 +38,10 @@
   inset: 0;
   width: 100%;
   height: 100%;
+  min-width: 100vw;
+  min-height: 100vh;
+  height: 100lvh;
+  max-width: none;
   object-fit: cover;
   object-position: center;
   z-index: -2;
@@ -50,25 +55,15 @@
   inset: 0;
   z-index: -1;
   pointer-events: none;
-  background: radial-gradient(
-    ellipse 80% 70% at 50% 42%,
-    color-mix(in srgb, var(--color-background-body) 18%, transparent) 0%,
-    color-mix(in srgb, var(--color-background-body) 52%, transparent) 100%
-  );
-}
-
-[data-vexel-auth-topbar] {
-  position: fixed;
-  top: max(var(--spacing-4), env(safe-area-inset-top));
-  inset-inline-end: max(var(--spacing-4), env(safe-area-inset-right));
-  z-index: 20;
+  background: radial-gradient(ellipse 80% 70% at 50% 42%,
+      color-mix(in srgb, var(--color-background-body) 18%, transparent) 0%,
+      color-mix(in srgb, var(--color-background-body) 52%, transparent) 100%);
 }
 
 [data-vexel-auth-stage] {
   width: 100%;
   min-height: 100dvh;
-  padding-top: calc(var(--spacing-10) + var(--spacing-4));
-  padding-bottom: var(--spacing-6);
+  padding-block: var(--spacing-6);
 }
 
 [data-vexel-auth-card-enter] {
@@ -80,6 +75,7 @@
     opacity: 0;
     transform: translateY(10px) scale(0.985);
   }
+
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
@@ -94,6 +90,5 @@
 
 [data-vexel-logo] {
   display: block;
-  border-radius: var(--radius-element);
-  box-shadow: var(--shadow-low);
+  object-fit: contain;
 }

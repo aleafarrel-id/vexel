@@ -10,6 +10,7 @@
   "scripts": {
     "dev:api": "bun run --cwd apps/api dev",
     "dev:web": "bun run --cwd apps/web dev",
+    "preview:web": "bun run --cwd apps/web preview",
     "build": "bun run --cwd packages/shared typecheck && bun run --cwd apps/web build",
     "typecheck": "bun run --cwd packages/shared typecheck && bun run --cwd apps/api typecheck && bun run --cwd apps/web typecheck",
     "lint": "biome check apps packages",

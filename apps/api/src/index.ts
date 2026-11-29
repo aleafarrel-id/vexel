@@ -21,6 +21,7 @@ const candidateStaticDirs = [
   ...(env.STATIC_DIR ? [resolve(env.STATIC_DIR)] : []),
   resolve(process.cwd(), "public"),
   resolve(process.cwd(), "apps", "web", "dist"),
+  resolve(import.meta.dir, "..", "..", "web", "dist"),
 ];
 const publicDir = candidateStaticDirs.find((dir) => existsSync(resolve(dir, "index.html")));
 

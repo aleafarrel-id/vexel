@@ -3,7 +3,6 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import type { ReactNode } from "react";
-import { ThemeSwitcher } from "../../components/ThemeSwitcher";
 import { useSystemStatus } from "../../lib/queries/system.queries";
 import { useThemeStore } from "../../stores/theme.store";
 
@@ -16,8 +15,8 @@ interface AuthShellProps {
 
 /**
  * Shared atmospheric container for Setup, Sign In, Registration, and Password Reset.
- * Renders full-bleed Light/Dark architectural glass artwork behind a centered frosted
- * Astryx Card, with a floating View Transitions theme switcher in the top-right corner.
+ * Automatically honors the user's saved theme choice or defaults to the device's
+ * system theme without rendering a separate theme switcher on auth screens.
  */
 export function AuthShell({ title, subtitle, maxWidth = 440, children }: AuthShellProps) {
   const resolvedMode = useThemeStore((s) => s.resolvedMode);
@@ -35,12 +34,6 @@ export function AuthShell({ title, subtitle, maxWidth = 440, children }: AuthShe
         fetchPriority="high"
         data-vexel-auth-backdrop=""
       />
-
-      <HStack vAlign="center" data-vexel-auth-topbar="">
-        <Card padding={1} elevation="low">
-          <ThemeSwitcher isCompact />
-        </Card>
-      </HStack>
 
       <VStack
         as="main"
@@ -61,18 +54,20 @@ export function AuthShell({ title, subtitle, maxWidth = 440, children }: AuthShe
           <Card width="100%" padding={6} elevation="high">
             <VStack gap={6} width="100%" hAlign="stretch">
               <VStack gap={3} hAlign="center">
-                <img
-                  src="/vexel-logo.svg"
-                  alt=""
-                  aria-hidden="true"
-                  width={44}
-                  height={44}
-                  data-vexel-logo=""
-                />
-                <VStack gap={1} hAlign="center">
-                  <Text type="label" color="accent">
+                <HStack gap={2} vAlign="center" hAlign="center">
+                  <img
+                    src="/vexel-logo.svg"
+                    alt=""
+                    aria-hidden="true"
+                    width={30}
+                    height={30}
+                    data-vexel-logo=""
+                  />
+                  <Text type="large" weight="semibold">
                     {instanceName}
                   </Text>
+                </HStack>
+                <VStack gap={1} hAlign="center">
                   <Heading level={1}>{title}</Heading>
                   <Text type="body" color="secondary" size="sm" justify="center" textWrap="balance">
                     {subtitle}
