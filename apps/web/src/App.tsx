@@ -24,7 +24,7 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <Theme theme={themes[defaultThemeSlug]} mode={resolvedMode}>
-        <LayerProvider toast={{ position: "topEnd", maxVisible: 4 }}>
+        <LayerProvider toast={{ position: "bottomEnd", maxVisible: 4 }}>
           <LinkProvider component={RouterLink}>
             <RouterProvider router={router} />
           </LinkProvider>

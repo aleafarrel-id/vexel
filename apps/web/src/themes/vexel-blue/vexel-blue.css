@@ -539,11 +539,10 @@
   }
 
   .astryx-card {
-    background-color: color-mix(in srgb, var(--color-background-card) 72%, transparent);
-    backdrop-filter: blur(14px) saturate(1.4);
+    background-color: var(--color-background-card);
     border-style: solid;
     border-width: 1px;
-    border-color: rgb(255 255 255 / 0.22);
+    border-color: var(--color-border);
     box-shadow: var(--shadow-low);
     --astryx-card-padding: var(--spacing-3);
   }
@@ -589,69 +588,62 @@
   }
 
   .astryx-dialog {
-    background-color: color-mix(in srgb, var(--color-background-card) 72%, transparent);
-    backdrop-filter: blur(14px) saturate(1.4);
+    background-color: var(--color-background-card);
     border-style: solid;
     border-width: 1px;
-    border-color: rgb(255 255 255 / 0.22);
+    border-color: var(--color-border);
     box-shadow: var(--shadow-low);
   }
 
   .astryx-popover {
-    background-color: color-mix(in srgb, var(--color-background-card) 72%, transparent);
-    backdrop-filter: blur(14px) saturate(1.4);
+    background-color: var(--color-background-card);
     border-style: solid;
     border-width: 1px;
-    border-color: rgb(255 255 255 / 0.22);
+    border-color: var(--color-border);
     box-shadow: var(--shadow-low);
   }
 
   .astryx-drawer {
-    background-color: color-mix(in srgb, var(--color-background-card) 72%, transparent);
-    backdrop-filter: blur(14px) saturate(1.4);
+    background-color: var(--color-background-card);
     border-style: solid;
     border-width: 1px;
-    border-color: rgb(255 255 255 / 0.22);
+    border-color: var(--color-border);
     box-shadow: var(--shadow-low);
   }
 
   .astryx-hover-card {
-    background-color: color-mix(in srgb, var(--color-background-card) 72%, transparent);
-    backdrop-filter: blur(14px) saturate(1.4);
+    background-color: var(--color-background-card);
     border-style: solid;
     border-width: 1px;
-    border-color: rgb(255 255 255 / 0.22);
+    border-color: var(--color-border);
     box-shadow: var(--shadow-low);
   }
 
   .astryx-dropdown-menu {
-    background-color: color-mix(in srgb, var(--color-background-card) 72%, transparent);
-    backdrop-filter: blur(14px) saturate(1.4);
+    background-color: var(--color-background-card);
     border-style: solid;
     border-width: 1px;
-    border-color: rgb(255 255 255 / 0.22);
+    border-color: var(--color-border);
     box-shadow: var(--shadow-low);
   }
 
   .astryx-selector-popup {
-    background-color: color-mix(in srgb, var(--color-background-card) 72%, transparent);
-    backdrop-filter: blur(14px) saturate(1.4);
+    background-color: var(--color-background-card);
     border-style: solid;
     border-width: 1px;
-    border-color: rgb(255 255 255 / 0.22);
+    border-color: var(--color-border);
     box-shadow: var(--shadow-low);
   }
 
   .astryx-banner {
     border-style: solid;
     border-width: 1px;
-    border-color: rgb(255 255 255 / 0.22);
+    border-color: var(--color-border);
     box-shadow: var(--shadow-low);
   }
 
   .astryx-banner-frame {
-    background-color: color-mix(in srgb, var(--color-background-card) 72%, transparent);
-    backdrop-filter: blur(14px) saturate(1.4);
+    background-color: var(--color-background-card);
   }
 
   .astryx-side-nav-item[data-selected="selected"] {

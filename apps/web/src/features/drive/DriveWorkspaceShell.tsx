@@ -15,12 +15,14 @@ import { useState } from "react";
 import { BrandLogo } from "../../components/BrandLogo";
 import { ThemeSwitcher } from "../../components/ThemeSwitcher";
 import {
+  CollapseSidebarIcon,
   FolderIcon,
   FolderPlusIcon,
   LinkIcon,
   LogOutIcon,
   SettingsIcon,
   StarIcon,
+  StorageIcon,
   TrashIcon,
   UploadIcon,
 } from "../../lib/icons";
@@ -74,6 +76,7 @@ const DRIVE_DESTINATIONS: readonly DriveDestination[] = [
 
 export function DriveWorkspaceShell() {
   const [selectedId, setSelectedId] = useState<DriveDestinationId>("my-files");
+  const [isCollapsed, setIsCollapsed] = useState(false);
   const navigate = useNavigate();
   const showToast = useAppToast();
 
@@ -108,31 +111,68 @@ export function DriveWorkspaceShell() {
       contentPadding={0}
       sideNav={
         <SideNav
-          collapsible
-          resizable={{ defaultWidth: 268, minWidth: 220, maxWidth: 360 }}
+          collapsible={{ hasButton: false }}
+          resizable={{
+            defaultWidth: 268,
+            minWidth: 220,
+            maxWidth: 360,
+            isCollapsed,
+            onCollapseChange: setIsCollapsed,
+          }}
           header={
-            <SideNavHeading
-              heading={instanceName}
-              subheading={currentUser?.name ?? "Cloud Workspace"}
-              icon={<BrandLogo size={26} />}
-            />
+            <VStack paddingBlock={2}>
+              <SideNavHeading
+                heading={instanceName}
+                icon={<BrandLogo size={26} />}
+                headerEndContent={
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    label="Collapse sidebar"
+                    isIconOnly
+                    icon={<Icon icon={CollapseSidebarIcon} size="sm" />}
+                    onClick={() => setIsCollapsed(true)}
+                  />
+                }
+              />
+            </VStack>
+          }
+          topContent={
+            isCollapsed ? (
+              <HStack hAlign="center">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  label="Expand sidebar"
+                  isIconOnly
+                  icon={<Icon icon={CollapseSidebarIcon} size="sm" />}
+                  onClick={() => setIsCollapsed(false)}
+                />
+              </HStack>
+            ) : undefined
           }
           footer={
             <VStack gap={3} padding={2}>
-              <VStack gap={1.5} paddingInline={1}>
-                <HStack hAlign="between" vAlign="center">
-                  <Text type="label">Storage</Text>
-                  <Text type="supporting" hasTabularNumbers>
-                    {quotaLabel}
-                  </Text>
-                </HStack>
-                <ProgressBar
-                  label="Storage quota usage"
-                  isLabelHidden
-                  value={isUnlimited ? 0 : usedBytes}
-                  max={isUnlimited ? 100 : Math.max(quotaBytes, 1)}
-                />
-              </VStack>
+              {isCollapsed ? (
+                <SideNavSection title="Storage" isHeaderHidden>
+                  <SideNavItem label={`Storage (${quotaLabel})`} icon={StorageIcon} />
+                </SideNavSection>
+              ) : (
+                <VStack gap={1.5} paddingInline={1}>
+                  <HStack hAlign="between" vAlign="center">
+                    <Text type="label">Storage</Text>
+                    <Text type="supporting" hasTabularNumbers>
+                      {quotaLabel}
+                    </Text>
+                  </HStack>
+                  <ProgressBar
+                    label="Storage quota usage"
+                    isLabelHidden
+                    value={isUnlimited ? 0 : usedBytes}
+                    max={isUnlimited ? 100 : Math.max(quotaBytes, 1)}
+                  />
+                </VStack>
+              )}
               <SideNavSection title="Account" isHeaderHidden>
                 <SideNavItem
                   label={currentUser?.role === "ADMIN" ? "Workspace Settings" : "Account Settings"}
@@ -174,8 +214,15 @@ export function DriveWorkspaceShell() {
         height="fill"
         defaultHasDividers
         header={
-          <LayoutHeader label="Workspace toolbar" padding={4}>
-            <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
+          <LayoutHeader label="Workspace toolbar" height={64} padding={0}>
+            <HStack
+              height="100%"
+              paddingInline={4}
+              hAlign="between"
+              vAlign="center"
+              gap={3}
+              wrap="wrap"
+            >
               <Heading level={1}>{activeDestination?.label ?? "My Files"}</Heading>
               <HStack vAlign="center" gap={2} wrap="wrap">
                 <ThemeSwitcher isCompact />

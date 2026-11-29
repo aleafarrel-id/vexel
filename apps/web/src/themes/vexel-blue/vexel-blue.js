@@ -438,11 +438,10 @@ export const vexelBlueTheme = {
     "card": {
       "base": {
         "padding": "var(--spacing-3)",
-        "backgroundColor": "color-mix(in srgb, var(--color-background-card) 72%, transparent)",
-        "backdropFilter": "blur(14px) saturate(1.4)",
+        "backgroundColor": "var(--color-background-card)",
         "borderStyle": "solid",
         "borderWidth": "1px",
-        "borderColor": "rgb(255 255 255 / 0.22)",
+        "borderColor": "var(--color-border)",
         "boxShadow": "var(--shadow-low)"
       },
       "variant:blue": {
@@ -480,61 +479,55 @@ export const vexelBlueTheme = {
     },
     "dialog": {
       "base": {
-        "backgroundColor": "color-mix(in srgb, var(--color-background-card) 72%, transparent)",
-        "backdropFilter": "blur(14px) saturate(1.4)",
+        "backgroundColor": "var(--color-background-card)",
         "borderStyle": "solid",
         "borderWidth": "1px",
-        "borderColor": "rgb(255 255 255 / 0.22)",
+        "borderColor": "var(--color-border)",
         "boxShadow": "var(--shadow-low)"
       }
     },
     "popover": {
       "base": {
-        "backgroundColor": "color-mix(in srgb, var(--color-background-card) 72%, transparent)",
-        "backdropFilter": "blur(14px) saturate(1.4)",
+        "backgroundColor": "var(--color-background-card)",
         "borderStyle": "solid",
         "borderWidth": "1px",
-        "borderColor": "rgb(255 255 255 / 0.22)",
+        "borderColor": "var(--color-border)",
         "boxShadow": "var(--shadow-low)"
       }
     },
     "drawer": {
       "base": {
-        "backgroundColor": "color-mix(in srgb, var(--color-background-card) 72%, transparent)",
-        "backdropFilter": "blur(14px) saturate(1.4)",
+        "backgroundColor": "var(--color-background-card)",
         "borderStyle": "solid",
         "borderWidth": "1px",
-        "borderColor": "rgb(255 255 255 / 0.22)",
+        "borderColor": "var(--color-border)",
         "boxShadow": "var(--shadow-low)"
       }
     },
     "hover-card": {
       "base": {
-        "backgroundColor": "color-mix(in srgb, var(--color-background-card) 72%, transparent)",
-        "backdropFilter": "blur(14px) saturate(1.4)",
+        "backgroundColor": "var(--color-background-card)",
         "borderStyle": "solid",
         "borderWidth": "1px",
-        "borderColor": "rgb(255 255 255 / 0.22)",
+        "borderColor": "var(--color-border)",
         "boxShadow": "var(--shadow-low)"
       }
     },
     "dropdown-menu": {
       "base": {
-        "backgroundColor": "color-mix(in srgb, var(--color-background-card) 72%, transparent)",
-        "backdropFilter": "blur(14px) saturate(1.4)",
+        "backgroundColor": "var(--color-background-card)",
         "borderStyle": "solid",
         "borderWidth": "1px",
-        "borderColor": "rgb(255 255 255 / 0.22)",
+        "borderColor": "var(--color-border)",
         "boxShadow": "var(--shadow-low)"
       }
     },
     "selector-popup": {
       "base": {
-        "backgroundColor": "color-mix(in srgb, var(--color-background-card) 72%, transparent)",
-        "backdropFilter": "blur(14px) saturate(1.4)",
+        "backgroundColor": "var(--color-background-card)",
         "borderStyle": "solid",
         "borderWidth": "1px",
-        "borderColor": "rgb(255 255 255 / 0.22)",
+        "borderColor": "var(--color-border)",
         "boxShadow": "var(--shadow-low)"
       }
     },
@@ -542,14 +535,13 @@ export const vexelBlueTheme = {
       "base": {
         "borderStyle": "solid",
         "borderWidth": "1px",
-        "borderColor": "rgb(255 255 255 / 0.22)",
+        "borderColor": "var(--color-border)",
         "boxShadow": "var(--shadow-low)"
       }
     },
     "banner-frame": {
       "base": {
-        "backgroundColor": "color-mix(in srgb, var(--color-background-card) 72%, transparent)",
-        "backdropFilter": "blur(14px) saturate(1.4)"
+        "backgroundColor": "var(--color-background-card)"
       }
     },
     "side-nav-item": {
