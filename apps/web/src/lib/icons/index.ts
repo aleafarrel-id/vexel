@@ -1,0 +1,25 @@
+/**
+ * Canonical Boxicons (MIT) React SVG re-exports for Vexel.
+ * Always render through Astryx's <Icon icon={...} /> or a component's icon prop.
+ */
+export {
+  BiArrowBack as ArrowBackIcon,
+  BiCheckCircle as CheckCircleIcon,
+  BiCloud as CloudIcon,
+  BiCog as SettingsIcon,
+  BiDesktop as DesktopIcon,
+  BiEnvelope as MailIcon,
+  BiFolder as FolderIcon,
+  BiFolderPlus as FolderPlusIcon,
+  BiKey as KeyIcon,
+  BiLinkAlt as LinkIcon,
+  BiLockAlt as LockIcon,
+  BiLogOut as LogOutIcon,
+  BiMoon as MoonIcon,
+  BiShieldQuarter as ShieldIcon,
+  BiStar as StarIcon,
+  BiSun as SunIcon,
+  BiTrash as TrashIcon,
+  BiUpload as UploadIcon,
+  BiUser as UserIcon,
+} from "react-icons/bi";

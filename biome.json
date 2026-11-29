@@ -16,6 +16,8 @@
       ".claude",
       "coverage",
       "apps/web/src/astryx-themes.ts",
+      "apps/web/src/themes",
+      "apps/web/themes",
       "apps/web/astryx.config.mjs"
     ]
   },

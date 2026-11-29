@@ -1,2 +1,99 @@
 @import "@astryxdesign/core/reset.css";
 @import "@astryxdesign/core/astryx.css";
+
+/* View Transitions API — smooth GPU-composited radial theme reveal */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* Auth & Setup full-bleed atmospheric backdrop */
+[data-vexel-auth-shell] {
+  position: relative;
+  min-height: 100dvh;
+  width: 100%;
+  overflow-x: clip;
+  isolation: isolate;
+}
+
+[data-vexel-auth-backdrop] {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  z-index: -2;
+  pointer-events: none;
+  user-select: none;
+}
+
+[data-vexel-auth-shell]::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 80% 70% at 50% 42%,
+    color-mix(in srgb, var(--color-background-body) 18%, transparent) 0%,
+    color-mix(in srgb, var(--color-background-body) 52%, transparent) 100%
+  );
+}
+
+[data-vexel-auth-topbar] {
+  position: fixed;
+  top: max(var(--spacing-4), env(safe-area-inset-top));
+  inset-inline-end: max(var(--spacing-4), env(safe-area-inset-right));
+  z-index: 20;
+}
+
+[data-vexel-auth-stage] {
+  width: 100%;
+  min-height: 100dvh;
+  padding-top: calc(var(--spacing-10) + var(--spacing-4));
+  padding-bottom: var(--spacing-6);
+}
+
+[data-vexel-auth-card-enter] {
+  animation: vexel-card-enter 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes vexel-card-enter {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-vexel-auth-card-enter] {
+    animation: none;
+  }
+}
+
+[data-vexel-logo] {
+  display: block;
+  border-radius: var(--radius-element);
+  box-shadow: var(--shadow-low);
+}

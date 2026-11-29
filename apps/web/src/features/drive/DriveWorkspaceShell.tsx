@@ -10,18 +10,25 @@ import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
+import { useToast } from "@astryxdesign/core/Toast";
+import { useNavigate } from "@tanstack/react-router";
+import { DEFAULT_USER_QUOTA_BYTES, formatBytes } from "@vexel/shared";
+import { useState } from "react";
+import { ThemeSwitcher } from "../../components/ThemeSwitcher";
 import {
-  ArrowUpTrayIcon,
   CloudIcon,
-  Cog6ToothIcon,
   FolderIcon,
   FolderPlusIcon,
   LinkIcon,
+  LogOutIcon,
+  SettingsIcon,
   StarIcon,
   TrashIcon,
-} from "@heroicons/react/24/outline";
-import { DEFAULT_USER_QUOTA_BYTES, formatBytes } from "@vexel/shared";
-import { useState } from "react";
+  UploadIcon,
+} from "../../lib/icons";
+import { useLogout, useMe } from "../../lib/queries/auth.queries";
+import { useSystemStatus } from "../../lib/queries/system.queries";
+import { useAuthStore } from "../../stores/auth.store";
 
 type DriveDestinationId = "my-files" | "starred" | "shared" | "trash";
 
@@ -68,9 +75,34 @@ const DRIVE_DESTINATIONS: readonly DriveDestination[] = [
 
 export function DriveWorkspaceShell() {
   const [selectedId, setSelectedId] = useState<DriveDestinationId>("my-files");
+  const navigate = useNavigate();
+  const showToast = useToast();
+
+  const storeUser = useAuthStore((s) => s.user);
+  const { data: queryUser } = useMe();
+  const { data: systemStatus } = useSystemStatus();
+  const { mutate: logout, isPending: isLoggingOut } = useLogout();
+
+  const currentUser = queryUser ?? storeUser;
+  const instanceName = systemStatus?.instanceName?.trim() || "Vexel";
+  const usedBytes = currentUser?.storageUsed ?? 0;
+  const quotaBytes = currentUser?.storageQuota ?? DEFAULT_USER_QUOTA_BYTES;
+  const isUnlimited = quotaBytes < 0;
+  const quotaLabel = isUnlimited
+    ? `${formatBytes(usedBytes)} used`
+    : `${formatBytes(usedBytes)} / ${formatBytes(quotaBytes)}`;
+
   const activeDestination =
     DRIVE_DESTINATIONS.find((item) => item.id === selectedId) ?? DRIVE_DESTINATIONS[0];
-  const usedBytes = 0;
+
+  const handleSignOut = () => {
+    logout(undefined, {
+      onSettled: () => {
+        showToast({ body: "Signed out.", uniqueID: "auth-logout-ok" });
+        void navigate({ to: "/login", replace: true });
+      },
+    });
+  };
 
   return (
     <AppShell
@@ -81,8 +113,8 @@ export function DriveWorkspaceShell() {
           resizable={{ defaultWidth: 280, minWidth: 220, maxWidth: 380 }}
           header={
             <SideNavHeading
-              heading="Vexel"
-              subheading="Cloud Workspace"
+              heading={instanceName}
+              subheading={currentUser?.name ?? "Cloud Workspace"}
               icon={<NavIcon icon={<Icon icon={CloudIcon} size="sm" />} />}
             />
           }
@@ -92,7 +124,13 @@ export function DriveWorkspaceShell() {
                 variant="primary"
                 label="Upload Files"
                 width="100%"
-                icon={<Icon icon={ArrowUpTrayIcon} size="sm" />}
+                icon={<Icon icon={UploadIcon} size="sm" />}
+                onClick={() => {
+                  showToast({
+                    body: "File upload workspace opens in Milestone 3.",
+                    uniqueID: "drive-upload-preview",
+                  });
+                }}
               />
             </VStack>
           }
@@ -102,18 +140,33 @@ export function DriveWorkspaceShell() {
                 <HStack hAlign="between" vAlign="center">
                   <Text type="label">Storage</Text>
                   <Text type="supporting" hasTabularNumbers>
-                    {`${formatBytes(usedBytes)} / ${formatBytes(DEFAULT_USER_QUOTA_BYTES)}`}
+                    {quotaLabel}
                   </Text>
                 </HStack>
                 <ProgressBar
                   label="Storage quota usage"
                   isLabelHidden
-                  value={usedBytes}
-                  max={DEFAULT_USER_QUOTA_BYTES}
+                  value={isUnlimited ? 0 : usedBytes}
+                  max={isUnlimited ? 100 : Math.max(quotaBytes, 1)}
                 />
               </VStack>
-              <SideNavSection title="Administration" isHeaderHidden>
-                <SideNavItem label="Workspace Settings" icon={Cog6ToothIcon} />
+              <SideNavSection title="Account" isHeaderHidden>
+                <SideNavItem
+                  label={currentUser?.role === "ADMIN" ? "Workspace Settings" : "Account Settings"}
+                  icon={SettingsIcon}
+                  onClick={() => {
+                    showToast({
+                      body: "Settings & Admin panels open in Milestones 3-4.",
+                      uniqueID: "drive-settings-preview",
+                    });
+                  }}
+                />
+                <SideNavItem
+                  label={isLoggingOut ? "Signing out…" : "Sign out"}
+                  icon={LogOutIcon}
+                  isDisabled={isLoggingOut}
+                  onClick={handleSignOut}
+                />
               </SideNavSection>
             </VStack>
           }
@@ -138,18 +191,31 @@ export function DriveWorkspaceShell() {
         defaultHasDividers
         header={
           <LayoutHeader label="Workspace toolbar" padding={4}>
-            <HStack hAlign="between" vAlign="center" gap={3}>
+            <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
               <Heading level={1}>{activeDestination?.label ?? "My Files"}</Heading>
-              <HStack vAlign="center" gap={2}>
+              <HStack vAlign="center" gap={2} wrap="wrap">
+                <ThemeSwitcher isCompact />
                 <Button
                   variant="secondary"
                   label="New Folder"
                   icon={<Icon icon={FolderPlusIcon} size="sm" />}
+                  onClick={() => {
+                    showToast({
+                      body: "Folder actions open in Milestone 3.",
+                      uniqueID: "drive-folder-preview",
+                    });
+                  }}
                 />
                 <Button
                   variant="primary"
                   label="Upload"
-                  icon={<Icon icon={ArrowUpTrayIcon} size="sm" />}
+                  icon={<Icon icon={UploadIcon} size="sm" />}
+                  onClick={() => {
+                    showToast({
+                      body: "Upload queue opens in Milestone 3.",
+                      uniqueID: "drive-upload-preview",
+                    });
+                  }}
                 />
               </HStack>
             </HStack>
@@ -164,16 +230,28 @@ export function DriveWorkspaceShell() {
                 description={activeDestination?.emptyDescription}
                 icon={<Icon icon={activeDestination?.icon ?? FolderIcon} size="lg" />}
                 actions={
-                  <HStack gap={2}>
+                  <HStack gap={2} wrap="wrap" hAlign="center">
                     <Button
                       variant="primary"
                       label="Upload Files"
-                      icon={<Icon icon={ArrowUpTrayIcon} size="sm" />}
+                      icon={<Icon icon={UploadIcon} size="sm" />}
+                      onClick={() => {
+                        showToast({
+                          body: "Upload queue opens in Milestone 3.",
+                          uniqueID: "drive-upload-preview",
+                        });
+                      }}
                     />
                     <Button
                       variant="secondary"
                       label="New Folder"
                       icon={<Icon icon={FolderPlusIcon} size="sm" />}
+                      onClick={() => {
+                        showToast({
+                          body: "Folder actions open in Milestone 3.",
+                          uniqueID: "drive-folder-preview",
+                        });
+                      }}
                     />
                   </HStack>
                 }
