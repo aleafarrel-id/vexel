@@ -1,6 +1,7 @@
 import { AppShell } from "@astryxdesign/core/AppShell";
 import { Button } from "@astryxdesign/core/Button";
 import { Divider } from "@astryxdesign/core/Divider";
+import { DropdownMenu } from "@astryxdesign/core/DropdownMenu";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Icon, type IconType } from "@astryxdesign/core/Icon";
@@ -16,10 +17,12 @@ import { BrandLogo } from "../../components/BrandLogo";
 import { ThemeSwitcher } from "../../components/ThemeSwitcher";
 import {
   CollapseSidebarIcon,
+  ExpandSidebarIcon,
   FolderIcon,
   FolderPlusIcon,
   LinkIcon,
   LogOutIcon,
+  PlusIcon,
   SettingsIcon,
   StarIcon,
   StorageIcon,
@@ -47,7 +50,7 @@ const DRIVE_DESTINATIONS: readonly DriveDestination[] = [
     label: "My Files",
     emptyTitle: "Your drive is ready",
     emptyDescription:
-      "Drag files or folders here, or use Upload in the toolbar above to start organizing your cloud storage.",
+      "Drag files or folders here, or use Create in the toolbar above to start organizing your cloud storage.",
     icon: FolderIcon,
   },
   {
@@ -87,6 +90,7 @@ export function DriveWorkspaceShell() {
 
   const currentUser = queryUser ?? storeUser;
   const instanceName = systemStatus?.instanceName?.trim() || "Vexel";
+  const accountDisplayName = currentUser?.name?.trim() || currentUser?.email || "Workspace";
   const usedBytes = currentUser?.storageUsed ?? 0;
   const quotaBytes = currentUser?.storageQuota ?? DEFAULT_USER_QUOTA_BYTES;
   const isUnlimited = quotaBytes < 0;
@@ -120,36 +124,35 @@ export function DriveWorkspaceShell() {
             onCollapseChange: setIsCollapsed,
           }}
           header={
-            <VStack paddingBlock={1}>
-              <SideNavHeading
-                heading={instanceName}
-                icon={<BrandLogo size={26} />}
-                headerEndContent={
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    label="Collapse sidebar"
-                    isIconOnly
-                    icon={<Icon icon={CollapseSidebarIcon} size="sm" />}
-                    onClick={() => setIsCollapsed(true)}
-                  />
-                }
-              />
+            <VStack paddingBlock={3}>
+              <SideNavHeading heading={instanceName} icon={<BrandLogo size={26} />} />
             </VStack>
           }
           topContent={
             isCollapsed ? (
-              <HStack hAlign="center">
+              <HStack hAlign="center" paddingBlock={1}>
                 <Button
                   variant="ghost"
                   size="sm"
                   label="Expand sidebar"
                   isIconOnly
-                  icon={<Icon icon={CollapseSidebarIcon} size="sm" />}
+                  icon={<Icon icon={ExpandSidebarIcon} size="sm" />}
                   onClick={() => setIsCollapsed(false)}
                 />
               </HStack>
-            ) : undefined
+            ) : (
+              <HStack hAlign="between" vAlign="center" paddingInline={4} paddingBlock={1}>
+                <Text type="label">{accountDisplayName}</Text>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  label="Collapse sidebar"
+                  isIconOnly
+                  icon={<Icon icon={CollapseSidebarIcon} size="sm" />}
+                  onClick={() => setIsCollapsed(true)}
+                />
+              </HStack>
+            )
           }
           footer={
             <VStack gap={3} padding={2}>
@@ -174,7 +177,7 @@ export function DriveWorkspaceShell() {
                 </VStack>
               )}
               <SideNavSection title="Account" isHeaderHidden>
-                <VStack gap={1}>
+                <VStack gap={2}>
                   <SideNavItem
                     label={
                       currentUser?.role === "ADMIN" ? "Workspace Settings" : "Account Settings"
@@ -200,7 +203,7 @@ export function DriveWorkspaceShell() {
           }
         >
           <SideNavSection title="Drive" isHeaderHidden>
-            <VStack gap={1}>
+            <VStack gap={2}>
               {DRIVE_DESTINATIONS.map((destination) => (
                 <SideNavItem
                   key={destination.id}
@@ -225,29 +228,51 @@ export function DriveWorkspaceShell() {
               <Heading level={1}>{activeDestination?.label ?? "My Files"}</Heading>
               <HStack vAlign="center" gap={2} wrap="wrap">
                 <ThemeSwitcher isCompact />
-                <Button
-                  variant="secondary"
-                  label="New Folder"
-                  icon={<Icon icon={FolderPlusIcon} size="sm" />}
-                  onClick={() => {
-                    showToast({
-                      title: "Folder actions",
-                      description: "File & folder creation lands in Milestone 3.",
-                      uniqueID: "drive-folder-preview",
-                    });
+                <DropdownMenu
+                  button={{
+                    variant: "primary",
+                    label: "Create",
+                    icon: <Icon icon={PlusIcon} size="sm" />,
                   }}
-                />
-                <Button
-                  variant="primary"
-                  label="Upload"
-                  icon={<Icon icon={UploadIcon} size="sm" />}
-                  onClick={() => {
-                    showToast({
-                      title: "Upload queue",
-                      description: "Resumable chunked uploads open in Milestone 3.",
-                      uniqueID: "drive-upload-preview",
-                    });
-                  }}
+                  placement="below"
+                  alignment="end"
+                  menuWidth={200}
+                  items={[
+                    {
+                      label: "New folder",
+                      icon: FolderPlusIcon,
+                      onClick: () => {
+                        showToast({
+                          title: "Folder actions",
+                          description: "File & folder creation lands in Milestone 3.",
+                          uniqueID: "drive-folder-preview",
+                        });
+                      },
+                    },
+                    { type: "divider" },
+                    {
+                      label: "Upload files",
+                      icon: UploadIcon,
+                      onClick: () => {
+                        showToast({
+                          title: "Upload queue",
+                          description: "Resumable chunked uploads open in Milestone 3.",
+                          uniqueID: "drive-upload-preview",
+                        });
+                      },
+                    },
+                    {
+                      label: "Upload folder",
+                      icon: FolderIcon,
+                      onClick: () => {
+                        showToast({
+                          title: "Folder upload",
+                          description: "Resumable folder uploads open in Milestone 3.",
+                          uniqueID: "drive-folder-upload-preview",
+                        });
+                      },
+                    },
+                  ]}
                 />
               </HStack>
             </HStack>

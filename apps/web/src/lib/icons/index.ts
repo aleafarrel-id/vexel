@@ -17,8 +17,8 @@ export {
   BiLockAlt as LockIcon,
   BiLogOut as LogOutIcon,
   BiMoon as MoonIcon,
+  BiPlus as PlusIcon,
   BiShieldQuarter as ShieldIcon,
-  BiSidebar as CollapseSidebarIcon,
   BiStar as StarIcon,
   BiSun as SunIcon,
   BiTrash as TrashIcon,
@@ -26,3 +26,7 @@ export {
   BiUser as UserIcon,
   BiX as CloseIcon,
 } from "react-icons/bi";
+export {
+  LuPanelLeftClose as CollapseSidebarIcon,
+  LuPanelLeftOpen as ExpandSidebarIcon,
+} from "react-icons/lu";
