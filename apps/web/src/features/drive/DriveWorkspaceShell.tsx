@@ -120,7 +120,7 @@ export function DriveWorkspaceShell() {
             onCollapseChange: setIsCollapsed,
           }}
           header={
-            <VStack paddingBlock={2}>
+            <VStack paddingBlock={1}>
               <SideNavHeading
                 heading={instanceName}
                 icon={<BrandLogo size={26} />}
@@ -174,37 +174,43 @@ export function DriveWorkspaceShell() {
                 </VStack>
               )}
               <SideNavSection title="Account" isHeaderHidden>
-                <SideNavItem
-                  label={currentUser?.role === "ADMIN" ? "Workspace Settings" : "Account Settings"}
-                  icon={SettingsIcon}
-                  onClick={() => {
-                    showToast({
-                      title: "Coming in Milestone 3-4",
-                      description: "Settings & Admin console are next on the roadmap.",
-                      uniqueID: "drive-settings-preview",
-                    });
-                  }}
-                />
-                <SideNavItem
-                  label={isLoggingOut ? "Signing out…" : "Sign out"}
-                  icon={LogOutIcon}
-                  isDisabled={isLoggingOut}
-                  onClick={handleSignOut}
-                />
+                <VStack gap={1}>
+                  <SideNavItem
+                    label={
+                      currentUser?.role === "ADMIN" ? "Workspace Settings" : "Account Settings"
+                    }
+                    icon={SettingsIcon}
+                    onClick={() => {
+                      showToast({
+                        title: "Coming in Milestone 3-4",
+                        description: "Settings & Admin console are next on the roadmap.",
+                        uniqueID: "drive-settings-preview",
+                      });
+                    }}
+                  />
+                  <SideNavItem
+                    label={isLoggingOut ? "Signing out…" : "Sign out"}
+                    icon={LogOutIcon}
+                    isDisabled={isLoggingOut}
+                    onClick={handleSignOut}
+                  />
+                </VStack>
               </SideNavSection>
             </VStack>
           }
         >
           <SideNavSection title="Drive" isHeaderHidden>
-            {DRIVE_DESTINATIONS.map((destination) => (
-              <SideNavItem
-                key={destination.id}
-                label={destination.label}
-                icon={destination.icon}
-                isSelected={destination.id === selectedId}
-                onClick={() => setSelectedId(destination.id)}
-              />
-            ))}
+            <VStack gap={1}>
+              {DRIVE_DESTINATIONS.map((destination) => (
+                <SideNavItem
+                  key={destination.id}
+                  label={destination.label}
+                  icon={destination.icon}
+                  isSelected={destination.id === selectedId}
+                  onClick={() => setSelectedId(destination.id)}
+                />
+              ))}
+            </VStack>
           </SideNavSection>
           <Divider />
         </SideNav>
@@ -214,15 +220,8 @@ export function DriveWorkspaceShell() {
         height="fill"
         defaultHasDividers
         header={
-          <LayoutHeader label="Workspace toolbar" height={64} padding={0}>
-            <HStack
-              height="100%"
-              paddingInline={4}
-              hAlign="between"
-              vAlign="center"
-              gap={3}
-              wrap="wrap"
-            >
+          <LayoutHeader label="Workspace toolbar" padding={4}>
+            <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
               <Heading level={1}>{activeDestination?.label ?? "My Files"}</Heading>
               <HStack vAlign="center" gap={2} wrap="wrap">
                 <ThemeSwitcher isCompact />
