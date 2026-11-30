@@ -179,7 +179,7 @@ function CreateActionMenu({ onNotifyPreview }: CreateActionMenuProps) {
         <Button
           {...triggerProps}
           variant="primary"
-          label="Create"
+          label="New"
           icon={<Icon icon={PlusIcon} size="sm" />}
         />
       )}
@@ -238,6 +238,7 @@ export function DriveWorkspaceShell() {
 
   return (
     <AppShell
+      data-vexel-workspace-shell=""
       contentPadding={0}
       sideNav={
         <SideNav

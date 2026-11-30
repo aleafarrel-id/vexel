@@ -1,13 +1,13 @@
 <svg width="321" height="320" viewBox="0 0 321 320" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M123.731 104.212C138.08 95.9282 149.712 102.644 149.712 119.212V133.4C149.712 137.818 146.61 143.19 142.784 145.4L80.9282 181.112C77.1019 183.321 74 181.53 74 177.112V152.925C74 141.879 81.7547 128.448 91.3205 122.925L123.731 104.212Z" fill="#ACC5F7"/>
-<rect width="174.85" height="120.938" rx="20" transform="matrix(0.866025 -0.5 0 1 74 155.242)" fill="url(#paint0_linear_2_2)"/>
-<rect width="174.85" height="87.6997" rx="20" transform="matrix(0.866025 -0.5 -0.258819 0.965926 97.6984 184.594)" fill="url(#paint1_linear_2_2)"/>
+<path d="M115.574 96.1864C129.923 87.9021 141.555 94.6179 141.555 111.186V131.312C141.555 135.73 138.453 141.103 134.627 143.312L64.1558 183.998C60.3294 186.207 57.2276 184.417 57.2276 179.998V149.873C57.2276 138.827 64.9822 125.396 74.5481 119.873L115.574 96.1864Z" fill="#ACC5F7"/>
+<rect width="194.746" height="134.699" rx="20" transform="matrix(0.866025 -0.5 0 1 57.2276 154.729)" fill="url(#paint0_linear_2_2)"/>
+<rect width="194.746" height="97.679" rx="20" transform="matrix(0.866025 -0.5 -0.45399 0.891007 99.3453 202.269)" fill="url(#paint1_linear_2_2)"/>
 <defs>
-<linearGradient id="paint0_linear_2_2" x1="87.4248" y1="0" x2="87.4248" y2="120.938" gradientUnits="userSpaceOnUse">
+<linearGradient id="paint0_linear_2_2" x1="97.3728" y1="0" x2="97.3728" y2="134.699" gradientUnits="userSpaceOnUse">
 <stop stop-color="#ACC5F7"/>
 <stop offset="0.639423" stop-color="#4895F9"/>
 </linearGradient>
-<linearGradient id="paint1_linear_2_2" x1="87.4248" y1="0" x2="87.4248" y2="87.6997" gradientUnits="userSpaceOnUse">
+<linearGradient id="paint1_linear_2_2" x1="97.3728" y1="0" x2="97.3728" y2="97.679" gradientUnits="userSpaceOnUse">
 <stop offset="0.0480769" stop-color="#ACC5F7"/>
 <stop offset="0.889423" stop-color="#4895F9"/>
 </linearGradient>

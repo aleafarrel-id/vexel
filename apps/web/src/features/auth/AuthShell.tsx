@@ -34,7 +34,7 @@ export function AuthShell({
   return (
     <VStack minHeight="100dvh" width="100%" data-vexel-auth-shell="">
       <img
-        src={resolvedMode === "dark" ? "/auth-bg-dark.jpg" : "/auth-bg-light.jpg"}
+        src={resolvedMode === "dark" ? "/auth-bg-dark.webp" : "/auth-bg-light.webp"}
         alt=""
         aria-hidden="true"
         loading="eager"

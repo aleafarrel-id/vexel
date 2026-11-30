@@ -1,12 +1,12 @@
 <svg width="320" height="320" viewBox="0 0 320 320" fill="none" xmlns="http://www.w3.org/2000/svg">
-<path d="M100.026 200.557L151.057 149.526C162.173 138.41 180.194 138.41 191.31 149.526C202.425 160.641 202.425 178.663 191.31 189.778L140.278 240.81C129.163 251.925 111.141 251.925 100.026 240.81C88.9103 229.694 88.9103 211.673 100.026 200.557Z" stroke-width="14" stroke="url(#paint0_linear_3_84)"/>
-<path d="M128.69 131.557L179.722 80.5257C190.837 69.4103 208.859 69.4103 219.974 80.5257C231.09 91.6411 231.09 109.663 219.974 120.778L168.943 171.81C157.827 182.925 139.806 182.925 128.69 171.81C117.575 160.694 117.575 142.673 128.69 131.557Z" stroke-width="14" stroke="url(#paint1_linear_3_84)"/>
+<path d="M91.9512 204.487L148.937 147.501C161.668 134.77 182.309 134.77 195.04 147.501C207.771 160.232 207.771 180.874 195.04 193.605L138.055 250.59C125.324 263.321 104.682 263.321 91.9512 250.59C79.2201 237.859 79.2201 217.218 91.9512 204.487Z" stroke-width="14" stroke="url(#paint0_linear_3_84)"/>
+<path d="M123.96 127.437L180.945 70.4512C193.677 57.7201 214.318 57.7201 227.049 70.4512C239.78 83.1823 239.78 103.824 227.049 116.555L170.063 173.54C157.332 186.271 136.691 186.271 123.96 173.54C111.229 160.809 111.229 140.168 123.96 127.437Z" stroke-width="14" stroke="url(#paint1_linear_3_84)"/>
 <defs>
-<linearGradient id="paint0_linear_3_84" x1="120.592" y1="170.092" x2="170.744" y2="220.244" gradientUnits="userSpaceOnUse">
+<linearGradient id="paint0_linear_3_84" x1="115.494" y1="171.044" x2="171.497" y2="227.047" gradientUnits="userSpaceOnUse">
 <stop offset="0.168269" stop-color="#ACC5F7"/>
 <stop offset="0.519231" stop-color="#4895F9"/>
 </linearGradient>
-<linearGradient id="paint1_linear_3_84" x1="149.256" y1="101.092" x2="199.408" y2="151.244" gradientUnits="userSpaceOnUse">
+<linearGradient id="paint1_linear_3_84" x1="147.503" y1="93.9942" x2="203.506" y2="149.997" gradientUnits="userSpaceOnUse">
 <stop offset="0.0480769" stop-color="#ACC5F7"/>
 <stop offset="0.889423" stop-color="#4895F9"/>
 </linearGradient>
