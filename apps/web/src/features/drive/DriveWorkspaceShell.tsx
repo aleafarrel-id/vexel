@@ -11,7 +11,7 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { useNavigate } from "@tanstack/react-router";
 import { DEFAULT_USER_QUOTA_BYTES, formatBytes } from "@vexel/shared";
-import { useMemo, useState } from "react";
+import { type CSSProperties, useMemo, useState } from "react";
 import { BrandLogo } from "../../components/BrandLogo";
 import { EmptyIllustration } from "../../components/EmptyIllustration";
 import { ThemeSwitcher } from "../../components/ThemeSwitcher";
@@ -49,13 +49,41 @@ interface DriveDestination {
   readonly activeIcon: IconType;
 }
 
+const DEFAULT_SIDEBAR_WIDTH = 268;
+const SIDEBAR_MIN_WIDTH = 220;
+const SIDEBAR_MAX_WIDTH = 360;
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "vexel:drive-sidebar:collapsed:v1";
+const SIDEBAR_RESIZE_AUTO_SAVE_ID = "vexel:drive-sidebar:width:v1";
+
+type SidebarStyle = CSSProperties & {
+  "--vexel-sidebar-expanded-width": string;
+};
+
+function readStoredSidebarCollapsed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true";
+  } catch {
+    return false;
+  }
+}
+
+function writeStoredSidebarCollapsed(isCollapsed: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(isCollapsed));
+  } catch {
+    // Keep the sidebar usable when browser storage is unavailable.
+  }
+}
+
 const DRIVE_DESTINATIONS = [
   {
     id: "my-files",
     label: "My Files",
     emptyTitle: "Your drive is ready",
     emptyDescription:
-      "Drag files or folders here, or use Create in the toolbar above to start organizing your cloud storage.",
+      "Drag files or folders here, or use New in the toolbar above to start organizing your cloud storage.",
     illustrationSrc: "/folder-empty-state.svg",
     icon: FolderIcon,
     activeIcon: FolderSolidIcon,
@@ -105,28 +133,32 @@ function SidebarStorageSection({
   isUnlimited,
   quotaLabel,
 }: SidebarStorageSectionProps) {
-  if (isCollapsed) {
-    return (
-      <SideNavSection title="Storage" isHeaderHidden>
-        <SideNavItem label={`Storage (${quotaLabel})`} icon={StorageIcon} />
-      </SideNavSection>
-    );
-  }
-
   return (
-    <VStack gap={1.5} paddingInline={1}>
-      <HStack hAlign="between" vAlign="center">
-        <Text type="label">Storage</Text>
-        <Text type="supporting" hasTabularNumbers>
-          {quotaLabel}
-        </Text>
-      </HStack>
-      <ProgressBar
-        label="Storage quota usage"
-        isLabelHidden
-        value={isUnlimited ? 0 : usedBytes}
-        max={isUnlimited ? 100 : Math.max(quotaBytes, 1)}
-      />
+    <VStack data-vexel-sidebar-storage="" gap={0}>
+      <VStack
+        data-vexel-sidebar-storage-details=""
+        aria-hidden={isCollapsed}
+        gap={1.5}
+        paddingInline={1}
+      >
+        <HStack hAlign="between" vAlign="center">
+          <Text type="label">Storage</Text>
+          <Text type="supporting" hasTabularNumbers>
+            {quotaLabel}
+          </Text>
+        </HStack>
+        <ProgressBar
+          label="Storage quota usage"
+          isLabelHidden
+          value={isUnlimited ? 0 : usedBytes}
+          max={isUnlimited ? 100 : Math.max(quotaBytes, 1)}
+        />
+      </VStack>
+      <VStack data-vexel-sidebar-storage-compact="" gap={0}>
+        <SideNavSection title="Storage" isHeaderHidden>
+          <SideNavItem label={`Storage (${quotaLabel})`} icon={StorageIcon} />
+        </SideNavSection>
+      </VStack>
     </VStack>
   );
 }
@@ -197,9 +229,15 @@ function CreateActionMenu({ onNotifyPreview }: CreateActionMenuProps) {
  */
 export function DriveWorkspaceShell() {
   const [selectedId, setSelectedId] = useState<DriveDestinationId>("my-files");
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(readStoredSidebarCollapsed);
+  const [hasSidebarToggled, setHasSidebarToggled] = useState(false);
+  const [sidebarAnimationWidth, setSidebarAnimationWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
   const navigate = useNavigate();
   const showToast = useAppToast();
+
+  const sidebarStyle: SidebarStyle = {
+    "--vexel-sidebar-expanded-width": `${sidebarAnimationWidth}px`,
+  };
 
   const storeUser = useAuthStore((s) => s.user);
   const { data: queryUser } = useMe();
@@ -236,19 +274,38 @@ export function DriveWorkspaceShell() {
     });
   };
 
+  const handleSidebarCollapsedChange = (collapsed: boolean) => {
+    if (collapsed && !isCollapsed) {
+      const currentWidth = document
+        .querySelector<HTMLElement>("[data-vexel-workspace-shell] .astryx-side-nav")
+        ?.getBoundingClientRect().width;
+      if (currentWidth) setSidebarAnimationWidth(currentWidth);
+    }
+    setHasSidebarToggled(true);
+    setIsCollapsed(collapsed);
+    writeStoredSidebarCollapsed(collapsed);
+  };
+
   return (
     <AppShell
       data-vexel-workspace-shell=""
       contentPadding={0}
       sideNav={
+        // Keep resizing bounded while expanded; only the explicit toggle enables collapse.
         <SideNav
-          collapsible={{ hasButton: false }}
+          data-vexel-sidebar-collapsed={isCollapsed}
+          data-vexel-sidebar-has-toggled={hasSidebarToggled}
+          style={sidebarStyle}
+          collapsible={
+            isCollapsed
+              ? { isCollapsed, onCollapsedChange: handleSidebarCollapsedChange, hasButton: false }
+              : false
+          }
           resizable={{
-            defaultWidth: 268,
-            minWidth: 220,
-            maxWidth: 360,
-            isCollapsed,
-            onCollapseChange: setIsCollapsed,
+            defaultWidth: DEFAULT_SIDEBAR_WIDTH,
+            minWidth: SIDEBAR_MIN_WIDTH,
+            maxWidth: SIDEBAR_MAX_WIDTH,
+            autoSaveId: SIDEBAR_RESIZE_AUTO_SAVE_ID,
           }}
           header={
             <VStack paddingBlock={3}>
@@ -264,7 +321,7 @@ export function DriveWorkspaceShell() {
                   label="Expand sidebar"
                   isIconOnly
                   icon={<Icon icon={ExpandSidebarIcon} size="sm" />}
-                  onClick={() => setIsCollapsed(false)}
+                  onClick={() => handleSidebarCollapsedChange(false)}
                 />
               </HStack>
             ) : (
@@ -276,7 +333,7 @@ export function DriveWorkspaceShell() {
                   label="Collapse sidebar"
                   isIconOnly
                   icon={<Icon icon={CollapseSidebarIcon} size="sm" />}
-                  onClick={() => setIsCollapsed(true)}
+                  onClick={() => handleSidebarCollapsedChange(true)}
                 />
               </HStack>
             )
