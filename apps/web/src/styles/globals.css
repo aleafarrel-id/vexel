@@ -129,6 +129,13 @@
    animate sidebar width smoothly in CSS so right-aligned toolbar controls stay anchored. */
 [data-vexel-workspace-shell] {
   --duration-medium: 0ms;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+[data-vexel-workspace-shell] :is(input, textarea, [contenteditable="true"]) {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 [data-vexel-workspace-shell] .astryx-side-nav > *,
@@ -259,6 +266,280 @@
   color: var(--color-accent);
 }
 
+/* Directory breadcrumbs, selection command bar, and file table */
+[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs {
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-semibold, 600);
+}
+
+[data-vexel-command-slot] {
+  min-height: var(--spacing-12);
+  justify-content: center;
+}
+
+[data-vexel-selection-bar] {
+  animation: vexel-bar-enter 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-vexel-drive-tiles] {
+  display: grid !important;
+  grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+  gap: var(--spacing-3);
+  align-content: start;
+}
+
+[data-vexel-drive-tile] {
+  cursor: pointer;
+  transition: background-color var(--duration-fast-max) ease-out, border-color
+    var(--duration-fast-max) ease-out;
+}
+
+[data-vexel-drive-tile]:hover {
+  background-color: var(--color-background-hover);
+}
+
+[data-vexel-drive-tile][data-selected="selected"] {
+  background-color: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 48%, transparent);
+}
+
+[data-vexel-drive-tile][data-selected="selected"]:hover {
+  background-color: color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+
+[data-vexel-tile-preview] {
+  position: relative;
+  height: 6.5rem;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+[data-vexel-tile-preview][data-has-thumb="true"] {
+  background-color: var(--color-background-body);
+}
+
+[data-vexel-tile-icon] svg {
+  width: 4.5rem;
+  height: 4.5rem;
+}
+
+[data-vexel-tile-thumb] {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+[data-vexel-tile-check] {
+  position: absolute;
+  inset-block-start: var(--spacing-0-5);
+  inset-inline-start: var(--spacing-0-5);
+  z-index: 2;
+}
+
+[data-vexel-drive-tile] .astryx-checkbox-indicator {
+  opacity: 0;
+  transition: opacity var(--duration-fast-max) ease-out;
+}
+
+[data-vexel-drive-tile] .astryx-checkbox-indicator[data-size="sm"] {
+  width: var(--spacing-4);
+  height: var(--spacing-4);
+}
+
+[data-vexel-drive-tile]:hover .astryx-checkbox-indicator,
+[data-vexel-drive-tile]:focus-within .astryx-checkbox-indicator,
+[data-vexel-drive-tile][data-selected="selected"] .astryx-checkbox-indicator {
+  opacity: 1;
+}
+
+[data-vexel-tile-star] {
+  position: absolute;
+  inset-block-start: var(--spacing-0-5);
+  inset-inline-end: var(--spacing-0-5);
+  z-index: 2;
+}
+
+[data-vexel-drive-tile] [data-vexel-node-open] {
+  padding-inline: 0;
+  padding-block: 0;
+  min-height: auto;
+  height: auto;
+  justify-content: flex-start;
+  background-color: transparent !important;
+  max-width: 100%;
+}
+
+[data-vexel-drive-tile] [data-vexel-node-open]:hover {
+  text-decoration: underline;
+}
+
+[data-vexel-drive-table] {
+  overflow: hidden;
+  position: relative;
+}
+
+[data-vexel-drive-table] [data-resize-handle] {
+  height: 100%;
+}
+
+[data-vexel-drive-table] [data-resize-handle]::after {
+  opacity: 0;
+  transition: opacity var(--duration-fast-max) ease-out;
+}
+
+[data-vexel-drive-table] [data-resize-handle]:hover::after,
+[data-vexel-drive-table] [data-resize-handle]:focus-visible::after {
+  opacity: 1;
+}
+
+[data-vexel-drive-table] thead th[data-column-key="type"] [data-resize-handle] {
+  display: none;
+}
+
+[data-vexel-drive-table] thead th:first-child,
+[data-vexel-drive-table] tbody td:first-child {
+  padding-inline: 0;
+  text-align: center;
+}
+
+[data-vexel-drive-table] thead th:first-child > :first-child,
+[data-vexel-drive-table] tbody td:first-child > :first-child {
+  margin-inline: auto;
+}
+
+[data-vexel-drive-table] thead th:nth-child(2),
+[data-vexel-drive-table] tbody td:nth-child(2) {
+  padding-inline: var(--spacing-0-5);
+}
+
+[data-vexel-drive-table] thead th:nth-child(3),
+[data-vexel-drive-table] tbody td:nth-child(3) {
+  padding-inline-start: 0;
+}
+
+[data-vexel-drive-table] thead th:nth-child(3) {
+  padding-inline-start: var(--spacing-3);
+}
+
+[data-vexel-drive-table] tbody td:nth-child(3) .astryx-skeleton {
+  margin-inline-start: var(--spacing-3);
+}
+
+[data-vexel-drive-table] thead th:last-child,
+[data-vexel-drive-table] tbody td:last-child {
+  padding-inline: var(--spacing-2);
+}
+
+[data-vexel-drive-table] tbody tr {
+  cursor: pointer;
+}
+
+[data-vexel-drive-table] tbody tr[aria-selected="true"] {
+  background-color: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  --color-text-secondary: var(--color-text-primary);
+}
+
+[data-vexel-drive-table] tbody tr[aria-selected="true"]:hover {
+  background-color: color-mix(in srgb, var(--color-accent) 22%, transparent);
+}
+
+[data-vexel-drive-table] .astryx-checkbox-indicator {
+  opacity: 0;
+  transition: opacity var(--duration-fast-max) ease-out;
+}
+
+[data-vexel-drive-table] .astryx-checkbox-indicator[data-size="sm"] {
+  width: var(--spacing-4);
+  height: var(--spacing-4);
+}
+
+[data-vexel-drive-table] .astryx-table-row:hover .astryx-checkbox-indicator,
+[data-vexel-drive-table] .astryx-table-row:focus-within .astryx-checkbox-indicator,
+[data-vexel-drive-table] .astryx-table-row[data-selected="selected"] .astryx-checkbox-indicator,
+[data-vexel-drive-table]
+  thead
+  tr:has(.astryx-checkbox-indicator[data-checked])
+  .astryx-checkbox-indicator {
+  opacity: 1;
+}
+
+[data-vexel-drive-table] thead tr:hover .astryx-checkbox-indicator,
+[data-vexel-drive-table] thead tr:focus-within .astryx-checkbox-indicator {
+  opacity: 1;
+}
+
+[data-vexel-drive-table] [data-vexel-node-open]:hover {
+  text-decoration: underline;
+}
+
+/* Marquee drag-selection, OS drop overlay, and floating upload queue card */
+[data-vexel-drive-canvas] {
+  position: relative;
+}
+
+[data-vexel-marquee-box] {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  opacity: 0;
+  transform: translate3d(-9999px, -9999px, 0);
+  will-change: transform, width, height;
+  z-index: 40;
+  pointer-events: none;
+  border: 1px solid var(--color-accent);
+  background-color: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  border-radius: var(--radius-xs);
+}
+
+[data-vexel-drop-overlay] {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  pointer-events: none;
+  background-color: color-mix(in srgb, var(--color-accent) 10%, var(--color-overlay));
+  outline: 2px dashed var(--color-accent);
+  outline-offset: calc(0rem - var(--spacing-3));
+}
+
+[data-vexel-upload-tray] {
+  position: fixed;
+  inset-inline-end: var(--spacing-6);
+  inset-block-end: var(--spacing-6);
+  z-index: 45;
+  max-width: calc(100vw - var(--spacing-8));
+  overflow: hidden;
+  animation: vexel-bar-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-vexel-upload-header] {
+  border-bottom: 1px solid var(--color-border);
+}
+
+[data-vexel-upload-list] {
+  max-height: 16rem;
+}
+
+[data-vexel-upload-row] + [data-vexel-upload-row] {
+  border-top: 1px solid var(--color-border);
+}
+
+[data-vexel-upload-meta],
+[data-vexel-upload-text] {
+  min-width: 0;
+  flex: 1;
+}
+
+[data-vexel-upload-error] {
+  color: var(--color-error);
+}
+
+[data-vexel-hidden-input] {
+  display: none;
+}
+
 .astryx-toast {
   background-color: var(--color-background-card) !important;
   color: var(--color-text-primary) !important;
@@ -296,6 +577,44 @@
 /* ==========================================================================
    6. Motion & Animation
    ========================================================================== */
+.astryx-dialog[data-variant="standard"] {
+  animation: none;
+  opacity: 0;
+  transform: scale(0.97);
+  transform-origin: center;
+  transition: opacity 140ms cubic-bezier(0.4, 0, 1, 1), transform 140ms cubic-bezier(0.4, 0, 1, 1),
+    display 140ms allow-discrete, overlay 140ms allow-discrete;
+}
+
+.astryx-dialog[data-variant="standard"][open] {
+  opacity: 1;
+  transform: scale(1);
+  transition-duration: var(--duration-fast-max);
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.astryx-dialog[data-variant="standard"]::backdrop {
+  background-color: transparent;
+  transition: background-color 140ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.astryx-dialog[data-variant="standard"][open]::backdrop {
+  background-color: var(--color-overlay);
+  transition-duration: var(--duration-fast-max);
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@starting-style {
+  .astryx-dialog[data-variant="standard"][open] {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+
+  .astryx-dialog[data-variant="standard"][open]::backdrop {
+    background-color: transparent;
+  }
+}
+
 @keyframes vexel-card-enter {
   from {
     opacity: 0;
@@ -305,6 +624,18 @@
   to {
     opacity: 1;
     transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes vexel-bar-enter {
+  from {
+    opacity: 0;
+    transform: translateY(calc(0rem - var(--spacing-1)));
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
@@ -329,15 +660,49 @@
 }
 
 /* ==========================================================================
-   7. Reduced Motion Preferences
+   7. Media Queries & Accessibility Preferences
    ========================================================================== */
+@media (hover: none), (pointer: coarse) {
+  [data-vexel-drive-table] .astryx-checkbox-indicator,
+  [data-vexel-drive-tile] .astryx-checkbox-indicator {
+    opacity: 1;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  [data-vexel-drive-table] .astryx-checkbox-indicator,
+  [data-vexel-drive-tile] .astryx-checkbox-indicator {
+    transition: none;
+  }
+
+  [data-vexel-drive-table] [data-resize-handle]::after,
+  [data-vexel-drive-tile] {
+    transition: none;
+  }
+
+  .astryx-dialog[data-variant="standard"],
+  .astryx-dialog[data-variant="standard"][open] {
+    transform: none;
+    transition: opacity 80ms linear, display 80ms allow-discrete, overlay 80ms allow-discrete !important;
+  }
+
+  .astryx-dialog[data-variant="standard"]::backdrop {
+    transition: background-color 80ms linear !important;
+  }
+
+  .astryx-dialog[data-variant="standard"][open]::backdrop {
+    transition-duration: 80ms;
+    transition-timing-function: linear;
+  }
+
   ::view-transition-old(root),
   ::view-transition-new(root) {
     animation-duration: 0.01ms !important;
   }
 
-  [data-vexel-auth-card-enter] {
+  [data-vexel-auth-card-enter],
+  [data-vexel-selection-bar],
+  [data-vexel-upload-tray] {
     animation: none;
   }
 

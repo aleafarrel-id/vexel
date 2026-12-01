@@ -10,7 +10,7 @@ export const InitUploadSchema = z.object({
   parentId: z.string().regex(UUID_V7_REGEX, "Invalid parent folder ID.").nullable(),
   fileName: ValidatedNodeNameSchema,
   mimeType: z.string().trim().min(1).max(255),
-  /** Declared total byte size of the upload; validated at init and again at completion. */
+  /** Client-declared total bytes used for init-time limits and multipart part-count calculation. */
   totalSize: z.number().int().positive(),
   /** Optional share token for guest EDITOR uploads into a shared folder. */
   shareToken: z.string().min(1).max(128).optional(),

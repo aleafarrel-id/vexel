@@ -1,3 +1,5 @@
+import type { DiskSpace } from "@vexel/shared";
+
 export interface ByteRange {
   readonly start: number;
   readonly end: number; // inclusive byte offset
@@ -35,6 +37,7 @@ export interface StorageAdapter {
   readonly supportsPresignedUrls: boolean;
 
   ping(): Promise<boolean>;
+  getDiskSpace(): Promise<DiskSpace | null>;
 
   putStream(params: {
     key: string;

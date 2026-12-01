@@ -7,6 +7,7 @@ import {
   NodeDtoSchema,
   PublicUserSchema,
   SystemStatusSchema,
+  SystemStorageStatusSchema,
 } from "@vexel/shared";
 import { unzipSync } from "fflate";
 import { hc } from "hono/client";
@@ -600,5 +601,71 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
     expect(await storage.stat(`blobs/${trashId}`)).toBeNull();
     expect(await storage.stat(`blobs/${keepId}`)).not.toBeNull();
     expect((await db.repos.users.findById(me.id))?.storageUsed).toBe(6);
+  });
+
+  it("exposes local disk space only to authenticated admin or unlimited accounts", async () => {
+    // Unauthenticated callers must never receive host disk geometry.
+    const unauthRes = await app.request(`${APP_ORIGIN}/api/system/storage`);
+    expect(unauthRes.status).toBe(401);
+
+    const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        name: "Owner Admin",
+        email: "owner@vexel.local",
+        password: "correct-horse-battery-staple",
+      }),
+    });
+    expect(setupRes.status).toBe(201);
+    const adminCookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+    const adminStorageRes = await app.request(`${APP_ORIGIN}/api/system/storage`, {
+      headers: { Cookie: adminCookie },
+    });
+    expect(adminStorageRes.status).toBe(200);
+    const adminStorage = SystemStorageStatusSchema.parse(await adminStorageRes.json());
+    expect(adminStorage.driver).toBe("local");
+    expect(adminStorage.disk).not.toBeNull();
+    if (adminStorage.disk) {
+      expect(adminStorage.disk.totalBytes).toBeGreaterThan(0);
+      expect(adminStorage.disk.availableBytes).toBeLessThanOrEqual(adminStorage.disk.totalBytes);
+      expect(adminStorage.disk.usedBytes).toBe(
+        adminStorage.disk.totalBytes - adminStorage.disk.availableBytes,
+      );
+    }
+
+    // Standard quota-limited user must not receive host disk geometry.
+    await db.repos.settings.set("registration_mode", "OPEN");
+    const regRes = await app.request(`${APP_ORIGIN}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        name: "Quota User",
+        email: "quota@vexel.local",
+        password: "user-password-1234",
+      }),
+    });
+    expect(regRes.status).toBe(201);
+    const userCookie = extractCookiePair(regRes.headers.get("set-cookie"));
+
+    const userStorageRes = await app.request(`${APP_ORIGIN}/api/system/storage`, {
+      headers: { Cookie: userCookie },
+    });
+    expect(userStorageRes.status).toBe(200);
+    const userStorage = SystemStorageStatusSchema.parse(await userStorageRes.json());
+    expect(userStorage).toEqual({ driver: "local", disk: null });
+
+    // S3 object storage has no local filesystem capacity.
+    const s3Adapter = new S3CompatibleAdapter({
+      bucket: "test-bucket",
+      region: "us-east-1",
+      endpoint: "http://127.0.0.1:9000",
+      accessKeyId: "test",
+      secretAccessKey: "test",
+      forcePathStyle: true,
+      directTransfer: true,
+    });
+    expect(await s3Adapter.getDiskSpace()).toBeNull();
   });
 });

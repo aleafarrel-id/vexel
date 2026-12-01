@@ -4,7 +4,7 @@ description: How-to guide for stateless cloud deployments using Supabase/Neon Po
 type: how-to
 quadrant: how-to
 status: active
-updated: 2026-11-28
+updated: 2026-12-01
 tags:
   - vexel/howto
   - vexel/deployment
@@ -59,7 +59,7 @@ S3_KEY_PREFIX=                      # Optional: namespace prefix to safely share
 > - **Auto-TLS (`DB_SSL=auto`):** Vexel automatically enables TLS (`ssl: "require"`) for Supabase, Neon, Railway, Render, and Aiven hosts even when `?sslmode=require` is omitted from the copied URL.
 > - **PostgREST Lockdown (RLS Enabled by Default):** PostgreSQL migrations enable Row-Level Security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`) with zero `anon`/`authenticated` policies on all 7 `public` tables so Supabase PostgREST cannot expose Vexel tables directly, while the backend `postgres` role operates normally.
 > - **Supabase Storage (S3 Protocol):** Create a **private** bucket (`Public = OFF`), generate S3 Access Keys in *Project Settings -> Storage -> S3 Access Keys*, and set `S3_ENDPOINT=https://<project_ref>.storage.supabase.co/storage/v1/s3`, `S3_REGION=<project_region>`, and `S3_FORCE_PATH_STYLE=true`.
-> - For self-hosted cloud testing with PostgreSQL 17 + MinIO, use `docker compose -f docker/compose.cloud.yaml up` (or `docker/compose.dev-infra.yaml` when running `bun run dev` locally).
+> - For self-hosted cloud testing with PostgreSQL 17 + MinIO, use `docker compose -f docker/compose.cloud.yaml up` (or `docker compose -f docker/compose.dev-infra.yaml up -d` when running the API and web dev servers separately with `bun run dev:api` and `bun run dev:web`).
 
 ---
 

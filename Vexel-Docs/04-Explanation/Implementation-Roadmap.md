@@ -4,7 +4,7 @@ description: Strict sequential phase execution plan and acceptance criteria for 
 type: explanation
 quadrant: explanation
 status: active
-updated: 2026-11-28
+updated: 2026-12-01
 tags:
   - vexel/explanation
   - vexel/roadmap
@@ -20,14 +20,31 @@ related:
 # Phased Implementation Roadmap
 
 > [!warning] Strict Sequential Execution Rule
-> Work through these phases **strictly in order**. Never jump to the next phase until every **Acceptance Gate** in the active phase passes automated verification (`bun run typecheck`, `bun run lint`, `bun test`).
+> Work through these phases **strictly in order**. Complete and verify the backend phases before starting frontend implementation. Do not treat backend completion as frontend completion. Deployment acceptance comes after the UI gates.
+
+> [!important] Status Definitions
+> - **Implemented:** The behavior exists in checked-in source.
+> - **Verified:** The phase's documented acceptance criteria have been exercised and passed.
+> - A checked acceptance box means evidence exists for that exact criterion. Unit/contract tests do not imply live provider, browser-performance, or deployment validation.
+
+### Current Repository Status
+
+| Phase | Current status |
+| :--- | :--- |
+| 0 - Foundation | Implemented and verified. |
+| 1 - Core backend | Implemented; automated acceptance tests are passing. |
+| 2 - Upload backend | Implemented; automated upload and quota tests are passing. |
+| 3 - Sharing, cloud, and admin backend | Implemented; automated security, repository, adapter, thumbnail, and admin tests are passing. S3 adapter tests use an in-memory S3-compatible server, not a live cloud provider. |
+| 4 - Frontend UI/UX | In progress. Setup/authentication pages and the basic drive shell exist; functional drive browsing/actions, upload UI, previews, share pages, and admin UI remain. |
+| 5 - Deployment | Dockerfile and Compose configurations exist; deployment, multi-architecture, memory, and WAL-under-restart acceptance remain unverified. |
 
 ```mermaid
 flowchart LR
     P0["Phase 0: Monorepo & Tooling"] --> P1["Phase 1: Core Backend & Local Storage"]
-    P1 --> P2["Phase 2: Chunked Uploads & Drive UI"]
-    P2 --> P3["Phase 3: Public Sharing & Cloud S3"]
-    P3 --> P4["Phase 4: Admin Console & Docker/CasaOS"]
+    P1 --> P2["Phase 2: Upload Backend"]
+    P2 --> P3["Phase 3: Sharing, Cloud & Admin Backend"]
+    P3 --> P4["Phase 4: Frontend UI/UX"]
+    P4 --> P5["Phase 5: Deployment & Operations"]
 ```
 
 ---
@@ -60,56 +77,70 @@ flowchart LR
 - Implement `/api/nodes/*` CRUD: cursor-paginated folder listing + breadcrumbs, search, create folder, rename, move (with anti-circular Materialized Path check and atomic prefix rewrite), star, soft-delete to Trash, restore (with orphaned-parent root fallback), permanent delete (recursive blob cleanup + quota decrement), single-file download/inline stream (anti-XSS headers), and streaming multi-node ZIP archive (`fflate`).
 
 ### Acceptance Gate
-- [x] Unit & integration tests (`bun test`) cover 100% of Auth setup lock, cross-user isolation (`403`/`404`), circular folder move rejection, atomic quota enforcement, HTTP Range slicing, and safe MIME headers.
+- [x] Unit & integration tests (`bun test`) cover the setup lock, cross-user isolation (`403`/`404`), circular folder move rejection, atomic quota enforcement, HTTP Range slicing, and safe MIME headers.
 
 ---
 
-## Phase 2: Resumable Uploads & Flagship File Workspace UI (Astryx)
+## Phase 2: Resumable Upload Backend
 
 ### Scope
-- Implement `/api/uploads/*` (`init`, `part`, `complete`, `DELETE` abort) + `upload.repo.ts` + hourly `housekeeping.job.ts` (expired sessions, stale active uploads, 30-day trash retention).
-- Build `apps/web` routes using `@tanstack/react-router`, `@tanstack/react-query` (optimistic mutations for rename/star/move/trash), `zustand` (`selection`, `view`, `uploadQueue`), and `hc<AppType>` RPC client.
-- Build pages strictly following the **Astryx workflow** (`astryx build` -> `astryx template` -> `astryx component`):
-  - `/setup` (First-Run Admin Wizard), `/login`, `/register`.
-  - `/drive` (`DriveLayout`, `Sidebar` with quota meter, `BreadcrumbBar`, virtualized `FileCanvas` Grid & List views via `@tanstack/react-virtual`, `@dnd-kit` drag-and-drop + OS folder drop, marquee selection, context menu, keyboard shortcuts).
-  - `FloatingUploadQueue` (5 MB chunk slicing, 3 parallel chunks/file, 2 parallel files, exponential backoff retry, pause/resume/cancel).
-  - `PreviewModal` (Image zoom/pan/next-prev, HTML5 Range video/audio player, PDF viewer, syntax-highlighted code/markdown preview).
+- Implement `/api/uploads/*` (`init`, `part`, `complete`, `DELETE` abort), persistent upload-session repositories, and hourly cleanup for expired sessions, stale uploads, and retained Trash.
+- Validate the declared size during initialization, then measure the completed object and enforce the configured maximum size and quota using the actual size before creating the final file node. Exact equality between declared and actual size is not currently required.
+- Stabilize and test the API contract before beginning its frontend consumer in Phase 4.
 
 ### Acceptance Gate
-- [ ] Uploading a >500 MB file chunks reliably without exceeding server RAM limits and supports pause/resume.
-- [ ] Rendering 5,000+ nodes in Grid and List views maintains smooth 60 FPS scrolling.
-- [ ] MP4 video seeking works instantaneously via `206 Partial Content`.
-- [ ] Zero raw unstyled `<div>`/`<span>` or hardcoded hex/px values in Astryx UI views; passes `web-design-guidelines` accessibility audit.
+- [x] Automated tests cover multi-part owner and guest uploads, actual-size validation, quota race protection, and orphan cleanup.
+- [x] Typecheck, lint, and the shared/API test suite pass for this repository snapshot.
 
 ---
 
-## Phase 3: Capability Public Sharing & Cloud S3/R2 Adapters
+## Phase 3: Sharing, Cloud Storage & Admin Backend
 
 ### Scope
 - Implement `/api/shares/*` (owner CRUD) and `/api/s/:token/*` (unauthenticated capability endpoints) with `requireShareAccess('VIEWER' | 'EDITOR')`.
 - Enforce strict `ShareScope` ancestry check (`targetNode.path.startsWith(rootSharedNode.path)`), HMAC-signed password-unlock cookie, root-node delete/rename protection for `EDITOR` guests, and owner-attributed upload quota.
 - Normalize guest upload `parentId === null` to `rootSharedNode.id` so guest uploads can never escape into the owner's private root drive.
-- Build `/s/:token` frontend page reusing `FileCanvas`, `BreadcrumbBar`, `FloatingUploadQueue` (when `EDITOR`), and `PreviewModal`.
 - Implement `S3CompatibleAdapter` (Cloudflare R2, AWS S3, Supabase Storage, MinIO) including Presigned GET/PUT Direct Transfer (`S3_DIRECT_TRANSFER=true`) and mandatory `HeadObject` actual-size verification on completion.
 - Implement bounded in-process `ThumbnailService` (`sharp` -> `400x400` WebP at quality 78, concurrency default `2`).
+- Implement `/api/admin/*` with admin authorization, anti-lockout protections, user/session administration, settings, invites, and password reset links.
+- Stabilize and test these backend contracts before implementing share and admin pages in Phase 4.
 
 ### Acceptance Gate
-- [x] Automated IDOR penetration suite against `/api/s/:token/*` (sibling node IDs, parent node IDs, root delete by `EDITOR`, forged share cookies, password rotation invalidation, oversized S3 presigned parts) fails 100% with `401`/`403`/`413`.
-- [x] Full backend test suite passes on both **SQLite + LocalDisk** and **PostgreSQL (PGlite) + S3/MinIO/R2** contracts (`bun test`).
+- [x] Automated IDOR tests assert that sibling/parent escapes, root mutation, forged share cookies, password rotation, and oversized presigned parts are rejected with the expected `401`/`403`/`413` responses.
+- [x] Repository contract tests pass on **SQLite** and **PostgreSQL (PGlite)**; S3 adapter tests exercise presigning and multipart behavior against an in-memory S3-compatible HTTP server (`bun test`).
 - [x] Bounded in-process `ThumbnailService` (`sharp`, 400×400 WebP q78, pixel-bomb & size caps, SVG excluded), hourly `HousekeepingJob` (expired sessions/invites/uploads + 30-day Trash retention), and `/api/admin/*` backend (`requireAdmin`, anti-lockout, session revocation, SMTP-free reset links, invites, settings) implemented and verified.
-- [ ] Frontend Astryx UI (`/setup`, `/login`, `/register`, `/drive`, `/s/:token`, `/admin`).
 
 ---
 
-## Phase 4: Admin Console & Single-Container Docker / CasaOS Packaging
+## Phase 4: Frontend UI/UX (Astryx)
 
 ### Scope
-- Implement `/api/admin/*` (`requireAdmin`) and `/admin` UI: instance overview metrics, user management (quota, role, suspend), system settings (`registration_mode`, `default_quota_bytes`, `max_file_size_bytes`), invite token generator, and one-time password reset link generator (no SMTP required).
-- Create multi-stage `docker/Dockerfile` (`oven/bun:1-slim`, non-root `vexel:1001`, multi-arch `linux/amd64` + `linux/arm64`, built-in `HEALTHCHECK`).
-- Create `docker/docker-compose.yml` (with `x-casaos` app-store metadata) and `docker/docker-compose.cloud.yml`.
-- Verify graceful `SIGTERM`/`SIGINT` shutdown (`PRAGMA wal_checkpoint(TRUNCATE)`).
+- Build the frontend only after Phases 1–3 backend contracts and their acceptance gates are stable.
+- Complete `/setup`, `/login`, `/register`, and `/reset-password` flows and connect the authenticated `/drive` UI to the existing API.
+- Build file and folder browsing, search, breadcrumbs, selection, create/rename/move/star/trash/restore actions, and Grid/List views.
+- Build the resumable upload queue, public share pages and owner share controls, previews, and admin console using the Astryx workflow described in [[UI-UX-and-Astryx-Design-System]].
+- Build one shared Settings dialog for all authenticated users, including admins, with searchable settings navigation and a content pane. Put the theme preference under Appearance and keep it out of the Drive toolbar; an unset preference defaults to System.
+- Keep the Admin Dashboard as a separate, protected `/admin` destination. Add an admin-only entry to the shared Settings dialog without hiding the shared user settings from admins.
 
 ### Acceptance Gate
-- [ ] `docker compose up` boots cleanly on port `8080` from an empty `./data` directory into the `/setup` wizard.
-- [ ] Container idle RSS memory stays `< 250 MB`.
-- [ ] Restarting container under load preserves 100% SQLite WAL integrity.
+- [ ] Users can browse and manage drive files through the UI; errors, loading, empty, and populated states are handled.
+- [ ] Uploading a >500 MB file chunks reliably and supports pause/resume without buffering the full file in the API.
+- [ ] Rendering 5,000+ nodes in Grid and List views meets the smooth-scrolling target in a measured browser test.
+- [ ] MP4 seeking uses the existing HTTP `Range` behavior.
+- [ ] The shared Settings dialog is available to regular users and admins; only admins see its Admin Dashboard entry, which opens the protected `/admin` console.
+- [ ] Theme preference is available under Settings → Appearance and follows the system theme when no explicit preference is saved.
+- [ ] UI passes the Astryx built-output and accessibility checks; public-share and admin flows are covered by browser-level tests.
+
+## Phase 5: Deployment & Operations
+
+### Scope
+- Maintain and verify the existing multi-stage `docker/Dockerfile`, root `compose.yaml`, and `docker/compose.cloud.yaml`; do not recreate files that already exist.
+- Verify the single-container SQLite/local deployment and the PostgreSQL/MinIO Compose stack from clean, explicitly prepared test data.
+- Verify graceful `SIGTERM`/`SIGINT` shutdown and SQLite WAL checkpoint behavior.
+- Confirm supported image architectures and measure resource targets before documenting them as achieved.
+
+### Acceptance Gate
+- [ ] `docker compose up` boots cleanly on port `8080` from an empty test data volume and serves the `/setup` wizard.
+- [ ] Container idle RSS memory is measured and stays below the documented target.
+- [ ] Restarting the container under load preserves SQLite integrity and completes the WAL checkpoint.
+- [ ] The cloud Compose stack passes an end-to-end upload/download smoke test against its PostgreSQL and MinIO services.

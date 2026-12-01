@@ -2,8 +2,9 @@ import { Button } from "@astryxdesign/core/Button";
 import { Center } from "@astryxdesign/core/Center";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Icon } from "@astryxdesign/core/Icon";
-import { useRouter } from "@tanstack/react-router";
+import { type ErrorComponentProps, useRouter } from "@tanstack/react-router";
 import { AuthShell } from "../features/auth/AuthShell";
+import { ApiClientError } from "../lib/api-client";
 import { ShieldIcon } from "../lib/icons";
 import { EmptyIllustration } from "./EmptyIllustration";
 
@@ -38,29 +39,57 @@ export function RouteNotFoundPage() {
   );
 }
 
-export function RouteErrorFallback({ error }: { readonly error: unknown }) {
+function isConnectionError(error: unknown): boolean {
+  if (error instanceof ApiClientError) return true;
+  if (error instanceof TypeError && /fetch|network|load failed/i.test(error.message)) {
+    return true;
+  }
+  return false;
+}
+
+export function RouteErrorFallback({ error, reset }: ErrorComponentProps) {
   const router = useRouter();
-  const message =
-    error instanceof Error && error.message.trim().length > 0
+  const isNetworkOrApi = isConnectionError(error);
+
+  const shellTitle = isNetworkOrApi ? "Connection issue" : "Something went wrong";
+  const shellSubtitle = isNetworkOrApi
+    ? "We could not reach the workspace server right now."
+    : "An unexpected display error interrupted this page.";
+
+  const description =
+    error instanceof ApiClientError && error.message.trim().length > 0
       ? error.message
-      : "The workspace server did not respond. Check your connection and try again.";
+      : isNetworkOrApi
+        ? "The workspace server did not respond. Check your connection and try again."
+        : "Reload the page to restore your workspace cleanly.";
 
   return (
-    <AuthShell title="Connection issue" subtitle="We could not load this page right now.">
+    <AuthShell title={shellTitle} subtitle={shellSubtitle}>
       <EmptyState
         isCompact
         headingLevel={2}
-        title="Unable to load"
-        description={message}
+        title={isNetworkOrApi ? "Unable to load" : "Unable to display page"}
+        description={description}
         icon={<Icon icon={ShieldIcon} size="lg" color="error" />}
         actions={
-          <Button
-            variant="primary"
-            label="Try again"
-            onClick={() => {
-              void router.invalidate();
-            }}
-          />
+          isNetworkOrApi ? (
+            <Button
+              variant="primary"
+              label="Try again"
+              onClick={() => {
+                reset();
+                void router.invalidate();
+              }}
+            />
+          ) : (
+            <Button
+              variant="primary"
+              label="Reload page"
+              onClick={() => {
+                window.location.reload();
+              }}
+            />
+          )
         }
       />
     </AuthShell>

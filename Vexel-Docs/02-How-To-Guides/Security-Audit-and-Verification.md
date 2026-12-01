@@ -4,7 +4,7 @@ description: Step-by-step verification recipes for IDOR resistance, XSS preventi
 type: how-to
 quadrant: how-to
 status: active
-updated: 2026-11-28
+updated: 2026-12-01
 tags:
   - vexel/howto
   - vexel/security
@@ -19,13 +19,13 @@ related:
 
 # How to Run Security, IDOR & Quota Verification
 
-Use this playbook alongside `.agents/skills/security-review/SKILL.md` before marking Phases 1, 3, or 4 complete.
+Use this playbook alongside `.agents/skills/security-review/SKILL.md` before marking backend security milestones (Phases 1 and 3) or deployment hardening (Phase 5) complete.
 
 ---
 
 ## 1. Horizontal Ownership Isolation Suite (`/api/nodes/*`)
 
-Verify with automated integration tests (`bun test` — covered in `apps/api/src/__tests__/health.test.ts`):
+Verify with automated integration tests (`bun test` - covered in `apps/api/src/__tests__/health.test.ts`):
 - [x] Create `UserA` and `UserB`, plus `NodeA` owned by `UserA`.
 - [x] Authenticate as `UserB` and invoke `GET /api/nodes/:NodeA/content`, `PATCH /api/nodes/:NodeA/rename`, `PATCH /api/nodes/move` (`nodeIds: [NodeA]`), `POST /api/nodes/trash`, and `DELETE /api/nodes/permanent`.
 - [x] **Expected:** Every call returns `404 NODE_NOT_FOUND` or `403 FORBIDDEN`; `NodeA` remains untouched in DB and storage.

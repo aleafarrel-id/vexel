@@ -14,7 +14,7 @@ import {
   UploadPartCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { StorageKeySchema, resolveContentDisposition } from "@vexel/shared";
+import { type DiskSpace, StorageKeySchema, resolveContentDisposition } from "@vexel/shared";
 import { AppError } from "../errors/app-error";
 import type {
   ByteRange,
@@ -177,6 +177,10 @@ export class S3CompatibleAdapter implements StorageAdapter {
     } catch {
       return false;
     }
+  }
+
+  public async getDiskSpace(): Promise<DiskSpace | null> {
+    return null;
   }
 
   public async putStream(params: {

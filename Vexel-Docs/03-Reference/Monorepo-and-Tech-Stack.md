@@ -4,7 +4,7 @@ description: Authoritative directory layout, dependency matrix, workspace script
 type: reference
 quadrant: reference
 status: active
-updated: 2026-11-28
+updated: 2026-12-01
 tags:
   - vexel/reference
   - vexel/architecture
@@ -21,6 +21,9 @@ related:
 
 # Monorepo Structure, Tech Stack & Environment Variables
 
+> [!note] Current Source Layout
+> The tree below describes files currently present in the repository. Planned frontend capabilities are tracked in [[Implementation-Roadmap]] and are not represented as implemented modules here.
+
 ## 1. Monorepo Directory Layout
 
 ```text
@@ -33,6 +36,8 @@ vexel/
 │   │   ├── src/
 │   │   │   ├── config/
 │   │   │   │   └── env.ts                      # Strict Zod validation for environment variables
+│   │   │   ├── errors/
+│   │   │   │   └── app-error.ts                # Typed application errors
 │   │   │   ├── db/
 │   │   │   │   ├── index.ts                    # DB factory (SQLite WAL vs Postgres) + auto-migrate
 │   │   │   │   ├── schema/
@@ -47,7 +52,7 @@ vexel/
 │   │   │   │       ├── session.repo.ts
 │   │   │   │       ├── node.repo.ts
 │   │   │   │       ├── share.repo.ts
-│   │   │   │       ├── upload.repo.ts
+│   │   │   │       ├── upload-session.repo.ts
 │   │   │   │       ├── invite.repo.ts
 │   │   │   │       └── settings.repo.ts
 │   │   │   ├── storage/
@@ -58,10 +63,11 @@ vexel/
 │   │   │   ├── middleware/
 │   │   │   │   ├── auth.middleware.ts          # requireAuth, requireAdmin
 │   │   │   │   ├── csrf.middleware.ts          # Strict Origin verification on state-mutating methods
-│   │   │   │   ├── share.middleware.ts         # requireShareAccess (VIEWER / EDITOR + ShareScope check)
+│   │   │   │   ├── validate.ts                 # Shared request validation hook
 │   │   │   │   ├── rate-limit.middleware.ts    # In-memory sliding window rate limiter
 │   │   │   │   └── error.middleware.ts         # Standardized JSON error envelope
 │   │   │   ├── services/
+│   │   │   │   ├── admin.service.ts            # Admin operations and instance settings
 │   │   │   │   ├── auth.service.ts             # First-run setup, Argon2id auth, sessions, password reset
 │   │   │   │   ├── node.service.ts             # Node CRUD, Materialized Path move, Trash, atomic quota
 │   │   │   │   ├── upload.service.ts           # Resumable chunked & presigned multipart coordinator
@@ -74,8 +80,7 @@ vexel/
 │   │   │   │   ├── auth.route.ts               # /api/auth/*
 │   │   │   │   ├── nodes.route.ts              # /api/nodes/*
 │   │   │   │   ├── uploads.route.ts            # /api/uploads/*
-│   │   │   │   ├── shares.route.ts             # /api/shares/*
-│   │   │   │   ├── public-share.route.ts       # /api/s/:token/*
+│   │   │   │   ├── shares.route.ts             # Owner /api/shares/* and public /api/s/:token/*
 │   │   │   │   └── admin.route.ts              # /api/admin/*
 │   │   │   ├── app.ts                          # Chained Hono app + AppType export for Hono RPC
 │   │   │   └── index.ts                        # Server bootstrap, SPA static serving, SIGTERM/SIGINT
@@ -86,18 +91,16 @@ vexel/
 │   └── web/                                    # React 19 + Vite 6 + Astryx Design System SPA
 │       ├── src/
 │       │   ├── features/
-│       │   │   ├── auth/                       # SetupWizard, Login, Register, AuthGuard
-│       │   │   ├── drive/                      # DriveLayout, Sidebar, BreadcrumbBar, FileCanvas,
-│       │   │   │                               # ContextMenu, MarqueeSelect, Folder/Rename Modals
-│       │   │   ├── uploader/                   # ChunkedUploadEngine, DropzoneOverlay, FloatingUploadQueue
-│       │   │   ├── previewer/                  # PreviewModal (Image, Range Video/Audio, PDF, Code)
-│       │   │   ├── sharing/                    # ShareSettingsModal, PublicSharePage (/s/:token)
-│       │   │   └── admin/                      # AdminConsole (/admin - Overview, Users, Invites, Settings)
-│       │   ├── stores/                         # Zustand UI state (selection, viewPreferences, uploadQueue)
+│       │   │   ├── auth/                       # Setup, login, register, reset password, shared shell
+│       │   │   └── drive/                      # Authenticated workspace shell; drive data/actions pending
+│       │   ├── components/                     # Shared brand, route feedback, theme, and link components
+│       │   ├── stores/                         # Current authentication and theme state
 │       │   ├── lib/
 │       │   │   ├── api-client.ts               # Type-safe Hono RPC client (hc<AppType>)
-│       │   │   └── query-client.ts             # TanStack Query client & optimistic helpers
-│       │   ├── routes/                         # TanStack Router file/code routes
+│       │   │   ├── query-client.ts              # TanStack Query client
+│       │   │   └── queries/                    # Current auth and system queries
+│       │   ├── router.tsx                      # Setup/auth and authenticated drive routes
+│       │   ├── App.tsx
 │       │   └── main.tsx
 │       ├── vite.config.ts
 │       └── package.json
@@ -118,7 +121,7 @@ vexel/
 ├── compose.yaml                                # Canonical zero-config Homelab / CasaOS / VPS Compose v2
 ├── .dockerignore                               # Minimal hardened build context exclusions
 ├── docker/
-│   ├── Dockerfile                              # 4-stage oven/bun:1.4.5-slim (prod-deps only, amd64 & arm64)
+│   ├── Dockerfile                              # Multi-stage Bun slim image and non-root runtime
 │   ├── compose.cloud.yaml                      # Full self-hosted Cloud stack (Vexel + Postgres 17 + MinIO)
 │   └── compose.dev-infra.yaml                  # Standalone Postgres 17 + MinIO for local cloud-mode dev
 ├── .env.example
@@ -135,7 +138,7 @@ vexel/
 - **Runtime & Package Manager:** `Bun >= 1.2` (`bun@1.4.x` workspaces)
 - **Compiler:** `TypeScript ^5.8` (`strict: true`, `noUncheckedIndexedAccess: true`, `verbatimModuleSyntax: true`)
 - **Formatter & Linter:** `@biomejs/biome`
-- **Testing:** `bun:test` (unit & integration) + `@playwright/test` (Phase 4 E2E)
+- **Testing:** `bun:test` (shared and API unit/integration tests, plus web unit tests under `apps/web/src/__tests__`). Browser-level E2E tooling is not configured yet; it belongs to Phase 4.
 
 ### 2.2 Backend (`apps/api`)
 | Package | Responsibility |
@@ -155,13 +158,13 @@ vexel/
 | `@astryxdesign/core`, `@astryxdesign/cli` | Official Astryx Design System components, tokens, templates, and CLI (`0.7.17` exact pin) |
 | `react`, `react-dom` (`^19.0`) | Core declarative UI runtime |
 | `vite`, `@vitejs/plugin-react` | Dev server & production static bundler |
-| `@tanstack/react-router` | Type-safe URL routing, search-param state sync, and route guards |
-| `@tanstack/react-query` | Server cache, request deduplication, and `<16ms` optimistic mutations |
-| `@tanstack/react-virtual` | 60 FPS DOM virtualization for large file/photo folders in Grid & List modes |
-| `zustand` | Ephemeral client UI stores (multi-selection, layout preferences, upload queue) |
-| `@dnd-kit/core`, `@dnd-kit/utilities` | Accessible pointer + keyboard drag-and-drop onto folders and breadcrumbs |
+| `@tanstack/react-router` | Type-safe routing and route guards; richer drive search state remains planned |
+| `@tanstack/react-query` | Server cache and request deduplication; optimistic drive mutations remain planned |
+| `@tanstack/react-virtual` | Installed for planned Grid/List virtualization; not yet used by the current drive shell |
+| `zustand` | Current auth/theme state; selection, layout preferences, and upload queue remain planned |
+| `@dnd-kit/core`, `@dnd-kit/utilities` | Installed for planned accessible drag-and-drop; not yet used by the current drive shell |
 | `hono` (`hc` client) | Zero-codegen type-safe RPC client bound to `AppType` |
-| `lucide-react` | Crisp SVG iconography supplementing Astryx icons (never emoji) |
+| `react-icons` | SVG icon components used alongside Astryx icons (never emoji) |
 
 ---
 
@@ -169,12 +172,15 @@ vexel/
 
 | Command | Action |
 | :--- | :--- |
-| `bun run dev` | Runs `apps/api` (watch mode on `:8080`) and `apps/web` (Vite dev server with `/api` proxy on `:5173`) concurrently |
-| `bun run build` | Builds `packages/shared`, `apps/web` static bundle, and verifies `apps/api` |
+| `bun run dev:api` | Runs the API in Bun watch mode (default port `:8080`) |
+| `bun run dev:web` | Runs the Vite dev server (default port `:5173`) |
+| `bun run preview:web` | Previews the built web bundle |
+| `bun run build` | Typechecks `packages/shared`, then typechecks and builds the `apps/web` static bundle; it does not run a separate API typecheck |
 | `bun run typecheck` | Runs `tsc --noEmit` across all workspaces |
-| `bun run lint` | Runs `biome check .` across all workspaces |
-| `bun run format` | Runs `biome format --write .` |
-| `bun test` | Executes all unit and integration suites via `bun:test` |
+| `bun run lint` | Runs `biome check apps packages` |
+| `bun run lint:fix` | Runs Biome checks and applies fixes to `apps` and `packages` |
+| `bun run format` | Formats files under `apps` and `packages` |
+| `bun run test` | Runs tests under `packages/shared`, `apps/api`, and `apps/web` |
 
 ---
 

@@ -16,7 +16,7 @@
     "lint": "biome check apps packages",
     "lint:fix": "biome check --write apps packages",
     "format": "biome format --write apps packages",
-    "test": "bun test packages/shared apps/api"
+    "test": "bun test packages/shared apps/api apps/web"
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",

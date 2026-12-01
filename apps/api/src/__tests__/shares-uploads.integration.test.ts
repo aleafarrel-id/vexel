@@ -41,7 +41,7 @@ async function removeWithRetry(path: string, attempts = 10, delayMs = 150): Prom
         try {
           rmSync(`${path}/db/vexel.sqlite${ext}`, { force: true });
         } catch {
-          // ignore — sidecar may not exist
+          // ignore - sidecar may not exist
         }
       }
       rmSync(path, { recursive: true, force: true });
@@ -839,6 +839,7 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
       driverName: "s3",
       supportsPresignedUrls: true,
       ping: async () => true,
+      getDiskSpace: async () => null,
       putStream: (p) => s3Adapter.putStream(p),
       getStream: (p) => s3Adapter.getStream(p),
       stat: async () => ({ size: 999_999 }),

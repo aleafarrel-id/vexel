@@ -123,7 +123,7 @@ export interface ExpiredTrashedNodeRef {
 
 export interface NodeRepository {
   findByIdForOwner(ownerId: string, nodeId: string): Promise<NodeRow | null>;
-  /** Find a node by ID without ownership filter — used for ShareScope verification. */
+  /** Find a node by ID without ownership filter - used for ShareScope verification. */
   findById(nodeId: string): Promise<NodeRow | null>;
   findManyByIdsForOwner(ownerId: string, nodeIds: readonly string[]): Promise<NodeRow[]>;
   getBreadcrumbs(ownerId: string, folderPath: string): Promise<BreadcrumbItem[]>;

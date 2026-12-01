@@ -261,7 +261,7 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
     },
 
     async appendPart(id, partJson) {
-      // Native JSONB array append — zero text casting overhead
+      // Native JSONB array append - zero text casting overhead
       await db
         .update(uploadSessionsPg)
         .set({

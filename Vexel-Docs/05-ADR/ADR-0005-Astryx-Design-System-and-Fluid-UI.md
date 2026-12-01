@@ -17,7 +17,7 @@ related:
 # ADR-0005: Official Astryx Design System (`@astryxdesign/core`) & Anti-Slop Craft
 
 ## Status
-Accepted (Binding — Supersedes custom `packages/astryx-ui` scratch build)
+Accepted (Binding - Supersedes custom `packages/astryx-ui` scratch build)
 
 ## Context
 The initial draft specification envisioned hand-coding a custom `packages/astryx-ui` component library from scratch. Investigation confirmed that **Astryx** (`@astryxdesign/core` + `@astryxdesign/cli`) is an official, version-locked UI library and CLI engine installed in the environment, with its own template scaffolding, component contracts, and strict token discipline. Hand-rolling raw HTML/Tailwind components violates Astryx's design contract and produces inconsistent "AI-slop" interfaces.

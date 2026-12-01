@@ -1,7 +1,7 @@
 import { constants as fsConstants, mkdirSync } from "node:fs";
-import { access, stat as fsStat, mkdir, open, rename, rm, unlink } from "node:fs/promises";
+import { access, stat as fsStat, mkdir, open, rename, rm, statfs, unlink } from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
-import { StorageKeySchema, UUID_V7_REGEX } from "@vexel/shared";
+import { type DiskSpace, StorageKeySchema, UUID_V7_REGEX } from "@vexel/shared";
 import { AppError } from "../errors/app-error";
 import type {
   CompleteMultipartResult,
@@ -49,6 +49,23 @@ export class LocalDiskAdapter implements StorageAdapter {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  public async getDiskSpace(): Promise<DiskSpace | null> {
+    try {
+      const stats = await statfs(this.rootDir);
+      const blockSize = Number(stats.frsize || stats.bsize);
+      if (!Number.isFinite(blockSize) || blockSize <= 0) {
+        return null;
+      }
+      const totalBytes = Math.max(0, Math.round(Number(stats.blocks) * blockSize));
+      const freeBytes = Math.max(0, Math.round(Number(stats.bfree) * blockSize));
+      const availableBytes = Math.max(0, Math.round(Number(stats.bavail) * blockSize));
+      const usedBytes = Math.max(0, totalBytes - availableBytes);
+      return { totalBytes, availableBytes, freeBytes, usedBytes };
+    } catch {
+      return null;
     }
   }
 

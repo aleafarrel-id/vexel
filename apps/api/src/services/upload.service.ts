@@ -480,7 +480,7 @@ export class UploadService {
   }
 
   /**
-   * Abort a multipart upload — cleans up storage state and marks session ABORTED.
+   * Abort a multipart upload - cleans up storage state and marks session ABORTED.
    */
   async abortUpload(params: {
     uploadId: string;

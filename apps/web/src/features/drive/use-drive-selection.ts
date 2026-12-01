@@ -1,0 +1,163 @@
+import type { NodeDto } from "@vexel/shared";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+export interface DriveSelectionController {
+  readonly selectedIds: ReadonlySet<string>;
+  readonly selectedNodes: readonly NodeDto[];
+  readonly selectedCount: number;
+  readonly isAllSelected: boolean;
+  readonly isIndeterminate: boolean;
+  readonly isItemSelected: (id: string) => boolean;
+  readonly toggleItem: (id: string, options?: { readonly shiftKey?: boolean }) => void;
+  readonly setItemSelected: (id: string, selected: boolean) => void;
+  readonly setSelectedIds: (ids: Iterable<string>) => void;
+  readonly setAllSelected: (selected: boolean) => void;
+  readonly clearSelection: () => void;
+}
+
+/**
+ * Manages single, multi, and Shift-range row selection for the active Drive
+ * list, automatically pruning stale IDs on navigation/refresh and binding
+ * Escape (clear) and Ctrl/Cmd+A (select all) when no text input is focused.
+ */
+export function useDriveSelection(items: readonly NodeDto[]): DriveSelectionController {
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [anchorId, setAnchorId] = useState<string | null>(null);
+
+  const itemIds = useMemo(() => new Set(items.map((item) => item.id)), [items]);
+
+  // Prune selections that are no longer present after folder change or deletion.
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (itemIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [itemIds]);
+
+  const clearSelection = useCallback(() => {
+    setSelectedIds(new Set());
+    setAnchorId(null);
+  }, []);
+
+  const setItemSelected = useCallback((id: string, selected: boolean) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (selected) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
+    setAnchorId(id);
+  }, []);
+
+  const toggleItem = useCallback(
+    (id: string, options?: { readonly shiftKey?: boolean }) => {
+      if (options?.shiftKey && anchorId) {
+        const startIdx = items.findIndex((item) => item.id === anchorId);
+        const endIdx = items.findIndex((item) => item.id === id);
+        if (startIdx !== -1 && endIdx !== -1) {
+          const [from, to] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+          setSelectedIds((prev) => {
+            const next = new Set(prev);
+            for (let i = from; i <= to; i += 1) {
+              const target = items[i];
+              if (target) next.add(target.id);
+            }
+            return next;
+          });
+          return;
+        }
+      }
+
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) {
+          next.delete(id);
+        } else {
+          next.add(id);
+        }
+        return next;
+      });
+      setAnchorId(id);
+    },
+    [anchorId, items],
+  );
+
+  const setSelectedIdsDirect = useCallback((ids: Iterable<string>) => {
+    const next = new Set(ids);
+    setSelectedIds(next);
+    const first = next.values().next().value;
+    setAnchorId(first ?? null);
+  }, []);
+
+  const setAllSelected = useCallback(
+    (selected: boolean) => {
+      if (!selected) {
+        clearSelection();
+        return;
+      }
+      setSelectedIds(new Set(items.map((item) => item.id)));
+      setAnchorId(items[0]?.id ?? null);
+    },
+    [clearSelection, items],
+  );
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isEditable =
+        target instanceof HTMLInputElement ||
+        target instanceof HTMLTextAreaElement ||
+        target?.isContentEditable;
+      if (isEditable) return;
+
+      if (event.key === "Escape" && selectedIds.size > 0) {
+        event.preventDefault();
+        clearSelection();
+      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+        if (items.length === 0) return;
+        event.preventDefault();
+        setAllSelected(true);
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [clearSelection, items.length, selectedIds.size, setAllSelected]);
+
+  const selectedNodes = useMemo(
+    () => items.filter((item) => selectedIds.has(item.id)),
+    [items, selectedIds],
+  );
+
+  const selectedCount = selectedNodes.length;
+  const isAllSelected = items.length > 0 && selectedCount === items.length;
+  const isIndeterminate = selectedCount > 0 && selectedCount < items.length;
+
+  const isItemSelected = useCallback((id: string) => selectedIds.has(id), [selectedIds]);
+
+  return {
+    selectedIds,
+    selectedNodes,
+    selectedCount,
+    isAllSelected,
+    isIndeterminate,
+    isItemSelected,
+    toggleItem,
+    setItemSelected,
+    setSelectedIds: setSelectedIdsDirect,
+    setAllSelected,
+    clearSelection,
+  };
+}

@@ -1,16 +1,19 @@
 # Vexel
 
-**Vexel** is a fast, modern, self-hosted & cloud-ready file workspace combining homelab simplicity (**SQLite WAL + Sharded Local Disk**) with cloud scalability (**PostgreSQL + S3/R2 Direct Transfer**) and a desktop-class interface built on the **Astryx Design System** (`@astryxdesign/core`).
+**Vexel** is being built as a self-hosted & cloud-ready file workspace combining homelab simplicity (**SQLite WAL + Sharded Local Disk**) with cloud scalability (**PostgreSQL + S3/R2 Direct Transfer**) and a desktop-class interface designed with the **Astryx Design System** (`@astryxdesign/core`).
 
 ---
 
-## Key Capabilities
+## Current Implementation
 
-- **Zero-Config Homelab Deployment:** Single `oven/bun:1-slim` container (`amd64` & `arm64`, `< 250 MB` idle RAM) ready for CasaOS, ZimaOS, Umbrel, and TrueNAS Scale with an n8n-style First-Run Setup Wizard.
-- **Pluggable Persistence & Storage:** Switch between **SQLite (WAL) / PostgreSQL** and **Local Sharded Blobs / Cloudflare R2 / AWS S3 / Supabase Storage / MinIO** purely via environment variables.
-- **Desktop-Grade File Workspace:** Virtualized 60 FPS Grid & List views, marquee selection, OS folder drag-and-drop, resumable 5 MiB chunked uploads, and HTTP `Range` media streaming.
-- **Capability-Based Public Sharing:** Google Drive-style `/s/:token` folder & file sharing (`VIEWER` / `EDITOR`) with password protection, expiry, download caps, and strict subtree ancestry confinement.
-- **End-to-End Type Safety:** Strict TypeScript across Bun Workspaces, Zod boundary validation, Drizzle ORM repositories, and Hono RPC (`hc<AppType>`).
+- **Backend:** First-run setup, account/session flows, file and folder operations, streaming downloads, resumable uploads, public shares, administration endpoints, thumbnails, and housekeeping are implemented in the API.
+- **Persistence:** SQLite WAL and PostgreSQL metadata repositories are available, alongside local-disk and S3-compatible storage adapters.
+- **Frontend foundation:** Setup, login, registration, password reset, theme controls, and a basic authenticated drive shell are implemented with React and Astryx.
+- **Frontend still in progress:** The drive shell does not yet provide file listing or working file/folder actions. The virtualized workspace, upload queue, previews, public-share pages, and admin UI remain planned work.
+- **Verification:** Current implementation and remaining acceptance gates are tracked in [`Vexel-Docs/04-Explanation/Implementation-Roadmap.md`](Vexel-Docs/04-Explanation/Implementation-Roadmap.md). Docker configuration exists, but deployment and resource targets are not claimed as verified here.
+- **End-to-end type safety:** Strict TypeScript, shared Zod contracts, Drizzle repositories, and Hono RPC (`hc<AppType>`) are in use.
+
+The long-term product vision and binding target contracts are described in [`Vexel-Docs/ARCHITECTURE.md`](Vexel-Docs/ARCHITECTURE.md); they are not a claim that every target UI or deployment feature is already delivered.
 
 ---
 

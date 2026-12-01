@@ -30,5 +30,5 @@ Homelab appliances (CasaOS, ZimaOS, Umbrel) strongly favor single-container apps
 4. **End-to-End Hono RPC:** Every Hono route chains method handlers (`const route = new Hono().get(...).post(...)`) and uses `@hono/zod-validator` so `export type AppType = typeof app` provides 100% compile-time RPC inference to `apps/web` via `hc<AppType>`.
 
 ## Consequences
-- **Positive:** `< 200 MB` container image, `< 250 MB` idle RSS, zero Nginx sidecar required, same-origin cookies in production, and instant TypeScript errors in `apps/web` whenever an API contract changes.
+- **Target outcomes (not yet verified):** `< 200 MB` container image and `< 250 MB` idle RSS. The single-container topology also avoids a required Nginx sidecar and provides same-origin cookies in production; Hono RPC surfaces API contract type errors in `apps/web`.
 - **Trade-off:** Hono routes must use chained method declarations (`new Hono().get(...).post(...)`) rather than imperative standalone statements (`app.get(...); app.post(...)`) so TypeScript preserves full `AppType` route inference.

@@ -4,7 +4,7 @@ description: Consolidated Single Source of Truth (SSOT) architecture blueprint, 
 type: architecture
 quadrant: reference
 status: active
-updated: 2026-11-28
+updated: 2026-12-01
 tags:
   - vexel/ssot
   - vexel/architecture
@@ -21,9 +21,12 @@ related:
 # Vexel: Master Architecture & Technical Specification
 
 > [!abstract] Single Source of Truth (SSOT)
-> This document is the consolidated master specification for **Vexel** — a lightweight, self-hosted & cloud-ready file workspace delivering a flagship **Microsoft OneDrive / Google Drive** experience powered by the **Astryx Design System** (`@astryxdesign/core`).
+> This document is the consolidated master specification for **Vexel** - a lightweight, self-hosted & cloud-ready file workspace designed to deliver a flagship **Microsoft OneDrive / Google Drive** experience powered by the **Astryx Design System** (`@astryxdesign/core`).
 >
 > **Target Audience:** Software Engineers & Autonomous AI Coding Agents. Every architectural seam, database rule, security invariant, and execution phase linked below is **binding**. Navigate the modular Diátaxis vault starting from [[00-Home]].
+
+> [!note] Target Architecture vs. Current Delivery
+> This blueprint describes Vexel's target architecture and binding contracts; it is not a feature-completion checklist. The API is ahead of the frontend: the current web app has setup/authentication pages and a basic drive shell, while file browsing/actions, upload UI, previews, share pages, and admin UI remain in progress. See [[Implementation-Roadmap]] for implementation and verification status.
 
 ---
 
@@ -37,7 +40,7 @@ Vexel eliminates the compromise between heavy monolithic cloud suites (Nextcloud
    - **Database Seam:** `apps/api/src/db/repositories/*.repo.ts` isolating SQLite & PostgreSQL (`db.select()` builders only; see [[ADR-0001-Dual-Dialect-Database-Seam]] & [[Database-Schema-and-Repositories]]).
    - **Storage Seam:** `StorageAdapter` (`LocalDiskAdapter` + `S3CompatibleAdapter`) operating strictly on `ReadableStream` chunks and UUIDv7 managed blobs (see [[ADR-0002-Managed-Blob-Storage-and-Materialized-Path]] & [[Storage-Adapter-Specification]]).
    - **RPC Contract Seam:** Chained Hono routes + `@hono/zod-validator` exporting `AppType` to `hc<AppType>` in `apps/web` (see [[ADR-0003-Single-Container-Bun-Hono-RPC]] & [[REST-API-and-RPC-Contract]]).
-   - **UI Design Seam:** Official `@astryxdesign/core` + `@astryxdesign/cli` (`0.7.17` exact pin) paired with virtualized 60 FPS views, fluid interruptible motion, and professional English copy (see [[ADR-0005-Astryx-Design-System-and-Fluid-UI]] & [[UI-UX-and-Astryx-Design-System]]).
+   - **UI Design Seam:** Official `@astryxdesign/core` + `@astryxdesign/cli` (`0.7.17` exact pin), with virtualized 60 FPS views and fluid interruptible motion as target UI requirements (see [[ADR-0005-Astryx-Design-System-and-Fluid-UI]] & [[UI-UX-and-Astryx-Design-System]]).
 
 ---
 
@@ -52,7 +55,7 @@ Vexel eliminates the compromise between heavy monolithic cloud suites (Nextcloud
 | **REST Endpoints & Error Codes** | [[REST-API-and-RPC-Contract]] | [[ADR-0003-Single-Container-Bun-Hono-RPC]] |
 | **Auth, CSRF, Anti-IDOR & Anti-XSS** | [[Security-and-Access-Control]] | [[ADR-0004-Capability-Share-Links-and-Session-Auth]], [[Security-Audit-and-Verification]] |
 | **Astryx UI, State & Virtualization** | [[UI-UX-and-Astryx-Design-System]] | [[ADR-0005-Astryx-Design-System-and-Fluid-UI]] |
-| **Sequential Execution Plan** | [[Implementation-Roadmap]] | Phases 0 -> 1 -> 2 -> 3 -> 4 |
+| **Sequential Execution Plan** | [[Implementation-Roadmap]] | Phases 0 -> 1 -> 2 -> 3 -> 4 -> 5 |
 
 ---
 

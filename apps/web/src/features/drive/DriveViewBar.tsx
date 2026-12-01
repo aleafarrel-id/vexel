@@ -1,0 +1,70 @@
+import { Button } from "@astryxdesign/core/Button";
+import { Icon } from "@astryxdesign/core/Icon";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { HStack } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { ListIcon, RetryIcon, TilesIcon } from "../../lib/icons";
+import type { DriveViewMode } from "../../stores/view.store";
+
+export interface DriveViewBarProps {
+  readonly viewMode: DriveViewMode;
+  readonly onViewModeChange: (mode: DriveViewMode) => void;
+  readonly itemCount: number;
+  readonly isRefreshing: boolean;
+  readonly onRefresh: () => void;
+}
+
+/**
+ * Occupies the command bar slot when no items are selected, providing a compact
+ * view-mode selector and a separate Refresh button.
+ */
+export function DriveViewBar({
+  viewMode,
+  onViewModeChange,
+  itemCount,
+  isRefreshing,
+  onRefresh,
+}: DriveViewBarProps) {
+  return (
+    <HStack data-vexel-view-bar="" hAlign="between" vAlign="center" paddingInline={1} width="100%">
+      <Text type="supporting" hasTabularNumbers>
+        {itemCount === 0 ? "" : itemCount === 1 ? "1 item" : `${itemCount} items`}
+      </Text>
+
+      <HStack vAlign="center" gap={1.5}>
+        <SegmentedControl
+          label="View mode"
+          size="sm"
+          value={viewMode}
+          onChange={(value) => {
+            if (value === "list" || value === "tiles") onViewModeChange(value);
+          }}
+        >
+          <SegmentedControlItem
+            value="list"
+            label="List view"
+            isLabelHidden
+            icon={<Icon icon={ListIcon} size="sm" />}
+          />
+          <SegmentedControlItem
+            value="tiles"
+            label="Grid view"
+            isLabelHidden
+            icon={<Icon icon={TilesIcon} size="sm" />}
+          />
+        </SegmentedControl>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          isIconOnly
+          label="Refresh"
+          tooltip="Refresh"
+          isLoading={isRefreshing}
+          icon={<Icon icon={RetryIcon} size="sm" color="secondary" />}
+          onClick={onRefresh}
+        />
+      </HStack>
+    </HStack>
+  );
+}

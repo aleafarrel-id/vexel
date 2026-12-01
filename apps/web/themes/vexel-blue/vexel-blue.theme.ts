@@ -7,4 +7,12 @@ import {vexelBlueSettings} from './vexel-blue.settings';
 export const vexelBlueTheme = defineTheme({
   extends: vexelBlueSettings,
   name: 'vexel-blue',
+  components: {
+    dialog: {
+      base: {
+        backgroundColor: 'var(--color-background-surface)',
+        backdropFilter: 'none',
+      },
+    },
+  },
 });

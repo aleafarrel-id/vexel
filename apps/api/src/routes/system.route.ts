@@ -4,6 +4,7 @@ import { type Context, Hono } from "hono";
 import { deleteCookie, setCookie } from "hono/cookie";
 import { type AppEnv, resolveCookieSecure } from "../config/env";
 import type { DatabaseContext } from "../db";
+import { createRequireAuth } from "../middleware/auth.middleware";
 import {
   type SlidingWindowRateLimiter,
   createRateLimitMiddleware,
@@ -58,6 +59,8 @@ export interface SystemRouteDeps {
 }
 
 export function createSystemRoutes(deps: SystemRouteDeps) {
+  const requireAuth = createRequireAuth(deps.db.repos);
+
   const setupRateLimit = createRateLimitMiddleware({
     limiter: deps.rateLimiter,
     env: deps.env,
@@ -84,6 +87,19 @@ export function createSystemRoutes(deps: SystemRouteDeps) {
     .get("/system/status", async (c) => {
       const status = await deps.authService.getSystemStatus();
       return c.json(status, 200);
+    })
+    .get("/system/storage", requireAuth, async (c) => {
+      const user = c.get("user");
+      // Only expose host volume capacity to admins or accounts with unlimited quota.
+      const canInspectHostDisk = user.role === "ADMIN" || user.storageQuota < 0;
+      const disk = canInspectHostDisk ? await deps.storage.getDiskSpace() : null;
+      return c.json(
+        {
+          driver: deps.storage.driverName,
+          disk,
+        },
+        200,
+      );
     })
     .post("/setup", setupRateLimit, zValidator("json", SetupRequestSchema, zodHook), async (c) => {
       const input = c.req.valid("json");

@@ -4,7 +4,7 @@ description: Stream-based StorageAdapter interface, LocalDisk 2-level sharding, 
 type: reference
 quadrant: reference
 status: active
-updated: 2026-11-28
+updated: 2026-12-01
 tags:
   - vexel/reference
   - vexel/storage
@@ -55,18 +55,31 @@ export interface CompleteMultipartResult {
   readonly checksumSha256?: string;
 }
 
+export interface PutStreamResult {
+  readonly size: number;
+  readonly checksumSha256: string;
+}
+
+export interface DiskSpace {
+  readonly totalBytes: number;
+  readonly availableBytes: number;
+  readonly freeBytes: number;
+  readonly usedBytes: number;
+}
+
 export interface StorageAdapter {
   readonly driverName: "local" | "s3";
   readonly supportsPresignedUrls: boolean;
 
   ping(): Promise<boolean>;
+  getDiskSpace(): Promise<DiskSpace | null>;
 
   putStream(params: {
     key: string;
     stream: ReadableStream<Uint8Array>;
     contentLength?: number;
     mimeType?: string;
-  }): Promise<void>;
+  }): Promise<PutStreamResult>;
 
   getStream(params: {
     key: string;
@@ -125,9 +138,9 @@ export interface StorageAdapter {
    - Reject any `key` containing `..`, `\`, null bytes, or anything outside `^(blobs|thumbs)/[a-zA-Z0-9._-]+$`.
    - Resolve absolute path and verify `resolvedPath.startsWith(resolvedDataDir + path.sep)` as defense-in-depth against path traversal.
 2. **Two-Level Sharded Blob Layout:**
-   - For `blobs/<id>`, extract `<id>` (e.g., `01937a8c-...` or hex hash) and map physical path to:
-     `<DATA_DIR>/blobs/<id.slice(-4, -2)>/<id.slice(-2)>/<id>`
-     *(Note: slicing the trailing random bits of UUIDv7 rather than the leading timestamp prefix guarantees uniform distribution across all 256×256 shard directories even when thousands of files are uploaded in the same millisecond!)*
+   - For `blobs/<id>`, extract `<id>` (e.g., `01937a8c-...` or hex hash), strip non-alphanumeric characters for shard calculation, lowercase and left-pad the result to four characters, then use its final four characters:
+     `<DATA_DIR>/blobs/<id[-4..-2]>/<id[-2..]>/<id>`
+     *(UUIDv7's trailing characters contain random bits, avoiding concentration in the same shard for IDs generated close together.)*
    - For `thumbs/<id>.webp`, shard similarly under `<DATA_DIR>/thumbs/<id.slice(-4, -2)>/<id.slice(-2)>/<id>.webp`.
 3. **Atomic Multipart Assembly:**
    - Store incoming parts at `<DATA_DIR>/tmp/uploads/<providerUploadId>/part_<00001>`.
@@ -144,7 +157,7 @@ export interface StorageAdapter {
    | Provider | `S3_ENDPOINT` | `S3_REGION` | `S3_FORCE_PATH_STYLE` |
    | :--- | :--- | :--- | :--- |
    | **Cloudflare R2** | `https://<account_id>.r2.cloudflarestorage.com` | `auto` | `false` |
-   | **AWS S3** | *(empty — SDK default)* | e.g. `ap-southeast-1` | `false` |
+   | **AWS S3** | *(empty - SDK default)* | e.g. `ap-southeast-1` | `false` |
    | **Supabase Storage** | `https://<project_ref>.supabase.co/storage/v1/s3` | `<project_region>` | `true` |
    | **MinIO** | `http://minio:9000` | `us-east-1` | `true` |
 
@@ -154,7 +167,12 @@ export interface StorageAdapter {
 3. **Post-Completion Actual Size Verification (Anti-Quota-Bypass):**
    - When `S3_DIRECT_TRANSFER=true`, clients upload directly to presigned part URLs without streaming bytes through Hono.
    - Immediately after `CompleteMultipartUploadCommand`, `S3CompatibleAdapter.completeMultipartUpload` **must** execute `HeadObjectCommand` (`stat(key)`) and return the **actual S3 `ContentLength`** as `size`.
-   - `UploadService` compares actual `size` against the user's remaining quota and `maxFileSizeBytes`. If the client uploaded more bytes than declared/allowed, `UploadService` immediately deletes the S3 object and rejects with `QUOTA_EXCEEDED` or `FILE_TOO_LARGE`.
+   - `UploadService` uses actual `size` for the configured maximum-file-size check and the atomic quota update. If either check fails, it deletes the completed S3 object and rejects with `FILE_TOO_LARGE` or `QUOTA_EXCEEDED`.
+   - `totalSize` is a client declaration used for init-time checks and multipart part-count calculation. Completion does **not** currently require the measured size to equal `totalSize`; if initialization passes and the actual size is within the configured maximum and remaining quota, a different actual size may be accepted and is the size recorded.
+   - The init-time quota check is only a preflight; it does not reserve quota for active sessions. The conditional quota update at completion is authoritative, so concurrent sessions cannot over-commit the user's recorded quota, but a direct upload may consume provider storage and transfer before being rejected.
+   - Direct presigned `UploadPart` URLs do not currently include a signed `ContentLength`. Do not rely on signing a part length as a provider-independent control: verify signature and mismatch-rejection behavior against each configured provider before depending on it. `HeadObject` plus the completion-time size and quota checks remain authoritative.
+   - S3-compatible APIs do not expose a portable bucket-capacity or free-space measurement. A global `used + pending <= capacity` gate is only possible when an explicit operator/provider capacity limit is configured; do not infer one from generic S3 health checks.
+   - Abandoned multipart parts may remain until the expired session is handled by hourly housekeeping (the default session lifetime is 24 hours). Provider lifecycle rules for incomplete multipart uploads can provide additional cleanup where supported.
 
 4. **Safe Content-Disposition on Presigned Downloads:**
    - When generating presigned GET URLs (`GetObjectCommand`), explicitly set `ResponseContentDisposition` (`inline; filename="..."` ONLY if `mimeType` is in `SAFE_INLINE_MIME_TYPES`, otherwise force `attachment; filename="..."`) and `ResponseContentType` so even direct bucket downloads cannot trigger stored XSS.
@@ -165,3 +183,8 @@ export interface StorageAdapter {
    - **`S3_KEY_PREFIX`:** Optional prefix prepended to all validated logical keys (`blobs/...`, `thumbs/...`) to safely share one bucket across environments or tenants.
    - **`requestChecksumCalculation: "WHEN_REQUIRED"` & `responseChecksumValidation: "WHEN_REQUIRED"`:** Prevents AWS SDK v3 default CRC32 checksum headers from breaking Cloudflare R2, MinIO, Supabase Storage, and Backblaze B2 presigned uploads.
    - **Health Readiness (`ping()`):** `LocalDiskAdapter.ping()` verifies read/write access on `DATA_DIR`; `S3CompatibleAdapter.ping()` runs `HeadBucketCommand` and surfaces connectivity status on `GET /api/health`.
+
+6. **Thumbnail Processing with S3 Storage:**
+   - Direct transfer bypasses the API only for the browser's upload bytes. `ThumbnailService` still reads eligible source images through `StorageAdapter.getStream()` and processes them in-process with `sharp`.
+   - Thumbnail generation is bounded by the 50 MiB source limit, 100-megapixel input limit, and configured worker concurrency (default `2`). In S3 mode, this still uses server network, memory, and CPU after upload. Video thumbnails are not currently generated.
+   - Client-side and provider-edge thumbnail transformations are not implemented. Do not describe S3 direct transfer as eliminating server-side thumbnail work.

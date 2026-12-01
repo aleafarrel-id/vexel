@@ -54,6 +54,40 @@
       "source": "property",
       "on": "pagination-item",
       "state": "selected"
+    },
+    {
+      "thing": "--color-overlay",
+      "value": "#00000099",
+      "source": "token",
+      "mode": "dark"
+    },
+    {
+      "thing": "background-color",
+      "value": "var(--color-background-surface)",
+      "source": "property",
+      "on": "card",
+      "when": "variant:muted"
+    },
+    {
+      "thing": "backdrop-filter",
+      "value": "none",
+      "source": "property",
+      "on": "card",
+      "when": "variant:muted"
+    },
+    {
+      "thing": "border",
+      "value": "var(--border-width) solid var(--color-border)",
+      "source": "property",
+      "on": "card",
+      "when": "variant:muted"
+    },
+    {
+      "thing": "box-shadow",
+      "value": "none",
+      "source": "property",
+      "on": "card",
+      "when": "variant:muted"
     }
   ],
   "lifted": [],

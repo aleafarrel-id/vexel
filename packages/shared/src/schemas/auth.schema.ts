@@ -75,3 +75,17 @@ export const SystemStatusSchema = z.object({
   maxUploadSizeBytes: z.number(),
 });
 export type SystemStatus = z.infer<typeof SystemStatusSchema>;
+
+export const DiskSpaceSchema = z.object({
+  totalBytes: z.number().int().nonnegative(),
+  availableBytes: z.number().int().nonnegative(),
+  freeBytes: z.number().int().nonnegative(),
+  usedBytes: z.number().int().nonnegative(),
+});
+export type DiskSpace = z.infer<typeof DiskSpaceSchema>;
+
+export const SystemStorageStatusSchema = z.object({
+  driver: z.enum(["local", "s3"]),
+  disk: DiskSpaceSchema.nullable(),
+});
+export type SystemStorageStatus = z.infer<typeof SystemStorageStatusSchema>;

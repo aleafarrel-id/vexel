@@ -1,10 +1,10 @@
 ---
 title: Vision & Architecture Overview
-description: Understanding why Vexel exists, its 5 core engineering principles, target deployment matrix, and deep module design.
+description: Understanding why Vexel exists, its six core engineering principles, target deployment matrix, and deep module design.
 type: explanation
 quadrant: explanation
 status: active
-updated: 2026-11-28
+updated: 2026-12-01
 tags:
   - vexel/explanation
   - vexel/architecture
@@ -20,28 +20,31 @@ related:
 
 # Vision & Architecture Overview
 
+> [!note] Product Target
+> This document describes the intended product and deployment characteristics. It is not a checklist of features already delivered. The backend is ahead of the frontend; consult [[Implementation-Roadmap]] for current implementation and verification status.
+
 ## 1. The Problem Space
 
 Today's self-hosted file storage ecosystem suffers from a stark dichotomy:
 
-1. **Bloated Monoliths** *(e.g., Nextcloud, OwnCloud)* — High memory footprint, slow PHP/legacy request lifecycles, complex multi-container setups, and sprawling groupware features most users never asked for.
-2. **Lightweight Utility Panels** *(e.g., FileBrowser, Alist)* — Fast and low-memory, but visually dated; they feel like sysadmin directory listings rather than a modern, fluid personal or team cloud workspace.
+1. **Bloated Monoliths** *(e.g., Nextcloud, OwnCloud)* - High memory footprint, slow PHP/legacy request lifecycles, complex multi-container setups, and sprawling groupware features most users never asked for.
+2. **Lightweight Utility Panels** *(e.g., FileBrowser, Alist)* - Fast and low-memory, but visually dated; they feel like sysadmin directory listings rather than a modern, fluid personal or team cloud workspace.
 
-**Vexel** bridges this gap:
+**Vexel** is designed to bridge this gap:
 - Runs effortlessly on a **\$150 Intel N100 Mini PC or Raspberry Pi 5** (CasaOS / ZimaOS) in under **250 MB idle RAM** with zero external containers.
-- Scales horizontally into a **Cloud SaaS deployment** backed by **PostgreSQL (Supabase/Neon)** and **S3-Compatible Object Storage (Cloudflare R2 / AWS S3 / Supabase Storage / MinIO)** with direct browser-to-bucket presigned transfers — **without changing a single line of source code**.
-- Delivers a flagship **Microsoft OneDrive / Google Drive-caliber UX** built on the **Astryx Design System**, featuring 60 FPS virtualized grids, marquee selection, drag-and-drop folder trees, resumable chunked uploads, HTTP `Range` media streaming, and capability-based folder sharing.
+- Scales horizontally into a **Cloud SaaS deployment** backed by **PostgreSQL (Supabase/Neon)** and **S3-Compatible Object Storage (Cloudflare R2 / AWS S3 / Supabase Storage / MinIO)** with direct browser-to-bucket presigned transfers - **without changing a single line of source code**.
+- Targets a flagship **Microsoft OneDrive / Google Drive-caliber UX** built on the **Astryx Design System**, featuring virtualized grids, marquee selection, drag-and-drop folder trees, resumable chunked uploads, HTTP `Range` media streaming, and capability-based folder sharing.
 
 ---
 
-## 2. Five Non-Negotiable Engineering Principles
+## 2. Six Non-Negotiable Engineering Principles
 
 1. **Zero-Config Homelab Default:** Running `docker compose up` with zero manual configuration boots immediately with **SQLite (WAL mode)** + **Local Sharded Blob Disk**, auto-generates persistent secrets, runs schema migrations on startup, and launches an **n8n-style First-Run Setup Wizard**.
 2. **Pluggable Deep Seams (Database & Storage):** Business services never know whether metadata lives in SQLite or PostgreSQL, nor whether blobs live on local NVMe or Cloudflare R2. Both seams have **two real production implementations**, making them genuine high-leverage interfaces rather than speculative abstractions.
 3. **Single-Container Deployment:** The React + Vite SPA compiles into static assets served directly by the Bun + Hono server on the same port (`8080`), eliminating CORS friction and optionalizing Nginx in homelab setups.
 4. **End-to-End Type Safety:** One language (**TypeScript strict mode**) across the entire monorepo, validated at every boundary with **Zod** and wired from backend to frontend through **Hono RPC (`hc<AppType>`)**.
 5. **Security-by-Default:** Strict per-user data isolation, ancestry-verified public share scopes (anti-IDOR), strict `Origin` verification on cookie mutations, safe MIME disposition rules (anti-XSS), S3 post-upload actual size verification, and atomic SQL quota enforcement.
-6. **Advanced Engineering Under the Hood, Effortless Simplicity for the User:** Every complex mechanism (UUIDv7 sharding, resumable 5 MiB chunk slicing, presigned S3 negotiation, optimistic cache rollback, Materialized Path rewrites) stays 100% invisible to end users. The client UI feels calm, intuitive, and consumer-simple — zero sysadmin jargon, progressive disclosure, and one obvious primary action per view.
+6. **Advanced Engineering Under the Hood, Effortless Simplicity for the User:** Every complex mechanism (UUIDv7 sharding, resumable 5 MiB chunk slicing, presigned S3 negotiation, optimistic cache rollback, Materialized Path rewrites) stays 100% invisible to end users. The client UI feels calm, intuitive, and consumer-simple - zero sysadmin jargon, progressive disclosure, and one obvious primary action per view.
 
 ---
 

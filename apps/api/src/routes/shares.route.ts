@@ -93,7 +93,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
   // Public capability endpoints: /api/s/:token  (no session required)
   // ---------------------------------------------------------------------------
   const publicRoutes = new Hono<HonoAppBindings>()
-    // GET /api/s/:token/info — public metadata
+    // GET /api/s/:token/info - public metadata
     .get("/:token/info", zValidator("param", TokenParamSchema, zodHook), async (c) => {
       const { token } = c.req.valid("param");
       const info = await shareService.getPublicInfo(token, (shareId) =>
@@ -101,7 +101,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
       );
       return c.json({ info }, 200);
     })
-    // POST /api/s/:token/unlock — rate-limited (5 / 5m / IP+token) password verification
+    // POST /api/s/:token/unlock - rate-limited (5 / 5m / IP+token) password verification
     .post(
       "/:token/unlock",
       unlockRateLimit,
@@ -132,7 +132,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         return c.json({ success: true as const }, 200);
       },
     )
-    // GET /api/s/:token/nodes — list children within ShareScope
+    // GET /api/s/:token/nodes - list children within ShareScope
     .get(
       "/:token/nodes",
       zValidator("param", TokenParamSchema, zodHook),
@@ -149,7 +149,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         return c.json(result, 200);
       },
     )
-    // GET /api/s/:token/nodes/:nodeId/content — stream or presign file within ShareScope
+    // GET /api/s/:token/nodes/:nodeId/content - stream or presign file within ShareScope
     .get(
       "/:token/nodes/:nodeId/content",
       zValidator("param", TokenNodeParamSchema, zodHook),
@@ -207,7 +207,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         });
       },
     )
-    // POST /api/s/:token/archive — stream ZIP archive of shared folder or selected descendants
+    // POST /api/s/:token/archive - stream ZIP archive of shared folder or selected descendants
     .post(
       "/:token/archive",
       zValidator("param", TokenParamSchema, zodHook),
@@ -243,7 +243,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         });
       },
     )
-    // POST /api/s/:token/folder — create subfolder (EDITOR only)
+    // POST /api/s/:token/folder - create subfolder (EDITOR only)
     .post(
       "/:token/folder",
       zValidator("param", TokenParamSchema, zodHook),
@@ -260,7 +260,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         return c.json({ node }, 201);
       },
     )
-    // PATCH /api/s/:token/nodes/:nodeId/rename — rename descendant (EDITOR only, not root)
+    // PATCH /api/s/:token/nodes/:nodeId/rename - rename descendant (EDITOR only, not root)
     .patch(
       "/:token/nodes/:nodeId/rename",
       zValidator("param", TokenNodeParamSchema, zodHook),
@@ -277,7 +277,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         return c.json({ node }, 200);
       },
     )
-    // DELETE /api/s/:token/nodes/:nodeId — soft-delete descendant (EDITOR only, not root)
+    // DELETE /api/s/:token/nodes/:nodeId - soft-delete descendant (EDITOR only, not root)
     .delete(
       "/:token/nodes/:nodeId",
       zValidator("param", TokenNodeParamSchema, zodHook),

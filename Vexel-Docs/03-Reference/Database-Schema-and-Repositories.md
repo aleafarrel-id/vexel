@@ -101,15 +101,15 @@ Unified file and folder hierarchy table.
 | `updated_at` | `INTEGER` | `timestamptz` | `NOT NULL` |
 
 **Required Indexes on `nodes`:**
-- `idx_nodes_owner_parent_deleted` on `(owner_id, parent_id, deleted_at)` — Primary folder listing query.
-- `idx_nodes_owner_path` on `(owner_id, path)` — Subtree ancestry check, bulk subtree move, and recursive permanent delete.
-- `idx_nodes_owner_path_pattern` *(PostgreSQL only)* on `(owner_id, path text_pattern_ops)` — Ensures UTF-8 PostgreSQL databases use B-tree index range scans for `LIKE '/<ancestor>/%'` prefix queries instead of falling back to sequential scans.
-- `idx_nodes_owner_name` on `(owner_id, name)` — User-scoped search.
-- `idx_nodes_owner_starred` *(Partial index: `WHERE is_starred = true/1 AND deleted_at IS NULL`)* on `(owner_id, updated_at)` — Compact Starred view queries without indexing non-starred rows.
-- `idx_nodes_deleted_at` *(Partial index: `WHERE deleted_at IS NOT NULL`)* on `(deleted_at)` — Compact Trash listing and hourly retention purge.
+- `idx_nodes_owner_parent_deleted` on `(owner_id, parent_id, deleted_at)` - Primary folder listing query.
+- `idx_nodes_owner_path` on `(owner_id, path)` - Subtree ancestry check, bulk subtree move, and recursive permanent delete.
+- `idx_nodes_owner_path_pattern` *(PostgreSQL only)* on `(owner_id, path text_pattern_ops)` - Ensures UTF-8 PostgreSQL databases use B-tree index range scans for `LIKE '/<ancestor>/%'` prefix queries instead of falling back to sequential scans.
+- `idx_nodes_owner_name` on `(owner_id, name)` - User-scoped search.
+- `idx_nodes_owner_starred` *(Partial index: `WHERE is_starred = true/1 AND deleted_at IS NULL`)* on `(owner_id, updated_at)` - Compact Starred view queries without indexing non-starred rows.
+- `idx_nodes_deleted_at` *(Partial index: `WHERE deleted_at IS NOT NULL`)* on `(deleted_at)` - Compact Trash listing and hourly retention purge.
 
 **Partial Index on `upload_sessions`:**
-- `idx_upload_sessions_active_expires` *(Partial index: `WHERE status = 'ACTIVE'`)* on `(expires_at)` — Fast stale-upload garbage collection without scanning completed/aborted history.
+- `idx_upload_sessions_active_expires` *(Partial index: `WHERE status = 'ACTIVE'`)* on `(expires_at)` - Fast stale-upload garbage collection without scanning completed/aborted history.
 
 > [!tip] Materialized Path Invariants
 > - Root-level node `R` has `parent_id = NULL` and `path = '/<R.id>/'`.
@@ -216,7 +216,7 @@ On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listene
    - `setup_completed`: `false`
 
 > [!tip] In-Process Dual-Dialect Contract Tests
-> `apps/api/src/db/repositories/__tests__/repositories.repo.test.ts`, `shares-uploads.repo.test.ts`, and `admin-housekeeping.repo.test.ts` run identical repository contract suites (`describe.each(["sqlite", "postgres"])`) against both native `Bun.sqlite` and an in-process PostgreSQL engine (`@electric-sql/pglite`) using our real `migrations/pg/*.sql` files — proving SQL parity (including JSON array append `json_insert` vs `jsonb ||`, atomic `max_downloads` caps, SQL admin aggregates, escaped LIKE search, transactional session revocation on suspend, partial-index expired Trash queries, and transactional `insertFileNodeWithQuota`) on every `bun test` invocation without requiring a running Docker daemon.
+> `apps/api/src/db/repositories/__tests__/repositories.repo.test.ts`, `shares-uploads.repo.test.ts`, and `admin-housekeeping.repo.test.ts` run identical repository contract suites (`describe.each(["sqlite", "postgres"])`) against both native `Bun.sqlite` and an in-process PostgreSQL engine (`@electric-sql/pglite`) using our real `migrations/pg/*.sql` files - proving SQL parity (including JSON array append `json_insert` vs `jsonb ||`, atomic `max_downloads` caps, SQL admin aggregates, escaped LIKE search, transactional session revocation on suspend, partial-index expired Trash queries, and transactional `insertFileNodeWithQuota`) on every `bun test` invocation without requiring a running Docker daemon.
 
 ---
 
@@ -225,10 +225,10 @@ On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listene
 - **`UserRepository` (`user.repo.ts`):**
   - `countActiveAdmins()`, `getAdminStats()` (single SQL aggregate), `listUsers({ search, limit, offset })` (escaped LIKE), `updateUserAdmin()` (atomic transaction that revokes all user sessions when `isActive: false`), `updateProfileName()`, and `updatePasswordAndRevokeOtherSessions()` (keeps active session while purging other device tokens).
 - **`NodeRepository` (`node.repo.ts`):**
-  - `findById(nodeId)` *(unscoped)* — Used exclusively by `ShareService` and guest `UploadService` flows immediately followed by `assertNodeWithinShareScope()`. All private `/api/nodes/*` flows continue using `findByIdForOwner(ownerId, nodeId)`.
-  - `listChildrenForShare(ownerId, parentId)` — Returns active (`deleted_at IS NULL`) direct children ordered deterministically (folders first, case-insensitive name, ID tie-break).
-  - `insertFileNodeWithQuota(input)` — Used by `UploadService.completeUpload()` to atomically verify sibling conflict, increment `users.storage_used` conditionally against `storage_quota`, and insert the `FILE` node in one transaction.
-  - `permanentlyDeleteAllTrashed(ownerId)` — Atomically removes all trashed items for `ownerId`, returns blob/thumbnail keys to delete from storage, and refunds `users.storage_used`.
+  - `findById(nodeId)` *(unscoped)* - Used exclusively by `ShareService` and guest `UploadService` flows immediately followed by `assertNodeWithinShareScope()`. All private `/api/nodes/*` flows continue using `findByIdForOwner(ownerId, nodeId)`.
+  - `listChildrenForShare(ownerId, parentId)` - Returns active (`deleted_at IS NULL`) direct children ordered deterministically (folders first, case-insensitive name, ID tie-break).
+  - `insertFileNodeWithQuota(input)` - Used by `UploadService.completeUpload()` to atomically verify sibling conflict, increment `users.storage_used` conditionally against `storage_quota`, and insert the `FILE` node in one transaction.
+  - `permanentlyDeleteAllTrashed(ownerId)` - Atomically removes all trashed items for `ownerId`, returns blob/thumbnail keys to delete from storage, and refunds `users.storage_used`.
   - `getAdminNodeStats()`, `updateThumbnailState()` (active-only update for `ThumbnailService`), and `listExpiredTrashedRoots(cutoffMs)` (leveraging partial index `idx_nodes_deleted_at` for hourly `HousekeepingJob`).
 - **`InviteRepository` (`invite.repo.ts`):**
   - `listByType(type)` and `deleteById(id)` supporting `/api/admin/invites`.

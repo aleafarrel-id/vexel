@@ -4,7 +4,7 @@ description: How-to guide for single-container deployment on homelab NAS applian
 type: how-to
 quadrant: how-to
 status: active
-updated: 2026-11-28
+updated: 2026-12-01
 tags:
   - vexel/howto
   - vexel/deployment
@@ -23,6 +23,9 @@ related:
 
 > [!tip] Target Hardware
 > Optimized for `linux/amd64` (Intel N100, x86 NAS) and `linux/arm64` (Raspberry Pi 4/5, ZimaBoard/ZimaBlade) with `< 250 MB` idle RAM consumption.
+
+> [!note] Verification Status
+> The architecture and memory figures above are deployment targets, not verified measurements for the current repository snapshot. See [[Implementation-Roadmap#Phase 5 Deployment & Operations]] before treating them as achieved.
 
 ---
 
@@ -80,7 +83,7 @@ volumes:
 ## 2. Accessing Over Plain HTTP LAN (`http://192.168.x.x:8080`)
 
 Because `COOKIE_SECURE=auto` and same-origin `Host` CSRF resolution are active by default:
-- Accessing Vexel over `http://192.168.1.50:8080` works **zero-config on first boot** even before customizing `APP_URL` — browsers store the `HttpOnly` `vexel_session` cookie without login loops, while cross-site requests (`Origin !== Host` or `Sec-Fetch-Site: cross-site`) remain strictly blocked (`403 CSRF_ORIGIN_MISMATCH`).
+- Accessing Vexel over `http://192.168.1.50:8080` works **zero-config on first boot** even before customizing `APP_URL` - browsers store the `HttpOnly` `vexel_session` cookie without login loops, while cross-site requests (`Origin !== Host` or `Sec-Fetch-Site: cross-site`) remain strictly blocked (`403 CSRF_ORIGIN_MISMATCH`).
 - For public domains or custom reverse proxies, set `APP_URL=https://drive.yourdomain.com` (and optionally `ALLOWED_ORIGINS` if multiple hostnames route to the same instance).
 
 ---
@@ -90,7 +93,7 @@ Because `COOKIE_SECURE=auto` and same-origin `Host` CSRF resolution are active b
 When placing Vexel behind an HTTPS reverse proxy or Cloudflare Tunnel:
 1. Update `APP_URL=https://drive.yourdomain.com`.
 2. Set `TRUST_PROXY=true`.
-3. Keep `COOKIE_SECURE=auto` (or `true`) — Vexel automatically upgrades all session and share cookies to `Secure; HttpOnly; SameSite=Lax`.
+3. Keep `COOKIE_SECURE=auto` (or `true`) - Vexel automatically upgrades all session and share cookies to `Secure; HttpOnly; SameSite=Lax`.
 
 ---
 

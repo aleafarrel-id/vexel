@@ -16,7 +16,7 @@ aliases:
 # Vexel Knowledge Vault & AI Agent SSOT
 
 > [!abstract] Single Source of Truth (SSOT)
-> Welcome to the official architectural and engineering vault for **Vexel** — a lightweight, self-hosted & cloud-ready file workspace combining homelab simplicity (**SQLite WAL + Sharded Local Disk**) with cloud scalability (**PostgreSQL + S3/R2 Direct Transfer**) and a flagship desktop-class interface powered by the **Astryx Design System**.
+> Welcome to the official architectural and engineering vault for **Vexel** - a lightweight, self-hosted & cloud-ready file workspace combining homelab simplicity (**SQLite WAL + Sharded Local Disk**) with cloud scalability (**PostgreSQL + S3/R2 Direct Transfer**) and a flagship desktop-class interface powered by the **Astryx Design System**.
 >
 > All documentation in this vault is authored in **English**, structured according to the **Diátaxis Framework**, and optimized for both human engineers and autonomous AI Coding Agents.
 
@@ -63,8 +63,8 @@ flowchart TD
 ## Navigation by Diátaxis Quadrant
 
 ### Master Entry Points
-- [[ARCHITECTURE|Master Architecture Specification]] — Complete consolidated blueprint and non-negotiable engineering guardrails.
-- [[GLOSSARY|Domain Glossary & Module Seams]] — Canonical terminology (`Node`, `Materialized Path`, `StorageKey`, `ShareScope`, `UploadSession`, deep module seams).
+- [[ARCHITECTURE|Master Architecture Specification]] - Complete consolidated blueprint and non-negotiable engineering guardrails.
+- [[GLOSSARY|Domain Glossary & Module Seams]] - Canonical terminology (`Node`, `Materialized Path`, `StorageKey`, `ShareScope`, `UploadSession`, deep module seams).
 
 ### 1. Tutorials *(Learning-Oriented)*
 Practical step-by-step lessons to get a developer or AI agent productive from a clean checkout.
@@ -76,7 +76,7 @@ Actionable recipes for deployment targets and security verification workflows.
 - [[Deploy-Cloud-Postgres-S3|How to Deploy on Cloud SaaS with PostgreSQL & S3/R2]]
 - [[Security-Audit-and-Verification|How to Run Security, IDOR, and Quota Verification]]
 
-### 3. Reference *(Information-Oriented — Binding Contracts)*
+### 3. Reference *(Information-Oriented - Binding Contracts)*
 Exact schemas, interfaces, API endpoints, security rules, and UI design tokens.
 - [[Monorepo-and-Tech-Stack|Monorepo Structure, Tech Stack & Environment Variables]]
 - [[Database-Schema-and-Repositories|Database Schema, Cross-DB Rules & Drizzle Patterns]]
@@ -105,5 +105,5 @@ Settled decisions that engineers and AI agents must **not** re-litigate without 
 > [!important] Mandatory Reading Before Writing Code
 > 1. Read root `AGENTS.md` in the repository root for active workspace commands and skill triggers.
 > 2. Check [[GLOSSARY]] and `05-ADR/` before introducing any new abstraction, table, or dependency.
-> 3. Follow [[Implementation-Roadmap]] strictly phase-by-phase — never advance past a phase until `bun run typecheck`, `bun run lint`, and `bun test` pass with zero errors.
+> 3. Follow [[Implementation-Roadmap]] strictly phase-by-phase - never advance past a phase until `bun run typecheck`, `bun run lint`, and `bun test` pass with zero errors.
 > 4. All user-facing UI copy, code identifiers, comments, commit messages, and vault documentation **must be written in professional English**.

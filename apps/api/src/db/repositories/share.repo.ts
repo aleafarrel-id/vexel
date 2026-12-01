@@ -9,7 +9,7 @@ import type { ShareRow } from "../schema/types";
 import { mapPgShareRow, toPgDate, toPgNullableDate } from "./pg-mappers";
 
 // ---------------------------------------------------------------------------
-// Token generation — 24-byte (32-char) CSPRNG base64url capability token
+// Token generation - 24-byte (32-char) CSPRNG base64url capability token
 // ---------------------------------------------------------------------------
 
 export function generateShareToken(): string {

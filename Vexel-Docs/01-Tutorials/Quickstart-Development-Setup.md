@@ -4,7 +4,7 @@ description: Step-by-step tutorial to bootstrap, run, test, and inspect Vexel lo
 type: tutorial
 quadrant: tutorial
 status: active
-updated: 2026-11-28
+updated: 2026-12-01
 tags:
   - vexel/tutorial
   - vexel/onboarding
@@ -19,7 +19,7 @@ related:
 # Quickstart: Local Development & Verification Setup
 
 > [!info] Goal of This Tutorial
-> Take a fresh clone of Vexel from zero configuration to a verified, running local full-stack workspace using SQLite WAL + Local Disk storage.
+> Take a fresh clone of Vexel from zero configuration to a running local API and current web UI using SQLite WAL + Local Disk storage.
 
 ---
 
@@ -29,7 +29,7 @@ Ensure the following tools are available in your shell:
 - **Bun** `>= 1.2` (`bun --version`)
 - **Node.js** `>= 22` (`node --version`)
 - **Astryx CLI** `0.7.17` (`astryx --version`)
-- **Docker** *(optional — needed only for Phase 4 container builds or local Postgres/MinIO testing)*
+- **Docker** *(optional - needed for Phase 5 container verification or local Postgres/MinIO testing)*
 
 ---
 
@@ -76,15 +76,19 @@ All three commands must exit with code `0`.
 
 ## Step 4: Start the Development Servers
 
-Start both the Hono API server (`:8080`) and the Vite + Astryx frontend (`:5173`):
+Start the Hono API server (`:8080`) and the Vite + Astryx frontend (`:5173`) in separate terminals from the repository root:
 
 ```bash
-bun run dev
+bun run dev:api
+```
+
+```bash
+bun run dev:web
 ```
 
 1. Open `http://localhost:5173` in your browser.
 2. On a fresh `./data` directory, Vexel automatically redirects to `/setup` (**First-Run Admin Setup Wizard**).
-3. Create your administrator account — your drive workspace opens immediately with unlimited quota (`-1`).
+3. Create your administrator account - the current authenticated drive shell opens with unlimited quota (`-1`). File listing and drive actions are still in progress; see [[Implementation-Roadmap]].
 
 ---
 

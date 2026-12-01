@@ -27,7 +27,34 @@ This repository builds **Vexel**: a self-hosted & cloud-ready file workspace pow
 
 ---
 
-## 2. Mandatory Skill Routing (`.agents/skills/`)
+## 2. Backend-First Delivery & Documentation Synchronization
+
+### Backend-First Delivery
+
+- Implement and verify backend contracts, persistence, services, and security boundaries before starting the corresponding frontend UI/UX work.
+- Treat the frontend as a follow-on consumer of stable API contracts. Do not develop backend and frontend feature scopes in parallel unless the user explicitly approves an exception.
+- Follow the sequence and acceptance gates in `Vexel-Docs/04-Explanation/Implementation-Roadmap.md`. A backend feature being complete does not mean its frontend is complete.
+
+### Documentation Synchronization
+
+- Before changing code, identify the authoritative documentation that describes the affected behavior, contract, architecture, command, configuration, or acceptance gate.
+- Update affected documentation in the same logical change whenever code changes alter or complete a documented API, shared schema, database model/migration, environment variable, security/storage invariant, user workflow, workspace command, deployment behavior, or implementation status.
+- After editing, compare the changed code and documentation. Preserve accurate material; edit only statements that are stale, incorrect, or required to explain the change. Keep future-facing specifications clearly identified as target behavior rather than delivered functionality.
+- Distinguish **Implemented** (the behavior exists in checked-in source) from **Verified** (its documented acceptance criteria have been exercised and passed). Do not mark a roadmap checkbox complete based only on code presence. Performance, provider, and deployment claims require the corresponding measured or live validation.
+- Do not change an accepted ADR to resolve a code/documentation conflict without explicit user approval. Surface the conflict and ask whether the implementation or the ADR should change.
+- Keep all `Vexel-Docs/` content in professional English and preserve the existing Diátaxis and Obsidian conventions.
+
+### Documentation Completion Check
+
+Before reporting a task complete, confirm that:
+
+1. Relevant documentation was reviewed against the final code/configuration.
+2. Any affected documentation was updated, or no documentation change was needed.
+3. Roadmap status and acceptance checkboxes reflect evidence actually gathered.
+
+---
+
+## 3. Mandatory Skill Routing (`.agents/skills/`)
 
 Always load and apply the corresponding skill(s) from `.agents/skills/<skill-name>/SKILL.md` (and `apps/web/.agents/skills/astryx-project/SKILL.md` for web UI) for the task at hand. Use `find-skills` whenever a new specialized capability is needed.
 
@@ -49,7 +76,7 @@ Always load and apply the corresponding skill(s) from `.agents/skills/<skill-nam
 
 ---
 
-## 3. Non-Negotiable Architecture Guardrails
+## 4. Non-Negotiable Architecture Guardrails
 
 1. **Dialect Isolation:** Domain services (`apps/api/src/services/*`) never import `sqlite.ts` or `pg.ts` directly — always go through `apps/api/src/db/repositories/*.repo.ts`.
 2. **LAN-Safe Dynamic Cookies:** Never hardcode `Secure: true` on cookies; always use `resolveCookieSecure()` (`COOKIE_SECURE=auto`) so CasaOS/ZimaOS HTTP LAN works without login loops.
@@ -61,7 +88,7 @@ Always load and apply the corresponding skill(s) from `.agents/skills/<skill-nam
 
 ---
 
-## 4. Workspace Verification & Git Discipline
+## 5. Workspace Verification & Git Discipline
 
 Run all checks from the repository root before committing any logical unit of work:
 

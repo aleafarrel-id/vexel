@@ -104,7 +104,7 @@ export function createUploadsRoutes(deps: UploadsRouteDeps) {
           return c.json(result, 200);
         },
       )
-      // PUT /api/uploads/:uploadId/part/:partNumber — stream binary chunk
+      // PUT /api/uploads/:uploadId/part/:partNumber - stream binary chunk
       .put(
         "/:uploadId/part/:partNumber",
         zValidator("param", PartParamSchema, zodHook),
@@ -172,7 +172,7 @@ export function createUploadsRoutes(deps: UploadsRouteDeps) {
           return c.json({ node }, 201);
         },
       )
-      // DELETE /api/uploads/:uploadId — abort
+      // DELETE /api/uploads/:uploadId - abort
       .delete(
         "/:uploadId",
         zValidator("param", UploadIdParamSchema, zodHook),

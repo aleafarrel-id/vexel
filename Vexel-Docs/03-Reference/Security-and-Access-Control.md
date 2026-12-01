@@ -65,7 +65,7 @@ For all `POST`, `PUT`, `PATCH`, and `DELETE` requests to `/api/*`:
 ## 3. Anti-IDOR Ownership & `ShareScope` Enforcement
 
 ### 3.1 Private Drive Endpoints (`/api/nodes/*`)
-Every repository query **must** include `eq(nodes.ownerId, currentUser.id)` directly in the SQL `WHERE` clause — never fetch by `id` alone and check `ownerId` afterward in memory without guarding every branch.
+Every repository query **must** include `eq(nodes.ownerId, currentUser.id)` directly in the SQL `WHERE` clause - never fetch by `id` alone and check `ownerId` afterward in memory without guarding every branch.
 
 ### 3.2 Public Share Endpoints (`/api/s/:token/*` & Guest `/api/uploads/*`)
 `requireShareAccess(requiredPermission)` enforces all 7 checks in order:
@@ -131,3 +131,6 @@ To prevent parallel upload completions from exceeding a user's `storage_quota`:
      AND (storage_quota = -1 OR storage_used + :actualSize <= storage_quota);
    ```
 4. If affected rows === `0`, immediately `storageAdapter.delete(storageKey)` and return `413 QUOTA_EXCEEDED`.
+
+> [!note] Direct-upload quota preflight
+> The quota check at upload initialization uses the declared size but does not reserve bytes for that session. For direct S3 uploads, the actual size is only available after multipart completion, so bytes may already have reached the provider before a maximum-size or quota rejection. The atomic completion update prevents the user's recorded quota from being exceeded; it does not provide a generic S3 bucket-capacity limit.

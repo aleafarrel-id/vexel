@@ -4,7 +4,7 @@ description: Canonical domain vocabulary and deep architectural module seams for
 type: reference
 quadrant: reference
 status: active
-updated: 2026-11-28
+updated: 2026-12-01
 tags:
   - vexel/glossary
   - vexel/ssot
@@ -45,14 +45,14 @@ related:
 
 ## 2. Deep Module Architecture Vocabulary
 
-Following our codebase architecture principles (`improve-codebase-architecture`), Vexel favors **deep modules** — small, strict interfaces hiding substantial implementation complexity — and avoids shallow pass-through wrappers.
+Following our codebase architecture principles (`improve-codebase-architecture`), Vexel favors **deep modules** - small, strict interfaces hiding substantial implementation complexity - and avoids shallow pass-through wrappers.
 
 | Concept | Definition in Vexel | Concrete Seam |
 | :--- | :--- | :--- |
 | **Database Seam** | Dialect-agnostic persistence boundary hiding SQLite (`bun:sqlite` + WAL) vs PostgreSQL (`postgres.js`) differences, boolean/timestamp normalization, and atomic SQL updates. | `apps/api/src/db/repositories/*.repo.ts` (see [[ADR-0001-Dual-Dialect-Database-Seam]]) |
 | **Storage Seam** | Stream-first binary I/O boundary hiding local two-level directory sharding, atomic temp-file renames, HTTP `Range` slicing, and S3/R2 multipart + presigned URL orchestration. | `StorageAdapter` in `apps/api/src/storage/adapter.ts` (see [[ADR-0002-Managed-Blob-Storage-and-Materialized-Path]]) |
 | **RPC Contract Seam** | Compile-time + runtime boundary sharing Zod request validation and inferred response types between `apps/api` and `apps/web` with zero manual DTO duplication. | `AppType` exported from `apps/api/src/app.ts` consumed via `hc<AppType>` |
-| **UI Component Seam** | Pure presentation layer built strictly on `@astryxdesign/core` tokens and components with zero knowledge of Hono RPC, TanStack Query, or Vexel domain services. | Astryx Design System in `apps/web` / `packages/ui` (see [[ADR-0005-Astryx-Design-System-and-Fluid-UI]]) |
+| **UI Component Seam** | Pure presentation layer built strictly on `@astryxdesign/core` tokens and components with zero knowledge of Hono RPC, TanStack Query, or Vexel domain services. | Astryx Design System in `apps/web` (see [[ADR-0005-Astryx-Design-System-and-Fluid-UI]]); richer workspace components remain planned. |
 
 ---
 
@@ -60,9 +60,9 @@ Following our codebase architecture principles (`improve-codebase-architecture`)
 
 To prevent accidental ID mix-ups at compile time (see `typescript-best-practices`), domain identifiers are validated at trust boundaries with Zod `.brand()` schemas:
 
-- `UserId` — UUIDv7 identifying a `users.id`
-- `NodeId` — UUIDv7 identifying a `nodes.id`
-- `ShareId` — UUIDv7 identifying a `shares.id`
-- `ShareToken` — URL-safe base64url capability string ($\ge 21$ chars)
-- `UploadSessionId` — UUIDv7 identifying an `upload_sessions.id`
-- `StorageKey` — Validated internal blob/thumbnail key (never user-supplied)
+- `UserId` - UUIDv7 identifying a `users.id`
+- `NodeId` - UUIDv7 identifying a `nodes.id`
+- `ShareId` - UUIDv7 identifying a `shares.id`
+- `ShareToken` - URL-safe base64url capability string ($\ge 21$ chars)
+- `UploadSessionId` - UUIDv7 identifying an `upload_sessions.id`
+- `StorageKey` - Validated internal blob/thumbnail key (never user-supplied)

@@ -82,7 +82,8 @@ export function useLogout() {
       setUser(null);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), null);
       queryClient.removeQueries({
-        predicate: (query) => query.queryKey[0] !== systemKeys.all[0],
+        predicate: (query) =>
+          query.queryKey[0] !== systemKeys.all[0] || query.queryKey[1] !== "status",
       });
     },
   });

@@ -23,13 +23,13 @@ async function removeWithRetry(path: string, attempts = 10, delayMs = 200): Prom
         try {
           rmSync(`${path}/db/test.sqlite${ext}`, { force: true });
         } catch {
-          // ignore — file may not exist
+          // ignore - file may not exist
         }
       }
       rmSync(path, { recursive: true, force: true });
       return;
     } catch (err) {
-      if (i === attempts - 1) return; // tolerate final cleanup failure — test logic already passed
+      if (i === attempts - 1) return; // tolerate final cleanup failure - test logic already passed
       await Bun.sleep(delayMs);
     }
   }

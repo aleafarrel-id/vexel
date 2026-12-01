@@ -5,6 +5,7 @@ apps/web/.agents/
 apps/web/.claude/
 skills-lock.json
 CLAUDE.md
+AGENTS.md
 
 # Dependencies & Build Outputs
 node_modules/
