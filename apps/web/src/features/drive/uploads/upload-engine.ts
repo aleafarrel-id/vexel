@@ -1,14 +1,14 @@
 import type { UploadPartUrlDto, UploadSessionDto, UploadedPartDto } from "@vexel/shared";
-import { apiClient, parseApiError } from "../../lib/api-client";
-import { authKeys } from "../../lib/queries/auth.queries";
-import { nodeKeys } from "../../lib/queries/nodes.queries";
-import { systemKeys } from "../../lib/queries/system.queries";
-import { queryClient } from "../../lib/query-client";
+import { apiClient, parseApiError } from "../../../lib/api-client";
+import { authKeys } from "../../../lib/queries/auth.queries";
+import { nodeKeys } from "../../../lib/queries/nodes.queries";
+import { systemKeys } from "../../../lib/queries/system.queries";
+import { queryClient } from "../../../lib/query-client";
 import {
   type UploadEnqueueInput,
   type UploadTask,
   useUploadStore,
-} from "../../stores/upload.store";
+} from "../../../stores/upload.store";
 
 const MAX_CONCURRENT_FILES = 2;
 const MAX_CONCURRENT_CHUNKS = 3;
@@ -61,37 +61,13 @@ async function initUploadSession(task: UploadTask, signal: AbortSignal): Promise
   return (await res.json()) as UploadSessionDto;
 }
 
-async function uploadSinglePart(params: {
+async function uploadPartViaProxy(params: {
   readonly uploadId: string;
   readonly partNumber: number;
   readonly chunk: Blob;
-  readonly directUpload: boolean;
   readonly signal: AbortSignal;
 }): Promise<UploadedPartDto> {
-  const { uploadId, partNumber, chunk, directUpload, signal } = params;
-
-  if (directUpload) {
-    const urlRes = await fetch(
-      `/api/uploads/${encodeURIComponent(uploadId)}/part-url/${partNumber}`,
-      { credentials: "include", signal },
-    );
-    if (!urlRes.ok) {
-      throw await parseApiError(urlRes, "Unable to prepare part upload.");
-    }
-    const { url } = (await urlRes.json()) as UploadPartUrlDto;
-
-    const putRes = await fetch(url, {
-      method: "PUT",
-      body: chunk,
-      signal,
-    });
-    if (!putRes.ok) {
-      throw new Error(`Storage provider rejected part ${partNumber} (${putRes.status}).`);
-    }
-    const etag = putRes.headers.get("etag") ?? putRes.headers.get("ETag") ?? `part-${partNumber}`;
-    return { partNumber, etag };
-  }
-
+  const { uploadId, partNumber, chunk, signal } = params;
   const partRes = await fetch(`/api/uploads/${encodeURIComponent(uploadId)}/part/${partNumber}`, {
     method: "PUT",
     credentials: "include",
@@ -105,17 +81,75 @@ async function uploadSinglePart(params: {
   return (await partRes.json()) as UploadedPartDto;
 }
 
-async function uploadPartWithRetry(params: {
+async function uploadSinglePart(params: {
   readonly uploadId: string;
   readonly partNumber: number;
   readonly chunk: Blob;
   readonly directUpload: boolean;
+  readonly onFallbackToProxy: () => void;
+  readonly signal: AbortSignal;
+}): Promise<UploadedPartDto> {
+  const { uploadId, partNumber, chunk, directUpload, onFallbackToProxy, signal } = params;
+
+  if (directUpload) {
+    const urlRes = await fetch(
+      `/api/uploads/${encodeURIComponent(uploadId)}/part-url/${partNumber}`,
+      { credentials: "include", signal },
+    );
+    if (!urlRes.ok) {
+      throw await parseApiError(urlRes, "Unable to prepare part upload.");
+    }
+    const { url } = (await urlRes.json()) as UploadPartUrlDto;
+
+    try {
+      const putRes = await fetch(url, {
+        method: "PUT",
+        body: chunk,
+        signal,
+      });
+      if (!putRes.ok) {
+        throw new Error(`Storage provider rejected part ${partNumber} (${putRes.status}).`);
+      }
+      const etag = putRes.headers.get("etag") ?? putRes.headers.get("ETag");
+      if (!etag) {
+        // Bucket CORS is likely missing ExposeHeaders: ["ETag"]; fall back to server proxy.
+        onFallbackToProxy();
+        return uploadPartViaProxy({ uploadId, partNumber, chunk, signal });
+      }
+      return { partNumber, etag };
+    } catch (err) {
+      if (isAbortError(err)) throw err;
+      // Direct browser-to-S3/R2 PUT blocked by CORS or network; transparently fall back to API proxy.
+      if (err instanceof TypeError) {
+        onFallbackToProxy();
+        return uploadPartViaProxy({ uploadId, partNumber, chunk, signal });
+      }
+      throw err;
+    }
+  }
+
+  return uploadPartViaProxy({ uploadId, partNumber, chunk, signal });
+}
+
+async function uploadPartWithRetry(params: {
+  readonly uploadId: string;
+  readonly partNumber: number;
+  readonly chunk: Blob;
+  readonly getDirectUpload: () => boolean;
+  readonly onFallbackToProxy: () => void;
   readonly signal: AbortSignal;
 }): Promise<UploadedPartDto> {
   let lastError: unknown;
   for (let attempt = 0; attempt < MAX_PART_ATTEMPTS; attempt += 1) {
     try {
-      return await uploadSinglePart(params);
+      return await uploadSinglePart({
+        uploadId: params.uploadId,
+        partNumber: params.partNumber,
+        chunk: params.chunk,
+        directUpload: params.getDirectUpload(),
+        onFallbackToProxy: params.onFallbackToProxy,
+        signal: params.signal,
+      });
     } catch (err) {
       if (isAbortError(err)) throw err;
       lastError = err;
@@ -166,6 +200,10 @@ async function runUploadTask(taskId: string): Promise<void> {
   store.updateTask(taskId, { status: "uploading", errorMessage: null, bytesPerSec: 0 });
 
   try {
+    if (initialTask.totalBytes <= 0) {
+      throw new Error("Empty files (0 bytes) cannot be uploaded.");
+    }
+
     let uploadId = initialTask.uploadId;
     let chunkSize = initialTask.chunkSize;
     let totalParts = initialTask.totalParts;
@@ -223,7 +261,11 @@ async function runUploadTask(taskId: string): Promise<void> {
           uploadId,
           partNumber,
           chunk,
-          directUpload,
+          getDirectUpload: () => directUpload,
+          onFallbackToProxy: () => {
+            directUpload = false;
+            useUploadStore.getState().updateTask(taskId, { directUpload: false });
+          },
           signal: controller.signal,
         });
 
@@ -263,7 +305,12 @@ async function runUploadTask(taskId: string): Promise<void> {
     if (isAbortError(err)) {
       return;
     }
-    const message = err instanceof Error ? err.message : "Upload failed.";
+    const message =
+      err instanceof TypeError
+        ? "Network connection interrupted. Try again."
+        : err instanceof Error && err.message.trim().length > 0
+          ? err.message
+          : "Upload failed.";
     useUploadStore.getState().updateTask(taskId, {
       status: "error",
       bytesPerSec: 0,
@@ -325,6 +372,17 @@ export function cancelUploadTask(taskId: string): void {
   if (task?.uploadId && task.status !== "completed") {
     void abortServerUpload(task.uploadId);
   }
+}
+
+/**
+ * Aborts all active transfers and clears the upload queue (called on sign-out).
+ */
+export function resetAllUploadTasks(): void {
+  for (const controller of activeControllers.values()) {
+    controller.abort();
+  }
+  activeControllers.clear();
+  useUploadStore.getState().clearAll();
 }
 
 async function ensureFolderPath(

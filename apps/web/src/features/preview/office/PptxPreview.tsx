@@ -1,0 +1,517 @@
+import { Button } from "@astryxdesign/core/Button";
+import { Center } from "@astryxdesign/core/Center";
+import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { Icon } from "@astryxdesign/core/Icon";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { PptxPresentation, PptxScrollViewer } from "@silurus/ooxml/pptx";
+import type { NodeDto } from "@vexel/shared";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CollapseSidebarIcon,
+  DownloadIcon,
+  ErrorCircleIcon,
+  ExitFullscreenIcon,
+  ExpandSidebarIcon,
+  FitPageIcon,
+  FullscreenIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from "../../../lib/icons";
+import { getNodeDownloadUrl } from "../../../lib/queries/nodes.queries";
+import { PreviewLoadingBar } from "../PreviewLoadingBar";
+import { OfficeThumbSlot, paintImageBitmapToCanvas } from "./OfficeThumbSlot";
+import {
+  OFFICE_ZOOM_PRESETS,
+  clampOfficeZoom,
+  fetchOfficeBytesWithProgress,
+  formatOfficePreviewError,
+} from "./office-fetch";
+
+const MIN_ZOOM_PERCENT = 50;
+const MAX_ZOOM_PERCENT = 300;
+const ZOOM_STEP_PERCENT = 15;
+const THUMB_TARGET_WIDTH = 96;
+
+/**
+ * Read-only PowerPoint (.pptx) presentation viewer powered by `@silurus/ooxml/pptx`:
+ * - Streams via same-origin `?proxy=1` with a 32 MiB client preview cap.
+ * - Parses and rasterizes slides via Rust/WASM + HTML5 Canvas (Web Worker when supported).
+ * - Includes collapsible lazy-rendered slide thumbnails, continuous scroll + jump-to-slide,
+ *   selectable text, safe hyperlinks, zoom presets, fit-to-screen, and fullscreen.
+ */
+export function PptxPreview({ node }: { readonly node: NodeDto }) {
+  const [presentation, setPresentation] = useState<PptxPresentation | null>(null);
+  const [numSlides, setNumSlides] = useState(0);
+  const [currentSlide, setCurrentSlide] = useState(1);
+  const [slideInput, setSlideInput] = useState("1");
+  const [zoomPercent, setZoomPercent] = useState(100);
+  const [zoomInput, setZoomInput] = useState("100%");
+  const [showThumbnails, setShowThumbnails] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [loadPercent, setLoadPercent] = useState<number | null>(null);
+  const [loadStageLabel, setLoadStageLabel] = useState("Loading presentation…");
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const rootRef = useRef<HTMLElement | null>(null);
+  const [viewportHostEl, setViewportHostEl] = useState<HTMLDivElement | null>(null);
+  const [sidebarEl, setSidebarEl] = useState<HTMLElement | null>(null);
+  const viewerRef = useRef<Omit<PptxScrollViewer, "load"> | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let loadedPres: PptxPresentation | null = null;
+
+    setIsLoading(true);
+    setLoadPercent(null);
+    setLoadStageLabel("Loading presentation…");
+    setErrorMessage(null);
+    setPresentation(null);
+    setNumSlides(0);
+    setCurrentSlide(1);
+    setSlideInput("1");
+    setZoomPercent(100);
+    setZoomInput("100%");
+
+    void fetchOfficeBytesWithProgress(
+      node.id,
+      node.size,
+      controller.signal,
+      (pct) => {
+        if (!controller.signal.aborted) {
+          setLoadPercent(pct);
+          if (pct >= 100) {
+            setLoadStageLabel("Preparing slides…");
+          }
+        }
+      },
+      "presentation",
+    )
+      .then(async (buffer) => {
+        if (controller.signal.aborted) return;
+        const pres = await PptxPresentation.load(buffer, { mode: "worker" });
+        if (controller.signal.aborted) {
+          pres.destroy();
+          return;
+        }
+        loadedPres = pres;
+        await pres.waitUntilLayoutComplete();
+        if (controller.signal.aborted) {
+          pres.destroy();
+          loadedPres = null;
+          return;
+        }
+        setPresentation(pres);
+        setNumSlides(Math.max(1, pres.slideCount));
+        setIsLoading(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setErrorMessage(formatOfficePreviewError(err, "presentation"));
+        setIsLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+      if (viewerRef.current) {
+        viewerRef.current.destroy();
+        viewerRef.current = null;
+      }
+      if (loadedPres) {
+        loadedPres.destroy();
+        loadedPres = null;
+      }
+    };
+  }, [node.id, node.size]);
+
+  useEffect(() => {
+    if (!presentation || !viewportHostEl) return;
+
+    const viewer = PptxScrollViewer.fromPresentation(viewportHostEl, presentation, {
+      enableTextSelection: true,
+      enableHyperlinks: true,
+      hiddenSlideMode: "dim",
+      background: "transparent",
+      pageShadow: "0 4px 16px rgba(0, 0, 0, 0.22)",
+      gap: 20,
+      paddingTop: 24,
+      paddingBottom: 24,
+      paddingLeft: 24,
+      paddingRight: 24,
+      zoomMin: MIN_ZOOM_PERCENT / 100,
+      zoomMax: MAX_ZOOM_PERCENT / 100,
+      refitOnResize: true,
+      onVisibleSlideChange: (topIndex, total) => {
+        const nextSlide = Math.min(Math.max(1, topIndex + 1), Math.max(1, total));
+        setCurrentSlide(nextSlide);
+        setSlideInput(String(nextSlide));
+        if (total > 0) setNumSlides(total);
+      },
+      onScaleChange: (scale) => {
+        const pct = clampOfficeZoom(scale * 100, MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
+        setZoomPercent(pct);
+        setZoomInput(`${pct}%`);
+      },
+      onError: (err) => {
+        setErrorMessage(formatOfficePreviewError(err, "presentation"));
+      },
+    });
+    viewerRef.current = viewer;
+
+    const initialPct = clampOfficeZoom(viewer.getScale() * 100, MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
+    setZoomPercent(initialPct);
+    setZoomInput(`${initialPct}%`);
+
+    return () => {
+      viewer.destroy();
+      if (viewerRef.current === viewer) {
+        viewerRef.current = null;
+      }
+    };
+  }, [presentation, viewportHostEl]);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+      viewerRef.current?.relayout();
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
+
+  useEffect(() => {
+    if (!showThumbnails || !sidebarEl) return;
+    const activeThumb = sidebarEl.querySelector<HTMLElement>(
+      `[data-vexel-pdf-thumb-btn="${currentSlide}"]`,
+    );
+    activeThumb?.scrollIntoView({ block: "nearest" });
+  }, [currentSlide, showThumbnails, sidebarEl]);
+
+  const applyZoomPercent = useCallback((next: number) => {
+    const clamped = clampOfficeZoom(next, MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
+    setZoomPercent(clamped);
+    setZoomInput(`${clamped}%`);
+    viewerRef.current?.setScale(clamped / 100);
+  }, []);
+
+  const handleFitToScreen = useCallback(() => {
+    viewerRef.current?.fitPage();
+  }, []);
+
+  const handleFitToWidth = useCallback(() => {
+    viewerRef.current?.fitWidth();
+  }, []);
+
+  const scrollToSlide = useCallback(
+    (targetSlide: number) => {
+      const clamped = Math.min(Math.max(1, targetSlide), Math.max(1, numSlides));
+      setCurrentSlide(clamped);
+      setSlideInput(String(clamped));
+      viewerRef.current?.scrollToSlide(clamped - 1, { behavior: "smooth" });
+    },
+    [numSlides],
+  );
+
+  const handleToggleFullscreen = () => {
+    if (!rootRef.current) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+    } else {
+      void rootRef.current.requestFullscreen();
+    }
+  };
+
+  const handleCommitSlideInput = () => {
+    const parsed = Number.parseInt(slideInput.trim(), 10);
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= numSlides) {
+      scrollToSlide(parsed);
+    } else {
+      setSlideInput(String(currentSlide));
+    }
+  };
+
+  const handleCommitZoomInput = () => {
+    const digits = zoomInput.replace(/[^0-9.]/g, "");
+    const parsed = Number.parseFloat(digits);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      applyZoomPercent(parsed);
+    } else {
+      setZoomInput(`${zoomPercent}%`);
+    }
+  };
+
+  const renderThumb = useCallback(
+    async (canvas: HTMLCanvasElement, slideIndex: number, isCancelled: () => boolean) => {
+      if (!presentation) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      if (presentation.mode === "worker") {
+        const bitmap = await presentation.renderSlideToBitmap(slideIndex, {
+          width: THUMB_TARGET_WIDTH,
+          dpr,
+        });
+        try {
+          if (!isCancelled()) {
+            paintImageBitmapToCanvas(canvas, bitmap);
+          }
+        } finally {
+          bitmap.close();
+        }
+        return;
+      }
+      await presentation.renderSlide(canvas, slideIndex, {
+        width: THUMB_TARGET_WIDTH,
+        dpr,
+      });
+    },
+    [presentation],
+  );
+
+  const zoomPresetItems = useMemo<DropdownMenuOption[]>(
+    () => [
+      { label: "Fit to screen", onClick: handleFitToScreen },
+      { label: "Fit to width", onClick: handleFitToWidth },
+      { type: "divider" },
+      ...OFFICE_ZOOM_PRESETS.map((preset) => ({
+        label: `${preset}%`,
+        onClick: () => applyZoomPercent(preset),
+      })),
+    ],
+    [applyZoomPercent, handleFitToScreen, handleFitToWidth],
+  );
+
+  const thumbHeight = useMemo(() => {
+    if (!presentation) return Math.round((THUMB_TARGET_WIDTH * 9) / 16);
+    const w = Math.max(presentation.slideWidth || 960, 1);
+    const h = Math.max(presentation.slideHeight || 540, 1);
+    return (h / w) * THUMB_TARGET_WIDTH;
+  }, [presentation]);
+
+  const slideIndices = useMemo(
+    () => Array.from({ length: numSlides }, (_, index) => index),
+    [numSlides],
+  );
+
+  if (isLoading) {
+    return <PreviewLoadingBar label={loadStageLabel} percent={loadPercent} placement="center" />;
+  }
+
+  if (errorMessage || !presentation) {
+    return (
+      <Center axis="both" height="100%" width="100%" padding={6}>
+        <EmptyState
+          isCompact
+          headingLevel={2}
+          title="Unable to preview presentation"
+          description={errorMessage ?? "Download the file to view it locally."}
+          icon={<Icon icon={ErrorCircleIcon} size="lg" color="error" />}
+          actions={
+            <Button
+              variant="primary"
+              label="Download"
+              icon={<Icon icon={DownloadIcon} size="sm" />}
+              href={getNodeDownloadUrl(node.id)}
+            />
+          }
+        />
+      </Center>
+    );
+  }
+
+  return (
+    <VStack ref={rootRef} data-vexel-pdf-reader="" height="100%" width="100%" gap={0}>
+      <HStack
+        data-vexel-pdf-toolbar=""
+        hAlign="between"
+        vAlign="center"
+        paddingInline={3}
+        paddingBlock={2}
+        gap={3}
+        wrap="wrap"
+      >
+        <HStack vAlign="center" gap={2}>
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            label={showThumbnails ? "Hide slide thumbnails" : "Show slide thumbnails"}
+            tooltip={showThumbnails ? "Hide slides" : "Show slides"}
+            icon={
+              <Icon icon={showThumbnails ? CollapseSidebarIcon : ExpandSidebarIcon} size="sm" />
+            }
+            onClick={() => setShowThumbnails((v) => !v)}
+          />
+
+          <HStack vAlign="center" gap={1}>
+            <Button
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              label="Previous slide"
+              tooltip="Previous slide"
+              isDisabled={currentSlide <= 1}
+              icon={<Icon icon={ChevronLeftIcon} size="sm" />}
+              onClick={() => scrollToSlide(currentSlide - 1)}
+            />
+            <Text type="supporting">Slide</Text>
+            <VStack data-vexel-pdf-page-input="" gap={0}>
+              <TextInput
+                label="Slide number"
+                isLabelHidden
+                size="sm"
+                inputMode="numeric"
+                value={slideInput}
+                onChange={setSlideInput}
+                onEnter={handleCommitSlideInput}
+                width={52}
+              />
+            </VStack>
+            <Text type="supporting" hasTabularNumbers>
+              / {numSlides}
+            </Text>
+            <Button
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              label="Next slide"
+              tooltip="Next slide"
+              isDisabled={currentSlide >= numSlides}
+              icon={<Icon icon={ChevronRightIcon} size="sm" />}
+              onClick={() => scrollToSlide(currentSlide + 1)}
+            />
+          </HStack>
+        </HStack>
+
+        <HStack vAlign="center" gap={1}>
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            label="Zoom out"
+            tooltip="Zoom out"
+            isDisabled={zoomPercent <= MIN_ZOOM_PERCENT}
+            icon={<Icon icon={ZoomOutIcon} size="sm" />}
+            onClick={() => applyZoomPercent(zoomPercent - ZOOM_STEP_PERCENT)}
+          />
+          <VStack data-vexel-pdf-zoom-input="" gap={0}>
+            <TextInput
+              label="Zoom percentage"
+              isLabelHidden
+              size="sm"
+              inputMode="numeric"
+              value={zoomInput}
+              onChange={setZoomInput}
+              onEnter={handleCommitZoomInput}
+              width={68}
+            />
+          </VStack>
+          <DropdownMenu
+            renderTrigger={(triggerProps) => (
+              <Button
+                {...triggerProps}
+                variant="ghost"
+                size="sm"
+                isIconOnly
+                label="Zoom presets"
+                tooltip="Zoom presets"
+                icon={<Icon icon={ChevronDownIcon} size="sm" />}
+              />
+            )}
+            placement="below"
+            alignment="end"
+            menuWidth={124}
+            items={zoomPresetItems}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            label="Zoom in"
+            tooltip="Zoom in"
+            isDisabled={zoomPercent >= MAX_ZOOM_PERCENT}
+            icon={<Icon icon={ZoomInIcon} size="sm" />}
+            onClick={() => applyZoomPercent(zoomPercent + ZOOM_STEP_PERCENT)}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            label="Fit to screen"
+            tooltip="Fit to screen"
+            icon={<Icon icon={FitPageIcon} size="sm" />}
+            onClick={handleFitToScreen}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            tooltip={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            icon={<Icon icon={isFullscreen ? ExitFullscreenIcon : FullscreenIcon} size="sm" />}
+            onClick={handleToggleFullscreen}
+          />
+        </HStack>
+      </HStack>
+
+      <HStack data-vexel-pdf-workspace="" width="100%" gap={0}>
+        <VStack
+          ref={setSidebarEl}
+          data-vexel-pdf-sidebar=""
+          data-collapsed={showThumbnails ? "false" : "true"}
+          aria-hidden={!showThumbnails}
+          gap={3}
+          padding={3}
+          isScrollable
+        >
+          {slideIndices.map((index) => {
+            const slideNum = index + 1;
+            const isActive = slideNum === currentSlide;
+            return (
+              <VStack
+                key={slideNum}
+                data-vexel-pdf-thumb-item=""
+                data-vexel-pdf-thumb-btn={slideNum}
+                data-active={isActive ? "true" : undefined}
+                hAlign="center"
+                gap={1}
+              >
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  label={`Go to slide ${slideNum}`}
+                  data-vexel-pdf-thumb-trigger=""
+                  data-active={isActive ? "true" : undefined}
+                  onClick={() => scrollToSlide(slideNum)}
+                >
+                  <OfficeThumbSlot
+                    index={index}
+                    width={THUMB_TARGET_WIDTH}
+                    height={thumbHeight}
+                    scrollRoot={sidebarEl}
+                    isEnabled={showThumbnails}
+                    renderThumb={renderThumb}
+                  />
+                </Button>
+                <Text
+                  type="supporting"
+                  size="xsm"
+                  color={isActive ? "accent" : "secondary"}
+                  hasTabularNumbers
+                >
+                  {slideNum}
+                </Text>
+              </VStack>
+            );
+          })}
+        </VStack>
+
+        <div ref={setViewportHostEl} data-vexel-office-scroll-host="" />
+      </HStack>
+    </VStack>
+  );
+}

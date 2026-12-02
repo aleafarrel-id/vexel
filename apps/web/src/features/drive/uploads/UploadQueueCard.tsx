@@ -6,18 +6,18 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { formatBytes } from "@vexel/shared";
 import { useEffect } from "react";
+import { FileTypeIcon } from "../../../components/FileTypeIcon";
 import {
   CheckCircleIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   CloseIcon,
-  FileIcon,
+  ErrorCircleIcon,
   PauseIcon,
   PlayIcon,
   RetryIcon,
-  ShieldIcon,
-} from "../../lib/icons";
-import { type UploadTask, useUploadStore } from "../../stores/upload.store";
+} from "../../../lib/icons";
+import { type UploadTask, useUploadStore } from "../../../stores/upload.store";
 import {
   cancelUploadTask,
   pauseUploadTask,
@@ -61,11 +61,13 @@ function UploadTaskRow({ task }: { readonly task: UploadTask }) {
     <VStack data-vexel-upload-row="" gap={1.5} paddingInline={3} paddingBlock={2}>
       <HStack hAlign="between" vAlign="center" gap={2}>
         <HStack vAlign="center" gap={2} data-vexel-upload-meta="">
-          <Icon
-            icon={isCompleted ? CheckCircleIcon : isError ? ShieldIcon : FileIcon}
-            color={isCompleted ? "success" : isError ? "error" : "secondary"}
-            size="sm"
-          />
+          {isCompleted ? (
+            <Icon icon={CheckCircleIcon} color="success" size="sm" />
+          ) : isError ? (
+            <Icon icon={ErrorCircleIcon} color="error" size="sm" />
+          ) : (
+            <FileTypeIcon fileName={task.fileName} mimeType={task.file.type} size="sm" />
+          )}
           <VStack gap={0} data-vexel-upload-text="">
             <Text type="label" maxLines={1}>
               {task.fileName}
@@ -124,12 +126,14 @@ function UploadTaskRow({ task }: { readonly task: UploadTask }) {
       </HStack>
 
       {(isActive || isPaused) && (
-        <ProgressBar
-          label={`Upload progress for ${task.fileName}`}
-          isLabelHidden
-          value={task.loadedBytes}
-          max={Math.max(task.totalBytes, 1)}
-        />
+        <VStack data-vexel-upload-progress={isActive ? "active" : "paused"} gap={0} width="100%">
+          <ProgressBar
+            label={`Upload progress for ${task.fileName}`}
+            isLabelHidden
+            value={task.loadedBytes}
+            max={Math.max(task.totalBytes, 1)}
+          />
+        </VStack>
       )}
     </VStack>
   );

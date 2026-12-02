@@ -1,4 +1,4 @@
-import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   BreadcrumbItem,
   CreateFolderRequest,
@@ -36,13 +36,17 @@ export const nodeKeys = {
   search: (query: string) => [...nodeKeys.searches(), query] as const,
 };
 
-async function fetchNodesList(params: ListNodesParams): Promise<ListNodesResponse> {
+async function fetchNodesList(
+  params: ListNodesParams,
+  cursor?: string,
+): Promise<ListNodesResponse> {
   const query: Record<string, string> = {};
   if (params.parentId) query.parentId = params.parentId;
   if (params.sortBy) query.sortBy = params.sortBy;
   if (params.sortDir) query.sortDir = params.sortDir;
   if (params.starred) query.starred = "true";
   if (params.trashed) query.trashed = "true";
+  if (cursor) query.cursor = cursor;
 
   const res = await apiClient.api.nodes.$get({ query });
   if (!res.ok) {
@@ -59,18 +63,20 @@ async function fetchNodesSearch(q: string): Promise<SearchNodesResponse> {
   return (await res.json()) as SearchNodesResponse;
 }
 
-export function nodesListOptions(params: ListNodesParams) {
-  return queryOptions({
-    queryKey: nodeKeys.list(params),
-    queryFn: () => fetchNodesList(params),
-    staleTime: 15_000,
-  });
-}
-
-export function useNodesList(params: ListNodesParams, enabled = true) {
-  return useQuery({
-    ...nodesListOptions(params),
+export function useInfiniteNodesList(params: ListNodesParams, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: [...nodeKeys.list(params), "infinite"] as const,
+    queryFn: ({ pageParam }) => fetchNodesList(params, pageParam),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     enabled,
+    staleTime: 15_000,
+    refetchInterval: (query) =>
+      query.state.data?.pages.some((page) =>
+        page.items.some((item) => item.thumbnailStatus === "PENDING"),
+      )
+        ? 1500
+        : false,
   });
 }
 
@@ -81,11 +87,22 @@ export function useNodesSearch(query: string, enabled = true) {
     queryFn: () => fetchNodesSearch(trimmed),
     enabled: enabled && trimmed.length > 0,
     staleTime: 10_000,
+    refetchInterval: (q) =>
+      q.state.data?.items.some((item) => item.thumbnailStatus === "PENDING") ? 1500 : false,
   });
+}
+
+export function getNodeContentUrl(nodeId: string, options?: { readonly proxy?: boolean }): string {
+  const base = `/api/nodes/${encodeURIComponent(nodeId)}/content`;
+  return options?.proxy ? `${base}?proxy=1` : base;
 }
 
 export function getNodeDownloadUrl(nodeId: string): string {
   return `/api/nodes/${encodeURIComponent(nodeId)}/content?download=1`;
+}
+
+export function getNodeThumbnailUrl(nodeId: string): string {
+  return `/api/nodes/${encodeURIComponent(nodeId)}/thumbnail`;
 }
 
 export async function downloadNodesArchive(nodeIds: string[]): Promise<void> {
@@ -144,6 +161,52 @@ export function useRenameNode() {
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: nodeKeys.all });
+    },
+  });
+}
+
+export function useMoveNodes() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: {
+      readonly nodeIds: string[];
+      readonly targetParentId: string | null;
+    }): Promise<{ movedCount: number }> => {
+      const res = await apiClient.api.nodes.move.$patch({
+        json: { nodeIds: params.nodeIds, targetParentId: params.targetParentId },
+      });
+      if (!res.ok) {
+        throw await parseApiError(res, "Unable to move selected items.");
+      }
+      return (await res.json()) as { movedCount: number };
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: nodeKeys.all });
+    },
+  });
+}
+
+export function useCopyNodes() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: {
+      readonly nodeIds: string[];
+      readonly targetParentId: string | null;
+    }): Promise<{ copiedCount: number; nodes: NodeDto[] }> => {
+      const res = await apiClient.api.nodes.copy.$post({
+        json: { nodeIds: params.nodeIds, targetParentId: params.targetParentId },
+      });
+      if (!res.ok) {
+        throw await parseApiError(res, "Unable to copy selected items.");
+      }
+      return (await res.json()) as { copiedCount: number; nodes: NodeDto[] };
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: nodeKeys.all }),
+        queryClient.invalidateQueries({ queryKey: authKeys.me() }),
+        queryClient.invalidateQueries({ queryKey: systemKeys.storage() }),
+      ]);
     },
   });
 }

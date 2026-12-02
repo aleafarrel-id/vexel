@@ -8,7 +8,7 @@ import {
   StarSolidIcon,
   TrashIcon,
   TrashSolidIcon,
-} from "../../lib/icons";
+} from "../../../lib/icons";
 
 export type DriveDestinationId = "my-files" | "starred" | "shared" | "trash";
 

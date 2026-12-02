@@ -114,6 +114,19 @@ export function useMarqueeSelection(params: {
       if (event.target instanceof Element && event.target.closest(IGNORE_START_SELECTOR)) {
         return;
       }
+      // Do not hijack native scrollbar dragging on scrollable list/grid containers.
+      if (event.target instanceof HTMLElement) {
+        const rect = event.target.getBoundingClientRect();
+        const clickedVerticalScrollbar =
+          event.target.scrollHeight > event.target.clientHeight &&
+          event.clientX >= rect.left + event.target.clientWidth;
+        const clickedHorizontalScrollbar =
+          event.target.scrollWidth > event.target.clientWidth &&
+          event.clientY >= rect.top + event.target.clientHeight;
+        if (clickedVerticalScrollbar || clickedHorizontalScrollbar) {
+          return;
+        }
+      }
 
       const initialSelected = new Set(selection.selectedIds);
       dragStateRef.current = {

@@ -4,7 +4,7 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { type ToastContentRenderProps, useToast } from "@astryxdesign/core/Toast";
 import { type ReactNode, type PointerEvent as ReactPointerEvent, useCallback, useRef } from "react";
-import { CheckCircleIcon, CloseIcon, ShieldIcon } from "../lib/icons";
+import { CheckCircleIcon, CloseIcon, ErrorCircleIcon } from "../lib/icons";
 
 export interface AppToastOptions {
   readonly title: string;
@@ -125,7 +125,7 @@ function SlidingToastContent({
     >
       <HStack vAlign="center" gap={3} width="100%">
         <Icon
-          icon={type === "error" ? ShieldIcon : CheckCircleIcon}
+          icon={type === "error" ? ErrorCircleIcon : CheckCircleIcon}
           size="md"
           color={type === "error" ? "error" : "accent"}
         />

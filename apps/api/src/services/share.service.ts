@@ -7,7 +7,7 @@ import type {
   SharePublicInfoDto,
   UpdateShareRequest,
 } from "@vexel/shared";
-import { resolveContentDisposition, sanitizeNodeName } from "@vexel/shared";
+import { preserveFileExtension, resolveContentDisposition, sanitizeNodeName } from "@vexel/shared";
 import type { Repositories } from "../db";
 import type { NodeRow, ShareRow } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
@@ -468,7 +468,11 @@ export class ShareService {
   async streamShareFile(
     ctx: ShareAccessContext,
     nodeId: string,
-    params: { forceDownload: boolean; rangeHeader?: string | undefined },
+    params: {
+      forceDownload: boolean;
+      forceProxy?: boolean | undefined;
+      rangeHeader?: string | undefined;
+    },
   ): Promise<StreamContentOutcome> {
     const node = await this.repos.nodes.findById(nodeId);
     if (!node || node.deletedAt !== null) {
@@ -494,7 +498,11 @@ export class ShareService {
     }
 
     // Presigned redirect (S3 direct transfer)
-    if (this.storage.supportsPresignedUrls && this.storage.getPresignedDownloadUrl) {
+    if (
+      !params.forceProxy &&
+      this.storage.supportsPresignedUrls &&
+      this.storage.getPresignedDownloadUrl
+    ) {
       const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
       if (!allowed) {
         throw new AppError(
@@ -650,14 +658,16 @@ export class ShareService {
     nodeId: string,
     rawName: string,
   ): Promise<NodeDto> {
-    const sanitized = sanitizeNodeName(rawName);
-    if (!sanitized.ok) throw new AppError("VALIDATION_ERROR", 400, sanitized.reason);
-
     const node = await this.repos.nodes.findById(nodeId);
     if (!node || node.deletedAt !== null) {
       throw new AppError("NODE_NOT_FOUND", 404, "Item not found.");
     }
     this.assertWithinScope({ targetNode: node, rootNode: ctx.rootNode, operation: "rename" });
+
+    const effectiveName =
+      node.type === "FILE" ? preserveFileExtension(node.name, rawName) : rawName;
+    const sanitized = sanitizeNodeName(effectiveName);
+    if (!sanitized.ok) throw new AppError("VALIDATION_ERROR", 400, sanitized.reason);
 
     const conflict = await this.repos.nodes.hasActiveSiblingConflict({
       ownerId: ctx.rootNode.ownerId,

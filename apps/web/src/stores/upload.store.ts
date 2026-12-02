@@ -33,6 +33,7 @@ interface UploadStoreState {
   readonly updateTask: (id: string, patch: Partial<UploadTask>) => void;
   readonly removeTask: (id: string) => void;
   readonly dismissFinished: () => void;
+  readonly clearAll: () => void;
   readonly setCollapsed: (isCollapsed: boolean) => void;
 }
 
@@ -90,5 +91,6 @@ export const useUploadStore = create<UploadStoreState>((set) => ({
       tasks: state.tasks.filter((task) => task.status !== "completed" && task.status !== "error"),
     }));
   },
+  clearAll: () => set({ tasks: [], isCollapsed: false }),
   setCollapsed: (isCollapsed) => set({ isCollapsed }),
 }));

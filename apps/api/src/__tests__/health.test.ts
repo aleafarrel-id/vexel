@@ -668,4 +668,134 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
     });
     expect(await s3Adapter.getDiskSpace()).toBeNull();
   });
+
+  it("copies files and folders recursively, auto-disambiguates names, blocks circular copies, and enforces quota", async () => {
+    const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        name: "Copy Tester",
+        email: "copy@vexel.local",
+        password: "copy-secure-password",
+      }),
+    });
+    expect(setupRes.status).toBe(201);
+    const cookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+    const user = AuthUserEnvelopeSchema.parse(await setupRes.json()).user;
+
+    // Create /Projects and /Archive
+    const projectsRes = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ parentId: null, name: "Projects" }),
+    });
+    const projects = NodeEnvelopeSchema.parse(await projectsRes.json()).node;
+
+    const archiveRes = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ parentId: null, name: "Archive" }),
+    });
+    const archive = NodeEnvelopeSchema.parse(await archiveRes.json()).node;
+
+    // Store a file inside /Projects
+    const fileId = Bun.randomUUIDv7();
+    const fileKey = `blobs/${fileId}`;
+    const payload = new TextEncoder().encode("hello vexel copy");
+    await storage.putStream({
+      key: fileKey,
+      stream: new ReadableStream({
+        start(c) {
+          c.enqueue(payload);
+          c.close();
+        },
+      }),
+    });
+    await db.repos.nodes.insertFileNodeWithQuota({
+      id: fileId,
+      ownerId: user.id,
+      parentId: projects.id,
+      type: "FILE",
+      name: "notes.txt",
+      path: `/${projects.id}/${fileId}/`,
+      size: payload.byteLength,
+      mimeType: "text/plain",
+      storageKey: fileKey,
+    });
+
+    // 1) Copying a file into the same folder auto-renames to "notes (copy).txt"
+    const sameFolderCopyRes = await app.request(`${APP_ORIGIN}/api/nodes/copy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ nodeIds: [fileId], targetParentId: projects.id }),
+    });
+    expect(sameFolderCopyRes.status).toBe(201);
+    const sameFolderCopyBody = (await sameFolderCopyRes.json()) as {
+      copiedCount: number;
+      nodes: Array<{ id: string; name: string; size: number }>;
+    };
+    expect(sameFolderCopyBody.copiedCount).toBe(1);
+    expect(sameFolderCopyBody.nodes[0]?.name).toBe("notes (copy).txt");
+    expect(sameFolderCopyBody.nodes[0]?.id).not.toBe(fileId);
+
+    // Verify copied file content is readable from its own blob
+    const copiedContentRes = await app.request(
+      `${APP_ORIGIN}/api/nodes/${sameFolderCopyBody.nodes[0]?.id}/content?proxy=1`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(copiedContentRes.status).toBe(200);
+    expect(await copiedContentRes.text()).toBe("hello vexel copy");
+
+    // 2) Copying a folder into itself must fail with 400 INVALID_NODE_MOVE
+    const circularCopyRes = await app.request(`${APP_ORIGIN}/api/nodes/copy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ nodeIds: [projects.id], targetParentId: projects.id }),
+    });
+    expect(circularCopyRes.status).toBe(400);
+    expect(ErrorEnvelopeSchema.parse(await circularCopyRes.json()).error.code).toBe(
+      "INVALID_NODE_MOVE",
+    );
+
+    // 3) Copying /Projects into /Archive recursively copies its 2 files
+    const folderCopyRes = await app.request(`${APP_ORIGIN}/api/nodes/copy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ nodeIds: [projects.id], targetParentId: archive.id }),
+    });
+    expect(folderCopyRes.status).toBe(201);
+    const folderCopyBody = (await folderCopyRes.json()) as {
+      copiedCount: number;
+      nodes: Array<{ id: string; name: string }>;
+    };
+    expect(folderCopyBody.copiedCount).toBe(1);
+    const copiedProjectsId = folderCopyBody.nodes[0]?.id;
+    expect(copiedProjectsId).toBeTruthy();
+
+    const listCopiedRes = await app.request(
+      `${APP_ORIGIN}/api/nodes?parentId=${copiedProjectsId}`,
+      { headers: { Cookie: cookie } },
+    );
+    expect(listCopiedRes.status).toBe(200);
+    const listCopiedBody = (await listCopiedRes.json()) as { items: Array<{ name: string }> };
+    expect(listCopiedBody.items.map((item) => item.name).sort()).toEqual([
+      "notes (copy).txt",
+      "notes.txt",
+    ]);
+
+    // 4) Enforce storage quota on copy (413 QUOTA_EXCEEDED)
+    const quotaUpdateRes = await app.request(`${APP_ORIGIN}/api/admin/users/${user.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: cookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ storageQuota: payload.byteLength * 4 }),
+    });
+    expect(quotaUpdateRes.status).toBe(200);
+    const quotaFailRes = await app.request(`${APP_ORIGIN}/api/nodes/copy`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ nodeIds: [fileId], targetParentId: archive.id }),
+    });
+    expect(quotaFailRes.status).toBe(413);
+    expect(ErrorEnvelopeSchema.parse(await quotaFailRes.json()).error.code).toBe("QUOTA_EXCEEDED");
+  });
 });

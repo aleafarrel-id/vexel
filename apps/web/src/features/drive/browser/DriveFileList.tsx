@@ -20,26 +20,31 @@ import {
   useTableSortable,
 } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { type NodeDto, type NodeSortField, type SortDirection, formatBytes } from "@vexel/shared";
 import {
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,
   useCallback,
+  useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
-import { EmptyIllustration } from "../../components/EmptyIllustration";
-import { FileIcon, FolderSolidIcon, ShieldIcon, StarSolidIcon } from "../../lib/icons";
-import { getNodeDownloadUrl } from "../../lib/queries/nodes.queries";
-import type { DriveViewMode } from "../../stores/view.store";
+import { EmptyIllustration } from "../../../components/EmptyIllustration";
+import { NodePreview } from "../../../components/NodePreview";
+import { ErrorCircleIcon, FileIcon, StarSolidIcon } from "../../../lib/icons";
+import { type DriveViewMode, useViewStore } from "../../../stores/view.store";
+import { type DriveDestination, formatNodeDate } from "../layout/drive-destinations";
 import { DriveTileGrid, DriveTileGridSkeleton } from "./DriveTileGrid";
-import { type DriveDestination, formatNodeDate } from "./drive-destinations";
 import type { DriveSelectionController } from "./use-drive-selection";
+import { LIST_DEFAULT_ROW_HEIGHT_PX, shouldPrefetchNextPage } from "./virtual-layout";
 
 const INTERACTIVE_ROW_TARGET_SELECTOR =
   'button, a, input, label, [role="checkbox"], [role="separator"], [data-vexel-node-open]';
 
 const SKELETON_NAME_WIDTHS = [156, 204, 132, 180, 96];
+const LIST_PREFETCH_ROW_THRESHOLD = 15;
 
 function DriveFileListSkeleton({ isTrashView }: { readonly isTrashView: boolean }) {
   return (
@@ -48,7 +53,7 @@ function DriveFileListSkeleton({ isTrashView }: { readonly isTrashView: boolean 
         <TableHeader>
           <TableRow>
             <TableHeaderCell>
-              <Skeleton width={16} height={16} />
+              <Skeleton width={16} height={16} radius={1} />
             </TableHeaderCell>
             <TableHeaderCell>
               <Skeleton width={16} height={16} />
@@ -62,7 +67,7 @@ function DriveFileListSkeleton({ isTrashView }: { readonly isTrashView: boolean 
           {SKELETON_NAME_WIDTHS.map((nameWidth, rowIndex) => (
             <TableRow key={nameWidth}>
               <TableCell>
-                <Skeleton width={16} height={16} index={rowIndex * 5} />
+                <Skeleton width={16} height={16} index={rowIndex * 5} radius={1} />
               </TableCell>
               <TableCell>
                 <Skeleton width={24} height={24} index={rowIndex * 5 + 1} />
@@ -101,6 +106,11 @@ export interface DriveFileListProps {
   readonly viewMode: DriveViewMode;
   readonly selection: DriveSelectionController;
   readonly onOpenFolder: (folder: NodeDto) => void;
+  readonly onOpenFile: (file: NodeDto) => void;
+  readonly hasNextPage?: boolean | undefined;
+  readonly isFetchingNextPage?: boolean | undefined;
+  readonly onLoadMore?: (() => void) | undefined;
+  readonly scrollResetKey?: string | undefined;
 }
 
 export function DriveFileList({
@@ -118,8 +128,82 @@ export function DriveFileList({
   viewMode,
   selection,
   onOpenFolder,
+  onOpenFile,
+  hasNextPage = false,
+  isFetchingNextPage = false,
+  onLoadMore,
+  scrollResetKey,
 }: DriveFileListProps) {
-  const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
+  const columnWidths = useViewStore((s) => s.columnWidths);
+  const setColumnWidths = useViewStore((s) => s.setColumnWidths);
+  const [tableScrollEl, setTableScrollEl] = useState<HTMLDivElement | null>(null);
+  const rowHeightRef = useRef<number>(LIST_DEFAULT_ROW_HEIGHT_PX);
+
+  const isListActive = viewMode === "list" && !isLoading && !error && items.length > 0;
+
+  const rowVirtualizer = useVirtualizer({
+    count: isListActive ? items.length : 0,
+    getScrollElement: () => tableScrollEl,
+    estimateSize: () => rowHeightRef.current,
+    getItemKey: (index) => items[index]?.id ?? index,
+    overscan: 8,
+    initialRect: { width: 960, height: 720 },
+  });
+
+  // Calibrate row pitch from the rendered Astryx table row once so zoom/font scaling stays exact.
+  useEffect(() => {
+    if (!isListActive || !tableScrollEl) return;
+    const firstRow = tableScrollEl.querySelector<HTMLTableRowElement>(
+      "tbody tr[data-vexel-node-row]",
+    );
+    if (!firstRow) return;
+    const measured = Math.round(firstRow.getBoundingClientRect().height);
+    if (measured > 20 && Math.abs(measured - rowHeightRef.current) >= 1) {
+      rowHeightRef.current = measured;
+      rowVirtualizer.measure();
+    }
+  }, [isListActive, rowVirtualizer, tableScrollEl]);
+
+  // Reset scroll offset when navigating folders, tabs, or changing sort order.
+  useEffect(() => {
+    if (tableScrollEl && scrollResetKey !== undefined) {
+      tableScrollEl.scrollTop = 0;
+    }
+  }, [scrollResetKey, tableScrollEl]);
+
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const firstVisibleIndex = virtualRows[0]?.index ?? 0;
+  const lastVisibleIndex = virtualRows[virtualRows.length - 1]?.index;
+  const totalVirtualSize = rowVirtualizer.getTotalSize();
+  const paddingTop = virtualRows[0]?.start ?? 0;
+  const paddingBottom =
+    virtualRows.length > 0
+      ? Math.max(0, totalVirtualSize - (virtualRows[virtualRows.length - 1]?.end ?? 0))
+      : 0;
+
+  const visibleItems = useMemo(() => {
+    if (!isListActive || lastVisibleIndex === undefined || lastVisibleIndex < firstVisibleIndex) {
+      return [] as NodeDto[];
+    }
+    return items.slice(firstVisibleIndex, lastVisibleIndex + 1);
+  }, [firstVisibleIndex, isListActive, items, lastVisibleIndex]);
+
+  useEffect(() => {
+    if (
+      isListActive &&
+      onLoadMore &&
+      shouldPrefetchNextPage({
+        lastVisibleIndex,
+        totalLoadedCount: items.length,
+        threshold: LIST_PREFETCH_ROW_THRESHOLD,
+        hasNextPage,
+        isFetchingNextPage,
+      })
+    ) {
+      onLoadMore();
+    }
+  }, [hasNextPage, isFetchingNextPage, isListActive, items.length, lastVisibleIndex, onLoadMore]);
+
   const columns = useMemo<TableColumn<NodeDto>[]>(
     () => [
       {
@@ -128,14 +212,7 @@ export function DriveFileList({
         width: pixel(28),
         align: "center",
         sortable: false,
-        renderCell: (node) => (
-          <Icon
-            icon={node.type === "FOLDER" ? FolderSolidIcon : FileIcon}
-            color={node.type === "FOLDER" ? "yellow" : "secondary"}
-            size={node.type === "FOLDER" ? "lg" : "md"}
-            label={node.type === "FOLDER" ? "Folder" : "File"}
-          />
-        ),
+        renderCell: (node) => <NodePreview node={node} size="sm" />,
       },
       {
         key: "name",
@@ -159,15 +236,19 @@ export function DriveFileList({
               variant="ghost"
               size="sm"
               label={node.name}
-              href={getNodeDownloadUrl(node.id)}
+              onClick={() => onOpenFile(node)}
             />
           );
 
           return (
-            <HStack vAlign="center" gap={2}>
-              {name}
+            <HStack data-vexel-name-cell="" vAlign="center" hAlign="between" gap={2} width="100%">
+              <VStack data-vexel-truncate-wrap="" gap={0}>
+                {name}
+              </VStack>
               {!isTrashView && node.isStarred && (
-                <Icon icon={StarSolidIcon} color="yellow" size="xsm" />
+                <VStack data-vexel-row-star="" vAlign="center" hAlign="center" aria-label="Starred">
+                  <Icon icon={StarSolidIcon} color="accent" size="xsm" />
+                </VStack>
               )}
             </HStack>
           );
@@ -199,7 +280,7 @@ export function DriveFileList({
           ),
       },
     ],
-    [isSearchActive, isTrashView, onOpenFolder],
+    [isSearchActive, isTrashView, onOpenFile, onOpenFolder],
   );
 
   const resizeColumns = useMemo(
@@ -213,7 +294,7 @@ export function DriveFileList({
     columns: resizeColumns,
     columnWidths,
     onColumnResizeEnd: (updates) => {
-      setColumnWidths((previous) => ({ ...previous, ...updates }));
+      setColumnWidths(updates);
     },
   });
 
@@ -275,14 +356,52 @@ export function DriveFileList({
     [selection],
   );
 
+  const virtualScrollPlugin = useMemo<TablePlugin<NodeDto>>(
+    () => ({
+      rowModel: "flat",
+      transformScrollWrapper: (props) => ({
+        ...props,
+        htmlProps: {
+          ...props.htmlProps,
+          ref: setTableScrollEl,
+          "data-vexel-table-scroll": "",
+        },
+        beforeTable:
+          paddingTop > 0 ? (
+            <VStack data-vexel-virtual-spacer="" height={paddingTop} aria-hidden="true" />
+          ) : undefined,
+        afterTable:
+          paddingBottom > 0 || isFetchingNextPage ? (
+            <>
+              {paddingBottom > 0 && (
+                <VStack data-vexel-virtual-spacer="" height={paddingBottom} aria-hidden="true" />
+              )}
+              {isFetchingNextPage && (
+                <HStack
+                  data-vexel-load-more-row=""
+                  hAlign="center"
+                  vAlign="center"
+                  paddingBlock={3}
+                >
+                  <Text type="supporting">Loading more items…</Text>
+                </HStack>
+              )}
+            </>
+          ) : undefined,
+      }),
+    }),
+    [isFetchingNextPage, paddingBottom, paddingTop],
+  );
+
   const plugins = useMemo(
     () => ({
       columnResize: columnResizePlugin,
       selection: selectionPlugin,
       sort: sortPlugin,
       rowClick: rowClickPlugin,
+      virtualScroll: virtualScrollPlugin,
     }),
-    [columnResizePlugin, rowClickPlugin, selectionPlugin, sortPlugin],
+    [columnResizePlugin, rowClickPlugin, selectionPlugin, sortPlugin, virtualScrollPlugin],
   );
 
   if (isLoading) {
@@ -300,7 +419,7 @@ export function DriveFileList({
           headingLevel={2}
           title="Unable to load files"
           description={error.message || "Check your connection and try again."}
-          icon={<Icon icon={ShieldIcon} size="lg" color="error" />}
+          icon={<Icon icon={ErrorCircleIcon} size="lg" color="error" />}
           actions={<Button variant="primary" label="Try again" onClick={onRetry} />}
         />
       </VStack>
@@ -335,6 +454,11 @@ export function DriveFileList({
         isTrashView={isTrashView}
         selection={selection}
         onOpenFolder={onOpenFolder}
+        onOpenFile={onOpenFile}
+        hasNextPage={hasNextPage}
+        isFetchingNextPage={isFetchingNextPage}
+        onLoadMore={onLoadMore}
+        scrollResetKey={scrollResetKey}
       />
     );
   }
@@ -348,13 +472,15 @@ export function DriveFileList({
       onPointerDownCapture={captureResizePointer}
     >
       <Table<NodeDto>
-        data={[...items]}
+        data={visibleItems}
         columns={columns}
         idKey="id"
         density="spacious"
         dividers="rows"
         hasHover
         textOverflow="truncate"
+        rowIndexStart={firstVisibleIndex + 1}
+        rowCount={items.length}
         plugins={plugins}
       />
     </Card>

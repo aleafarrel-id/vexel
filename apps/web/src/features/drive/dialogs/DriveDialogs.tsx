@@ -3,10 +3,10 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import type { NodeDto } from "@vexel/shared";
+import { type NodeDto, preserveFileExtension, splitFileNameExtension } from "@vexel/shared";
 import { useEffect, useState } from "react";
-import { useCreateFolder, useRenameNode } from "../../lib/queries/nodes.queries";
-import { useAppToast } from "../../lib/toast";
+import { useCreateFolder, useRenameNode } from "../../../lib/queries/nodes.queries";
+import { useAppToast } from "../../../lib/toast";
 
 interface CreateFolderDialogProps {
   readonly isOpen: boolean;
@@ -69,13 +69,13 @@ export function CreateFolderDialog({ isOpen, onOpenChange, parentId }: CreateFol
           width="100%"
         />
         <HStack hAlign="end" gap={2}>
+          <Button variant="primary" label="Create" isLoading={isPending} onClick={handleSubmit} />
           <Button
             variant="secondary"
             label="Cancel"
             onClick={() => onOpenChange(false)}
             isDisabled={isPending}
           />
-          <Button variant="primary" label="Create" isLoading={isPending} onClick={handleSubmit} />
         </HStack>
       </VStack>
     </Dialog>
@@ -88,6 +88,7 @@ interface RenameNodeDialogProps {
 }
 
 export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
+  const [latchedNode, setLatchedNode] = useState<NodeDto | null>(null);
   const [name, setName] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { mutate: renameNode, isPending } = useRenameNode();
@@ -95,10 +96,15 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
 
   useEffect(() => {
     if (node) {
-      setName(node.name);
+      setLatchedNode(node);
+      setName(node.type === "FILE" ? splitFileNameExtension(node.name).stem : node.name);
       setErrorMessage(null);
     }
   }, [node]);
+
+  const displayNode = node ?? latchedNode;
+  const lockedExtension =
+    displayNode?.type === "FILE" ? splitFileNameExtension(displayNode.name).extension : "";
 
   const handleSubmit = () => {
     if (!node) return;
@@ -107,13 +113,14 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
       setErrorMessage("Enter a new name.");
       return;
     }
-    if (trimmed === node.name) {
+    const finalName = node.type === "FILE" ? preserveFileExtension(node.name, trimmed) : trimmed;
+    if (finalName === node.name) {
       onClose();
       return;
     }
     setErrorMessage(null);
     renameNode(
-      { id: node.id, name: trimmed },
+      { id: node.id, name: finalName },
       {
         onSuccess: (updated) => {
           showToast({ title: `Renamed to "${updated.name}"`, uniqueID: "drive-node-renamed" });
@@ -130,7 +137,7 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
     <Dialog
       isOpen={node !== null}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !isPending) onClose();
       }}
       purpose="form"
       width={420}
@@ -138,15 +145,20 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
     >
       <VStack padding={4}>
         <DialogHeader
-          title={node?.type === "FOLDER" ? "Rename folder" : "Rename file"}
+          title={displayNode?.type === "FOLDER" ? "Rename folder" : "Rename file"}
           onOpenChange={(open) => {
-            if (!open) onClose();
+            if (!open && !isPending) onClose();
           }}
         />
       </VStack>
       <VStack gap={4} padding={4}>
         <TextInput
           label="Name"
+          description={
+            lockedExtension
+              ? `Extension ${lockedExtension} is locked and will be kept automatically.`
+              : undefined
+          }
           value={name}
           onChange={(val) => {
             setName(val);
@@ -159,8 +171,8 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
           width="100%"
         />
         <HStack hAlign="end" gap={2}>
-          <Button variant="ghost" label="Cancel" onClick={onClose} isDisabled={isPending} />
           <Button variant="primary" label="Save" isLoading={isPending} onClick={handleSubmit} />
+          <Button variant="secondary" label="Cancel" onClick={onClose} isDisabled={isPending} />
         </HStack>
       </VStack>
     </Dialog>
@@ -172,6 +184,7 @@ interface ConfirmDeleteDialogProps {
   readonly title: string;
   readonly description: string;
   readonly confirmLabel: string;
+  readonly confirmVariant?: "destructive" | "primary";
   readonly isPending: boolean;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
@@ -182,38 +195,49 @@ export function ConfirmDeleteDialog({
   title,
   description,
   confirmLabel,
+  confirmVariant = "destructive",
   isPending,
   onCancel,
   onConfirm,
 }: ConfirmDeleteDialogProps) {
+  const [latchedCopy, setLatchedCopy] = useState({ title, description, confirmLabel });
+
+  useEffect(() => {
+    if (isOpen) {
+      setLatchedCopy({ title, description, confirmLabel });
+    }
+  }, [confirmLabel, description, isOpen, title]);
+
+  const copy = isOpen ? { title, description, confirmLabel } : latchedCopy;
+
   return (
     <Dialog
       isOpen={isOpen}
       onOpenChange={(open) => {
         if (!open && !isPending) onCancel();
       }}
-      purpose="info"
+      purpose={confirmVariant === "destructive" ? "form" : "info"}
       width={420}
       padding={0}
     >
       <VStack padding={4}>
         <DialogHeader
-          title={title}
+          title={copy.title}
           onOpenChange={(open) => {
             if (!open && !isPending) onCancel();
           }}
         />
       </VStack>
       <VStack gap={4} padding={4}>
-        <Text type="body">{description}</Text>
+        <Text type="body">{copy.description}</Text>
         <HStack hAlign="end" gap={2}>
-          <Button variant="ghost" label="Cancel" onClick={onCancel} isDisabled={isPending} />
           <Button
-            variant="destructive"
-            label={confirmLabel}
+            variant={confirmVariant}
+            label={copy.confirmLabel}
             isLoading={isPending}
             onClick={onConfirm}
           />
+          <Button variant="secondary" label="Cancel" onClick={onCancel} isDisabled={isPending} />
         </HStack>
       </VStack>
     </Dialog>

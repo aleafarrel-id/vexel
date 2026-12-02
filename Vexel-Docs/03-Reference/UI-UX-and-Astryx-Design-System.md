@@ -65,7 +65,7 @@ Synthesizing our `astryx`, `ui-taste`, `ui-ux-pro-max`, `apple-design`, and `web
 
 ### 2.2 Client UI State (`zustand`)
 - `useSelectionStore`: `selectedIds: Set<string>`, `anchorId: string | null`, supporting single click, `Ctrl/Cmd + Click` toggle, `Shift + Click` contiguous range selection, `Ctrl/Cmd + A` select all, and `Escape` clear.
-- `useViewStore`: `viewMode: 'grid' | 'list'`, `sortBy`, `sortDir`, `isSidebarCollapsed`, `isDetailsPaneOpen` (persisted via versioned key `vexel:view:v1` in `localStorage`).
+- `useViewStore`: `viewMode: 'list' | 'tiles'`, `sortBy`, `sortDir`, `columnWidths` (persisted via versioned key `vexel:view:v1` in `localStorage`).
 - `useUploadStore`: Global background queue surviving route navigation (`queued | uploading | paused | completed | error`, byte progress, smoothed `bytesPerSec`, retry counter, abort controller).
 
 ---
@@ -78,6 +78,7 @@ The authenticated `/drive` workspace follows a calm, structured **Microsoft OneD
 
 1. **Three-Tier Vertical Rhythm:**
    - **Directory Header:** Displays the active destination heading (`My Files`, `Starred`, `Trash`) or heading-scale `Breadcrumbs` (`My Files > Documents`) on the left, with Search and the primary `+ New` dropdown on the right.
+   - **File-list counts and empty Trash:** Keep the current item count visible for file-list destinations, including `0 items` after an empty result has loaded; do not show a false zero while the result is still loading. Keep `Empty trash` in the Trash header regardless of the item count, disabling it only while the list is unavailable or the request is pending. When Trash is empty, activating the button shows an informational toast and does not open the confirmation dialog or send a delete request. When items exist, require confirmation before permanently deleting them.
    - **Contextual Selection Action Bar:** Positioned directly **between** the directory header and the file table container. It appears only when one or more items are selected, exposing relevant single/batch actions (`Download`, `Star`/`Unstar`, `Rename` when 1 item is selected, `Move to Trash` - or `Restore` and `Delete permanently` in Trash) on the left and a dismissible `× N selected` chip on the right.
    - **Elevated File/Folder Table Container:** Rounded surface holding the tabular file list with generous row breathing room.
 2. **Zero Per-Row Action Clutter:**
@@ -91,20 +92,38 @@ The authenticated `/drive` workspace follows a calm, structured **Microsoft OneD
    - Column headers (`Name`, `Modified` / `Deleted`, `File size`) toggle `ASC` / `DESC` sorting via `GET /api/nodes?sortBy=...&sortDir=...` while keeping folders grouped before files.
 5. **Explicit Column Alignment:**
    - Keep row selection in its own centered checkbox column, followed by a narrow centered file-type icon column. Give the icon header and each row icon accessible names; the `Name` column contains the file or folder name, not its type icon.
+   - Use semantic theme colors for format badges and keep the document silhouette distinct from the list surface in both themes.
    - Give `Name` the majority of the table width; keep `Modified` / `Deleted` and `File size` compact at the right side of the table, with their headings and values left-aligned, including folder size placeholders (`-`).
    - Use the same horizontal content inset for the directory toolbar and table so their edges align.
    - Keep selection indicators visually compact while preserving the row's full interaction area; use primary text contrast for metadata in selected rows.
    - Allow users to resize the `Name`, `Modified` / `Deleted`, and `File size` columns with Astryx's accessible pointer and keyboard controls; maintain pointer capture until the drag ends, keep selection and file-type columns fixed, and retain adjusted widths for the mounted table view. Keep resize lines hidden until their handles are hovered or focused, and constrain them to the header.
    - Show geometry-matched skeleton rows during list and search loading while keeping the table headings visible.
 
-### 3.2 Virtualization, Drag & Drop & Upload Engine
+### 3.2 In-App File Previewer (`FilePreviewModal`)
 
-1. **Virtualized Canvas (`@tanstack/react-virtual`):**
-   - *List View:* Row virtualization over tabular columns (`Name`, `Modified`, `Size`, `Actions`).
-   - *Grid View:* Row virtualization with dynamic column count computed via `ResizeObserver` so folders with `10,000+` photos maintain 60 FPS and minimal DOM nodes.
+Clicking a file name (or pressing `Enter`/`Space` on a single selected file) opens a fullscreen Astryx `Dialog` previewer matching the workspace theme — never hijacking the page with raw browser chrome or SPA 404 navigation:
+
+- **Supported Inline Preview Categories:**
+  - **Raster Images (`PNG`, `JPG`, `WebP`, `GIF`, `AVIF`):** Full-canvas viewer with a single top header and a floating bottom dock pill (`-`, editable `%` zoom input, presets, `+`, fit to screen, fullscreen), smooth pan/scroll, and prev/next file navigation (`←` / `→`) within the active folder.
+  - **PDF Documents (`application/pdf`):** Powered by headless **Mozilla PDF.js (`pdfjs-dist`)** rendered to `<canvas>` with an overlaid selectable `TextLayer` (allowing users to highlight and copy text natively) inside custom Astryx-themed controls (continuous scroll, collapsible page thumbnail rail, page navigation `1 / N`, editable zoom `-`/`+`/presets/fit, fullscreen, download) with automatic same-origin `?proxy=1` fallback if S3/R2 bucket CORS is unconfigured.
+  - **Video (`MP4`, `WebM`, `M4V`, `MOV`):** Custom Astryx-themed HTML5 video player (`VideoPreview.tsx`) streaming with HTTP `Range` (`206 Partial Content`) seeking and automatic `?proxy=1` stream recovery, featuring click-to-play/double-click fullscreen, a clean text-free frosted buffering spinner (`Spinner shade="onMedia"`), an auto-hiding floating Astryx control dock (interactive `Slider` scrubber with safe EOF seek clamping, `±10s` skip, mute + volume `Slider`, tabular timestamps, repeat toggle, playback speed menu, Picture-in-Picture, and fullscreen), and keyboard shortcuts (`Space`/`K`, `J`/`L`, `M`, `F`, `↑`/`↓`). Visible video items in Drive also lazily extract a single poster frame in the browser (`video-thumbnail.ts`) and persist it once via `PUT /api/nodes/:id/thumbnail` (server-sanitized via `sharp` into a `400×400` WebP) so Drive Tiles & List views display crisp video thumbnails without requiring `ffmpeg` in Docker.
+  - **Audio (`FLAC`, `MP3`, `M4A`, `WAV`, `OGG`, `OPUS`):** Lazy-loaded custom Astryx audio player (`AudioPreview.tsx`) streaming with HTTP `Range` seeking, featuring bounded `2 MiB` Range metadata & embedded album artwork extraction via `music-metadata` (falling back to a calm music icon when no cover art is embedded), Astryx `Slider` scrubber and volume control, skip `±10s`, repeat toggle, and playback speed selector.
+  - **Plain Text, Markdown & Code (`TXT`, `MD`, `JSON`, `TS/JS`, `CSS`, `YAML`, `SQL`, `CSV`, `LOG`, etc.):** Bounded `1 MiB` `Range` fetch rendered strictly as escaped plain text inside `<pre><code>` (zero HTML/SVG execution, preserving Anti-XSS guarantees).
+  - **Read-Only Office Documents (`.docx`, `.xlsx`, `.pptx` — *Implemented*):** Client-side, read-only Office document previews powered by **`@silurus/ooxml`** (MIT, Rust parsers compiled to WebAssembly + HTML5 Canvas 2D via lazy-loaded format subpaths `@silurus/ooxml/docx`, `@silurus/ooxml/xlsx`, and `@silurus/ooxml/pptx`) running in Web Workers (`mode: "worker"`, with automatic main-thread fallback). Each viewer streams through same-origin `?proxy=1` with a strict `32 MiB` client preview limit, local/embedded font defaults (zero external font CDN requests), selectable text / spreadsheet clipboard copy, collapsible lazy page/slide thumbnails (`.docx`/`.pptx`, rasterized via worker `renderPageToBitmap`/`renderSlideToBitmap` into 2D `<canvas>` with immediate `ImageBitmap.close()` cleanup), immediate first visible worksheet activation with bottom worksheet tabs (`.xlsx`), editable zoom controls, and fullscreen — keeping Docker containers free of heavy LibreOffice dependencies and preventing untrusted raw HTML/DOM injection.
+  - **Unsupported Formats (`ZIP`, `EXE`, `PSD`, legacy binary `.doc`/`.xls`/`.ppt`, etc.):** Clean Astryx fallback panel displaying the rounded `FileTypeIcon`, metadata, and a primary **Download** button.
+- **Anti-XSS Rule Preserved:** `.svg`, `.html`, `.xml`, and `.js` are **never** rendered as live HTML/SVG documents; they are either shown as escaped source text or offered for download.
+
+### 3.3 Virtualization, Cursor Pagination, Drag & Drop & Upload Engine
+
+1. **Virtualized Canvas & Infinite Cursor Pagination (`@tanstack/react-virtual` + `useInfiniteQuery`) — *Implemented*:**
+   - **Pinned Workspace Command Slot:** `LayoutContent` uses `isScrollable={false}` so the Directory Header and the contextual View/Selection bar (`DriveViewBar` / `DriveSelectionBar`) remain pinned above the scrollable file viewport in both List and Grid modes.
+   - **List View (`DriveFileList.tsx`):** Virtualizes rows through `@tanstack/react-virtual` inside Astryx `Table`'s scroll wrapper (`transformScrollWrapper`) with a sticky `<thead>`, preserving column resizing, sorting, selection checkboxes, and ARIA `aria-rowindex`/`aria-rowcount`.
+   - **Grid View (`DriveTileGrid.tsx`):** Virtualizes responsive tile rows via `@tanstack/react-virtual` with dynamic column counts computed by `ResizeObserver` (`minmax(11.5rem, 1fr)`).
+   - **Cursor Pagination (`useInfiniteNodesList`):** Sends the server `cursor` via `useInfiniteQuery` and automatically prefetches subsequent pages as the virtualizer approaches the bottom of loaded items (displaying `N+ items` while additional pages remain).
+   - *Verification note:* The target `10,000+` items at `60 FPS` throughput claim remains a target performance goal until formally benchmarked against a `10,000+` real dataset.
 2. **Desktop-Grade Manipulation:**
-   - **OS Drag & Drop:** Full-window dropzone overlay supporting recursive directory trees via `DataTransferItem.webkitGetAsEntry()`.
-   - **Internal Drag & Drop (`@dnd-kit`):** Drag single or multi-selected items onto target folders or any ancestor segment in the `BreadcrumbBar` (with keyboard alternative via "Move to…" modal for WCAG compliance).
+   - **OS Drag & Drop (*Implemented*):** Show a dashed accent outline around the AppShell main content only, with no full-screen scrim or centered card. Keep recursive directory support via `DataTransferItem.webkitGetAsEntry()`.
+   - **Internal Drag & Drop (`@dnd-kit`, *Target — Not Yet Implemented*):** Drag single or multi-selected items onto target folders or any ancestor segment in the `BreadcrumbBar` (keyboard/accessible Move & Copy is already implemented via the OneDrive-style `FolderPickerDialog`).
    - **Keyboard Shortcuts:**
      | Shortcut | Action |
      | :--- | :--- |

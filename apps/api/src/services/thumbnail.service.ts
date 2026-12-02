@@ -2,6 +2,7 @@ import { isThumbnailableMime } from "@vexel/shared";
 import type { Logger } from "pino";
 import sharp from "sharp";
 import type { Repositories } from "../db";
+import { AppError } from "../errors/app-error";
 import type { StorageAdapter } from "../storage/adapter";
 
 /** Maximum source image byte size eligible for in-process decoding (anti-OOM). */
@@ -85,6 +86,68 @@ export class ThumbnailService {
     return new Promise((resolve) => {
       this.idleWaiters.push(resolve);
     });
+  }
+
+  /**
+   * Sanitizes and persists a client-extracted raster poster frame (e.g. from a
+   * browser-decoded video) by always re-encoding through `sharp` as a bounded
+   * 400x400 WebP thumbnail. Never stores raw client bytes directly.
+   */
+  public async saveClientThumbnail(params: {
+    readonly ownerId: string;
+    readonly nodeId: string;
+    readonly sourceBytes: Uint8Array;
+  }): Promise<{ readonly thumbnailStatus: "READY"; readonly thumbnailKey: string }> {
+    const thumbKey = `thumbs/${params.nodeId}.webp`;
+    let webpBuffer: Buffer;
+    try {
+      webpBuffer = await sharp(params.sourceBytes, {
+        limitInputPixels: MAX_INPUT_PIXELS,
+        sequentialRead: true,
+        failOn: "error",
+      })
+        .rotate()
+        .resize(THUMBNAIL_DIMENSION_PX, THUMBNAIL_DIMENSION_PX, {
+          fit: "inside",
+          withoutEnlargement: true,
+        })
+        .webp({ quality: THUMBNAIL_WEBP_QUALITY })
+        .toBuffer();
+    } catch {
+      throw new AppError("VALIDATION_ERROR", 400, "Invalid thumbnail image.");
+    }
+
+    const webpUint8 = new Uint8Array(
+      webpBuffer.buffer,
+      webpBuffer.byteOffset,
+      webpBuffer.byteLength,
+    );
+
+    await this.storage.putStream({
+      key: thumbKey,
+      contentLength: webpUint8.byteLength,
+      mimeType: "image/webp",
+      stream: new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(webpUint8);
+          controller.close();
+        },
+      }),
+    });
+
+    const updated = await this.repos.nodes.updateThumbnailState({
+      ownerId: params.ownerId,
+      nodeId: params.nodeId,
+      thumbnailStatus: "READY",
+      thumbnailKey: thumbKey,
+    });
+
+    if (!updated) {
+      await this.storage.delete(thumbKey).catch(() => undefined);
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+
+    return { thumbnailStatus: "READY", thumbnailKey: thumbKey };
   }
 
   /**

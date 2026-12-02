@@ -1,0 +1,572 @@
+import { Button } from "@astryxdesign/core/Button";
+import { Center } from "@astryxdesign/core/Center";
+import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { Icon } from "@astryxdesign/core/Icon";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import type { NodeDto } from "@vexel/shared";
+import * as pdfjsLib from "pdfjs-dist";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronDownIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CollapseSidebarIcon,
+  DownloadIcon,
+  ErrorCircleIcon,
+  ExitFullscreenIcon,
+  ExpandSidebarIcon,
+  FitPageIcon,
+  FullscreenIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from "../../../lib/icons";
+import { getNodeContentUrl, getNodeDownloadUrl } from "../../../lib/queries/nodes.queries";
+import { PreviewLoadingBar } from "../PreviewLoadingBar";
+import { PdfPageSlot } from "./PdfPageSlot";
+
+pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
+  "pdfjs-dist/build/pdf.worker.min.mjs",
+  import.meta.url,
+).toString();
+
+const BASE_PDF_SCALE = 1.25;
+const MIN_ZOOM_PERCENT = 50;
+const MAX_ZOOM_PERCENT = 300;
+const ZOOM_STEP_PERCENT = 15;
+const ZOOM_PRESETS = [50, 75, 100, 125, 150, 200, 250] as const;
+const THUMB_TARGET_WIDTH = 92;
+
+function clampZoomPercent(raw: number): number {
+  return Math.min(MAX_ZOOM_PERCENT, Math.max(MIN_ZOOM_PERCENT, Math.round(raw)));
+}
+
+async function fetchPdfBytesWithProgress(
+  nodeId: string,
+  expectedTotalBytes: number,
+  signal: AbortSignal,
+  onProgress: (percent: number) => void,
+): Promise<Uint8Array> {
+  const res = await fetch(getNodeContentUrl(nodeId, { proxy: true }), {
+    credentials: "include",
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error("Unable to load PDF document.");
+  }
+
+  const headerLen = Number(res.headers.get("content-length") ?? 0);
+  const totalBytes = headerLen > 0 ? headerLen : expectedTotalBytes;
+
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    onProgress(100);
+    return buf;
+  }
+
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let loaded = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      chunks.push(value);
+      loaded += value.byteLength;
+      if (totalBytes > 0) {
+        onProgress(Math.min(99, Math.round((loaded / totalBytes) * 100)));
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = new Uint8Array(loaded);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  onProgress(100);
+  return merged;
+}
+
+/**
+ * OneDrive-inspired continuous PDF reader powered by headless Mozilla PDF.js:
+ * - Zero-CORS same-origin streaming with determinate shimmer progress bar.
+ * - Animated collapsible lazy-rendered left thumbnail rail.
+ * - Deterministic scroll-position page tracking (zero page-number flickering).
+ * - Editable manual zoom % input + quick presets + native fullscreen.
+ */
+export function PdfPreview({ node }: { readonly node: NodeDto }) {
+  const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
+  const [numPages, setNumPages] = useState(0);
+  const [basePageSize, setBasePageSize] = useState({ width: 595, height: 842 });
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageInput, setPageInput] = useState("1");
+  const [zoomPercent, setZoomPercent] = useState(100);
+  const [zoomInput, setZoomInput] = useState("100%");
+  const [showThumbnails, setShowThumbnails] = useState(true);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [loadPercent, setLoadPercent] = useState<number | null>(null);
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const rootRef = useRef<HTMLElement | null>(null);
+  const [viewportEl, setViewportEl] = useState<HTMLElement | null>(null);
+  const [sidebarEl, setSidebarEl] = useState<HTMLElement | null>(null);
+  const programmaticScrollUntilRef = useRef(0);
+
+  const applyZoomPercent = useCallback((next: number) => {
+    const clamped = clampZoomPercent(next);
+    setZoomPercent(clamped);
+    setZoomInput(`${clamped}%`);
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let activeTask: ReturnType<typeof pdfjsLib.getDocument> | null = null;
+
+    setIsLoading(true);
+    setLoadPercent(null);
+    setErrorMessage(null);
+    setPdfDoc(null);
+    setNumPages(0);
+    setCurrentPage(1);
+    setPageInput("1");
+    setZoomPercent(100);
+    setZoomInput("100%");
+
+    void fetchPdfBytesWithProgress(node.id, node.size, controller.signal, (pct) => {
+      if (!controller.signal.aborted) setLoadPercent(pct);
+    })
+      .then((bytes) => {
+        const loadingTask = pdfjsLib.getDocument({ data: bytes });
+        activeTask = loadingTask;
+        return loadingTask.promise;
+      })
+      .then(async (doc) => {
+        if (controller.signal.aborted) {
+          void activeTask?.destroy();
+          return;
+        }
+        const firstPage = await doc.getPage(1);
+        const vp = firstPage.getViewport({ scale: 1 });
+        if (controller.signal.aborted) {
+          void activeTask?.destroy();
+          return;
+        }
+        setBasePageSize({ width: vp.width, height: vp.height });
+        setPdfDoc(doc);
+        setNumPages(doc.numPages);
+        setIsLoading(false);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setErrorMessage(err instanceof Error ? err.message : "Unable to display PDF.");
+        setIsLoading(false);
+      });
+
+    return () => {
+      controller.abort();
+      if (activeTask) {
+        void activeTask.destroy();
+      }
+    };
+  }, [node.id, node.size]);
+
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      setIsFullscreen(Boolean(document.fullscreenElement));
+    };
+    document.addEventListener("fullscreenchange", onFullscreenChange);
+    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+  }, []);
+
+  // Deterministic rAF-throttled scroll tracker: picks the single page overlapping the
+  // viewport's upper-center focal line so the page counter never flickers.
+  useEffect(() => {
+    if (!viewportEl || numPages <= 1) return;
+
+    let rafId: number | null = null;
+
+    const computeActivePage = () => {
+      rafId = null;
+      if (performance.now() < programmaticScrollUntilRef.current) return;
+
+      const slots = viewportEl.querySelectorAll<HTMLElement>('[data-vexel-pdf-slot="page"]');
+      if (slots.length === 0) return;
+
+      const focalY = viewportEl.scrollTop + viewportEl.clientHeight * 0.35;
+      let bestPage = 1;
+      let bestDistance = Number.POSITIVE_INFINITY;
+
+      for (const slot of slots) {
+        const top = slot.offsetTop;
+        const bottom = top + slot.offsetHeight;
+        const pageNum = Number(slot.dataset.pageNumber);
+        if (!Number.isFinite(pageNum)) continue;
+
+        if (focalY >= top && focalY <= bottom) {
+          bestPage = pageNum;
+          break;
+        }
+        const center = (top + bottom) / 2;
+        const dist = Math.abs(center - focalY);
+        if (dist < bestDistance) {
+          bestDistance = dist;
+          bestPage = pageNum;
+        }
+      }
+
+      setCurrentPage((prev) => {
+        if (prev !== bestPage) {
+          setPageInput(String(bestPage));
+          return bestPage;
+        }
+        return prev;
+      });
+    };
+
+    const handleScroll = () => {
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(computeActivePage);
+      }
+    };
+
+    viewportEl.addEventListener("scroll", handleScroll, { passive: true });
+    return () => {
+      viewportEl.removeEventListener("scroll", handleScroll);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [numPages, viewportEl]);
+
+  const scrollToPage = useCallback(
+    (targetPage: number) => {
+      const clamped = Math.min(Math.max(1, targetPage), Math.max(1, numPages));
+      programmaticScrollUntilRef.current = performance.now() + 500;
+      setCurrentPage(clamped);
+      setPageInput(String(clamped));
+      const targetEl = viewportEl?.querySelector<HTMLElement>(
+        `[data-vexel-pdf-slot="page"][data-page-number="${clamped}"]`,
+      );
+      targetEl?.scrollIntoView({ behavior: "smooth", block: "start" });
+    },
+    [numPages, viewportEl],
+  );
+
+  // Keep active thumbnail visible in the left rail as the main document scrolls.
+  useEffect(() => {
+    if (!showThumbnails || !sidebarEl) return;
+    const activeThumb = sidebarEl.querySelector<HTMLElement>(
+      `[data-vexel-pdf-thumb-btn="${currentPage}"]`,
+    );
+    activeThumb?.scrollIntoView({ block: "nearest" });
+  }, [currentPage, showThumbnails, sidebarEl]);
+
+  const handleToggleFullscreen = () => {
+    if (!rootRef.current) return;
+    if (document.fullscreenElement) {
+      void document.exitFullscreen();
+    } else {
+      void rootRef.current.requestFullscreen();
+    }
+  };
+
+  const handleCommitPageInput = () => {
+    const parsed = Number.parseInt(pageInput.trim(), 10);
+    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= numPages) {
+      scrollToPage(parsed);
+    } else {
+      setPageInput(String(currentPage));
+    }
+  };
+
+  const handleCommitZoomInput = () => {
+    const digits = zoomInput.replace(/[^0-9.]/g, "");
+    const parsed = Number.parseFloat(digits);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      applyZoomPercent(parsed);
+    } else {
+      setZoomInput(`${zoomPercent}%`);
+    }
+  };
+
+  const handleFitToPage = useCallback(() => {
+    if (!viewportEl) return;
+    const availW = Math.max(200, viewportEl.clientWidth - 48);
+    const availH = Math.max(200, viewportEl.clientHeight - 48);
+    const fitScale = Math.min(availW / basePageSize.width, availH / basePageSize.height);
+    applyZoomPercent((fitScale / BASE_PDF_SCALE) * 100);
+  }, [applyZoomPercent, basePageSize.height, basePageSize.width, viewportEl]);
+
+  const zoomPresetItems = useMemo<DropdownMenuOption[]>(
+    () => [
+      {
+        label: "Fit to page",
+        onClick: handleFitToPage,
+      },
+      { type: "divider" },
+      ...ZOOM_PRESETS.map((preset) => ({
+        label: `${preset}%`,
+        onClick: () => applyZoomPercent(preset),
+      })),
+    ],
+    [applyZoomPercent, handleFitToPage],
+  );
+
+  const pageNumbers = useMemo(
+    () => Array.from({ length: numPages }, (_, index) => index + 1),
+    [numPages],
+  );
+
+  const scale = (zoomPercent / 100) * BASE_PDF_SCALE;
+  const thumbScale = THUMB_TARGET_WIDTH / Math.max(basePageSize.width, 1);
+  const thumbHeight = basePageSize.height * thumbScale;
+
+  if (isLoading) {
+    return <PreviewLoadingBar label="Loading document…" percent={loadPercent} placement="center" />;
+  }
+
+  if (errorMessage || !pdfDoc) {
+    return (
+      <Center axis="both" height="100%" width="100%" padding={6}>
+        <EmptyState
+          isCompact
+          headingLevel={2}
+          title="Unable to preview PDF"
+          description={errorMessage ?? "Download the file to view it locally."}
+          icon={<Icon icon={ErrorCircleIcon} size="lg" color="error" />}
+          actions={
+            <Button
+              variant="primary"
+              label="Download"
+              icon={<Icon icon={DownloadIcon} size="sm" />}
+              href={getNodeDownloadUrl(node.id)}
+            />
+          }
+        />
+      </Center>
+    );
+  }
+
+  return (
+    <VStack ref={rootRef} data-vexel-pdf-reader="" height="100%" width="100%" gap={0}>
+      <HStack
+        data-vexel-pdf-toolbar=""
+        hAlign="between"
+        vAlign="center"
+        paddingInline={3}
+        paddingBlock={2}
+        gap={3}
+        wrap="wrap"
+      >
+        <HStack vAlign="center" gap={2}>
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            label={showThumbnails ? "Hide page thumbnails" : "Show page thumbnails"}
+            tooltip={showThumbnails ? "Hide pages" : "Show pages"}
+            icon={
+              <Icon icon={showThumbnails ? CollapseSidebarIcon : ExpandSidebarIcon} size="sm" />
+            }
+            onClick={() => setShowThumbnails((v) => !v)}
+          />
+
+          <HStack vAlign="center" gap={1}>
+            <Button
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              label="Previous page"
+              tooltip="Previous page"
+              isDisabled={currentPage <= 1}
+              icon={<Icon icon={ChevronLeftIcon} size="sm" />}
+              onClick={() => scrollToPage(currentPage - 1)}
+            />
+            <Text type="supporting">Page</Text>
+            <VStack data-vexel-pdf-page-input="" gap={0}>
+              <TextInput
+                label="Page number"
+                isLabelHidden
+                size="sm"
+                inputMode="numeric"
+                value={pageInput}
+                onChange={setPageInput}
+                onEnter={handleCommitPageInput}
+                width={52}
+              />
+            </VStack>
+            <Text type="supporting" hasTabularNumbers>
+              / {numPages}
+            </Text>
+            <Button
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              label="Next page"
+              tooltip="Next page"
+              isDisabled={currentPage >= numPages}
+              icon={<Icon icon={ChevronRightIcon} size="sm" />}
+              onClick={() => scrollToPage(currentPage + 1)}
+            />
+          </HStack>
+        </HStack>
+
+        <HStack vAlign="center" gap={1}>
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            label="Zoom out"
+            tooltip="Zoom out"
+            isDisabled={zoomPercent <= MIN_ZOOM_PERCENT}
+            icon={<Icon icon={ZoomOutIcon} size="sm" />}
+            onClick={() => applyZoomPercent(zoomPercent - ZOOM_STEP_PERCENT)}
+          />
+          <VStack data-vexel-pdf-zoom-input="" gap={0}>
+            <TextInput
+              label="Zoom percentage"
+              isLabelHidden
+              size="sm"
+              inputMode="numeric"
+              value={zoomInput}
+              onChange={setZoomInput}
+              onEnter={handleCommitZoomInput}
+              width={68}
+            />
+          </VStack>
+          <DropdownMenu
+            renderTrigger={(triggerProps) => (
+              <Button
+                {...triggerProps}
+                variant="ghost"
+                size="sm"
+                isIconOnly
+                label="Zoom presets"
+                tooltip="Zoom presets"
+                icon={<Icon icon={ChevronDownIcon} size="sm" />}
+              />
+            )}
+            placement="below"
+            alignment="end"
+            menuWidth={112}
+            items={zoomPresetItems}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            label="Zoom in"
+            tooltip="Zoom in"
+            isDisabled={zoomPercent >= MAX_ZOOM_PERCENT}
+            icon={<Icon icon={ZoomInIcon} size="sm" />}
+            onClick={() => applyZoomPercent(zoomPercent + ZOOM_STEP_PERCENT)}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            label="Fit to page"
+            tooltip="Fit to page"
+            icon={<Icon icon={FitPageIcon} size="sm" />}
+            onClick={handleFitToPage}
+          />
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            tooltip={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            icon={<Icon icon={isFullscreen ? ExitFullscreenIcon : FullscreenIcon} size="sm" />}
+            onClick={handleToggleFullscreen}
+          />
+        </HStack>
+      </HStack>
+
+      <HStack data-vexel-pdf-workspace="" width="100%" gap={0}>
+        <VStack
+          ref={setSidebarEl}
+          data-vexel-pdf-sidebar=""
+          data-collapsed={showThumbnails ? "false" : "true"}
+          aria-hidden={!showThumbnails}
+          gap={3}
+          padding={3}
+          isScrollable
+        >
+          {pageNumbers.map((pageNum) => {
+            const isActive = pageNum === currentPage;
+            return (
+              <VStack
+                key={pageNum}
+                data-vexel-pdf-thumb-item=""
+                data-vexel-pdf-thumb-btn={pageNum}
+                data-active={isActive ? "true" : undefined}
+                hAlign="center"
+                gap={1}
+              >
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  label={`Go to page ${pageNum}`}
+                  data-vexel-pdf-thumb-trigger=""
+                  data-active={isActive ? "true" : undefined}
+                  onClick={() => scrollToPage(pageNum)}
+                >
+                  <PdfPageSlot
+                    pdfDoc={pdfDoc}
+                    pageNumber={pageNum}
+                    scale={thumbScale}
+                    placeholderWidth={THUMB_TARGET_WIDTH}
+                    placeholderHeight={thumbHeight}
+                    scrollRoot={sidebarEl}
+                    rootMargin="250px 0px"
+                    variant="thumb"
+                    isEnabled={showThumbnails}
+                  />
+                </Button>
+                <Text
+                  type="supporting"
+                  size="xsm"
+                  color={isActive ? "accent" : "secondary"}
+                  hasTabularNumbers
+                >
+                  {pageNum}
+                </Text>
+              </VStack>
+            );
+          })}
+        </VStack>
+
+        <VStack
+          ref={setViewportEl}
+          data-vexel-pdf-viewport=""
+          hAlign="center"
+          gap={5}
+          padding={6}
+          isScrollable
+        >
+          {pageNumbers.map((pageNum) => (
+            <PdfPageSlot
+              key={pageNum}
+              pdfDoc={pdfDoc}
+              pageNumber={pageNum}
+              scale={scale}
+              placeholderWidth={basePageSize.width * scale}
+              placeholderHeight={basePageSize.height * scale}
+              scrollRoot={viewportEl}
+              rootMargin="650px 0px"
+              variant="page"
+            />
+          ))}
+        </VStack>
+      </HStack>
+    </VStack>
+  );
+}

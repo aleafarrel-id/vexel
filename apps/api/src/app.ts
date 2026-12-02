@@ -60,7 +60,7 @@ export function createApp(deps: AppDependencies) {
   });
 
   const authService = new AuthService(deps.db.repos);
-  const nodeService = new NodeService(deps.db.repos, deps.storage);
+  const nodeService = new NodeService(deps.db.repos, deps.storage, thumbnailService);
   const shareService = new ShareService(deps.db.repos, deps.storage, appSecret);
   const uploadService = new UploadService(deps.db.repos, deps.storage, thumbnailService);
   const adminService = new AdminService({

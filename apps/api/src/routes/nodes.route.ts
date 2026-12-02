@@ -2,6 +2,7 @@ import { zValidator } from "@hono/zod-validator";
 import {
   BatchNodeIdsRequestSchema,
   ContentDownloadQuerySchema,
+  CopyNodesRequestSchema,
   CreateFolderRequestSchema,
   ListNodesQuerySchema,
   MoveNodesRequestSchema,
@@ -64,6 +65,12 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
       const result = await deps.nodeService.moveNodes(user.id, input);
       return c.json(result, 200);
     })
+    .post("/copy", zValidator("json", CopyNodesRequestSchema, zodHook), async (c) => {
+      const user = c.get("user");
+      const input = c.req.valid("json");
+      const result = await deps.nodeService.copyNodes(user.id, input);
+      return c.json(result, 201);
+    })
     .patch(
       "/:id/star",
       zValidator("param", NodeIdParamSchema, zodHook),
@@ -106,13 +113,15 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
       async (c) => {
         const user = c.get("user");
         const { id } = c.req.valid("param");
-        const { download } = c.req.valid("query");
+        const { download, proxy } = c.req.valid("query");
         const forceDownload = download === "1" || download === "true";
+        const forceProxy = proxy === "1" || proxy === "true";
 
         const outcome = await deps.nodeService.streamFileContent({
           ownerId: user.id,
           nodeId: id,
           forceDownload,
+          forceProxy,
           rangeHeader: c.req.header("range"),
         });
 
@@ -145,6 +154,26 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
         status: outcome.status,
         headers: outcome.headers,
       });
+    })
+    .put("/:id/thumbnail", zValidator("param", NodeIdParamSchema, zodHook), async (c) => {
+      const user = c.get("user");
+      const { id } = c.req.valid("param");
+      const body = c.req.raw.body;
+      if (!body) {
+        return c.json(
+          { error: { code: "VALIDATION_ERROR", message: "Thumbnail body cannot be empty." } },
+          400,
+        );
+      }
+      const rawLength = c.req.header("content-length");
+      const parsedLength = rawLength ? Number.parseInt(rawLength, 10) : undefined;
+      const result = await deps.nodeService.saveVideoThumbnail({
+        ownerId: user.id,
+        nodeId: id,
+        stream: body,
+        contentLength: Number.isFinite(parsedLength) ? parsedLength : undefined,
+      });
+      return c.json(result, 200);
     })
     .post("/archive", zValidator("json", BatchNodeIdsRequestSchema, zodHook), async (c) => {
       const user = c.get("user");

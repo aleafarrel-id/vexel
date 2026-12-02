@@ -6,6 +6,7 @@ import {
   lazyRouteComponent,
   redirect,
 } from "@tanstack/react-router";
+import { UUID_V7_REGEX } from "@vexel/shared";
 import {
   RouteErrorFallback,
   RouteNotFoundPage,
@@ -96,9 +97,35 @@ const resetPasswordRoute = createRoute({
   ),
 });
 
+const DRIVE_TABS = new Set(["my-files", "starred", "shared", "trash"] as const);
+export type DriveTabParam = "my-files" | "starred" | "shared" | "trash";
+
+export interface DriveRouteSearch {
+  readonly tab?: DriveTabParam | undefined;
+  readonly folder?: string | undefined;
+  readonly preview?: string | undefined;
+}
+
 const driveRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/drive",
+  validateSearch: (search: Record<string, unknown>): DriveRouteSearch => {
+    const rawTab = typeof search.tab === "string" ? search.tab : undefined;
+    const tab =
+      rawTab && DRIVE_TABS.has(rawTab as DriveTabParam) ? (rawTab as DriveTabParam) : undefined;
+    const rawFolder = typeof search.folder === "string" ? search.folder : undefined;
+    const folder =
+      rawFolder && UUID_V7_REGEX.test(rawFolder) && (!tab || tab === "my-files")
+        ? rawFolder
+        : undefined;
+    const rawPreview = typeof search.preview === "string" ? search.preview : undefined;
+    const preview = rawPreview && UUID_V7_REGEX.test(rawPreview) ? rawPreview : undefined;
+    return {
+      ...(tab && tab !== "my-files" ? { tab } : {}),
+      ...(folder ? { folder } : {}),
+      ...(preview ? { preview } : {}),
+    };
+  },
   beforeLoad: async () => {
     const status = await queryClient.ensureQueryData(systemStatusOptions);
     if (status.needsSetup) {

@@ -36,6 +36,49 @@ export function sanitizeNodeName(rawName: string): SanitizeNameResult {
 }
 
 /**
+ * Splits a file name into its editable stem and locked trailing extension
+ * (e.g. `"report.pdf"` -> `{ stem: "report", extension: ".pdf" }`).
+ * Dotfiles (`".env"`) and extensionless names (`"README"`) return an empty extension.
+ */
+export function splitFileNameExtension(fileName: string): {
+  readonly stem: string;
+  readonly extension: string;
+} {
+  const normalized = fileName.normalize("NFC").trim();
+  const lastDot = normalized.lastIndexOf(".");
+  if (lastDot <= 0 || lastDot >= normalized.length - 1) {
+    return { stem: normalized, extension: "" };
+  }
+  return {
+    stem: normalized.slice(0, lastDot),
+    extension: normalized.slice(lastDot),
+  };
+}
+
+/**
+ * Enforces that renaming a file can never strip or alter its original extension.
+ * If the caller omits or changes the extension, the original extension is re-appended.
+ */
+export function preserveFileExtension(originalName: string, requestedName: string): string {
+  const { extension } = splitFileNameExtension(originalName);
+  const trimmed = requestedName.normalize("NFC").trim();
+  if (!extension || trimmed.length === 0) {
+    return trimmed;
+  }
+
+  const lowerTrimmed = trimmed.toLowerCase();
+  const lowerExt = extension.toLowerCase();
+  if (lowerTrimmed.endsWith(lowerExt) && trimmed.length > extension.length) {
+    const stem = trimmed.slice(0, trimmed.length - extension.length).trimEnd();
+    return stem.length > 0 ? `${stem}${extension}` : trimmed;
+  }
+
+  const strippedTrailingDots = trimmed.replace(/\.+$/, "").trimEnd();
+  const safeStem = strippedTrailingDots.length > 0 ? strippedTrailingDots : trimmed;
+  return `${safeStem}${extension}`;
+}
+
+/**
  * Verifies that a target node lies within a root node's Materialized Path subtree.
  * Both rootPath and targetPath must follow the canonical `/<ancestor_id>/<node_id>/` format.
  */

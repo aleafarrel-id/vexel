@@ -1,0 +1,75 @@
+/* ==========================================================================
+   Floating Upload Queue Card & Shimmer Progress Bar
+   ========================================================================== */
+[data-vexel-upload-tray] {
+  position: fixed;
+  inset-inline-end: var(--spacing-6);
+  inset-block-end: var(--spacing-6);
+  z-index: 45;
+  max-width: calc(100vw - var(--spacing-8));
+  overflow: hidden;
+  animation: vexel-bar-enter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-vexel-upload-header] {
+  border-bottom: 1px solid var(--color-border);
+}
+
+[data-vexel-upload-list] {
+  max-height: 16rem;
+}
+
+[data-vexel-upload-row] + [data-vexel-upload-row] {
+  border-top: 1px solid var(--color-border);
+}
+
+[data-vexel-upload-meta],
+[data-vexel-upload-text] {
+  min-width: 0;
+  flex: 1;
+}
+
+[data-vexel-upload-error] {
+  color: var(--color-error);
+}
+
+[data-vexel-upload-progress="active"] [role="progressbar"] {
+  position: relative;
+  overflow: hidden;
+}
+
+[data-vexel-upload-progress="active"] [role="progressbar"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--color-accent) 32%, transparent) 45%,
+    color-mix(in srgb, var(--color-text-primary) 26%, transparent) 55%,
+    transparent 100%
+  );
+  transform: translateX(-100%);
+  animation: vexel-progress-shimmer 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* ==========================================================================
+   Keyframes & Reduced Motion
+   ========================================================================== */
+@keyframes vexel-progress-shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-vexel-upload-tray],
+  [data-vexel-upload-progress="active"] [role="progressbar"]::after {
+    animation: none;
+  }
+}

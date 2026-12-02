@@ -115,6 +115,7 @@ export function useDriveSelection(items: readonly NodeDto[]): DriveSelectionCont
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (document.querySelector('[role="dialog"]')) return;
       const target = event.target as HTMLElement | null;
       const isEditable =
         target instanceof HTMLInputElement ||

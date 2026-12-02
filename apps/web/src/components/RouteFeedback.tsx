@@ -5,7 +5,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { type ErrorComponentProps, useRouter } from "@tanstack/react-router";
 import { AuthShell } from "../features/auth/AuthShell";
 import { ApiClientError } from "../lib/api-client";
-import { ShieldIcon } from "../lib/icons";
+import { ErrorCircleIcon } from "../lib/icons";
 import { EmptyIllustration } from "./EmptyIllustration";
 
 export function RoutePendingFallback() {
@@ -70,7 +70,7 @@ export function RouteErrorFallback({ error, reset }: ErrorComponentProps) {
         headingLevel={2}
         title={isNetworkOrApi ? "Unable to load" : "Unable to display page"}
         description={description}
-        icon={<Icon icon={ShieldIcon} size="lg" color="error" />}
+        icon={<Icon icon={ErrorCircleIcon} size="lg" color="error" />}
         actions={
           isNetworkOrApi ? (
             <Button

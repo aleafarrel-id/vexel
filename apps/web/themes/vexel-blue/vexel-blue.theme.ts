@@ -7,6 +7,21 @@ import {vexelBlueSettings} from './vexel-blue.settings';
 export const vexelBlueTheme = defineTheme({
   extends: vexelBlueSettings,
   name: 'vexel-blue',
+  localTokens: {
+    '--vexel-file-badge-text': 'var(--color-on-dark)',
+    '--vexel-file-badge-blue': '#2563EB',
+    '--vexel-file-badge-green': '#16A34A',
+    '--vexel-file-badge-orange': '#EA580C',
+    '--vexel-file-badge-red': '#DC2626',
+    '--vexel-file-badge-sky': '#0284C7',
+    '--vexel-file-badge-purple': '#7C3AED',
+    '--vexel-file-badge-violet': '#6D28D9',
+    '--vexel-file-badge-pink': '#DB2777',
+    '--vexel-file-badge-amber': '#D97706',
+    '--vexel-file-badge-teal': '#0D9488',
+    '--vexel-file-badge-indigo': '#4F46E5',
+    '--vexel-file-badge-gray': '#64748B',
+  },
   components: {
     dialog: {
       base: {

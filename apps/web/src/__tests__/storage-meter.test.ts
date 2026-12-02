@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { UNLIMITED_QUOTA } from "@vexel/shared";
-import { resolveStorageMeter } from "../features/drive/storage-meter";
+import { resolveStorageMeter } from "../features/drive/layout/storage-meter";
 
 describe("resolveStorageMeter", () => {
   it("uses personal quota for quota-limited accounts even if disk info is passed", () => {

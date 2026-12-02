@@ -1,0 +1,167 @@
+/* ==========================================================================
+   Workspace Shell & Collapsible Sidebar
+   ========================================================================== */
+
+/* Bypass AppShell's rigid-body column translate and cloned DOM ghost snapshot on sidebar toggle;
+   animate sidebar width smoothly in CSS so right-aligned toolbar controls stay anchored. */
+[data-vexel-workspace-shell] {
+  --duration-medium: 0ms;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+[data-vexel-workspace-shell] :is(input, textarea, [contenteditable="true"]) {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+[data-vexel-workspace-shell] [role="main"] {
+  position: relative;
+}
+
+[data-vexel-workspace-shell] .astryx-side-nav > *,
+[data-vexel-workspace-shell] [role="main"] > * {
+  --duration-medium: var(--_astryx-pre-tempo-duration-medium, 300ms);
+}
+
+[data-vexel-workspace-shell] .astryx-side-nav {
+  transition: width var(--_astryx-pre-tempo-duration-medium, 300ms) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-vexel-workspace-shell] .astryx-side-nav[data-vexel-sidebar-collapsed="true"] {
+  width: var(--spacing-12);
+}
+
+@starting-style {
+  [data-vexel-workspace-shell]
+    .astryx-side-nav[data-vexel-sidebar-has-toggled="true"][data-vexel-sidebar-collapsed="true"] {
+    width: var(--vexel-sidebar-expanded-width);
+  }
+}
+
+[data-vexel-workspace-shell]:has([data-resizing]) .astryx-side-nav {
+  transition: none;
+}
+
+[data-vexel-workspace-shell]
+  .astryx-side-nav
+  :is(.astryx-side-nav-heading, .astryx-side-nav-item, .astryx-text) {
+  white-space: nowrap;
+}
+
+/* Keep collapsed icons at their expanded inline start while the rail shrinks. */
+[data-vexel-workspace-shell]
+  .astryx-side-nav[data-vexel-sidebar-collapsed="true"]
+  > :has(.astryx-side-nav-heading),
+[data-vexel-workspace-shell]
+  .astryx-side-nav[data-vexel-sidebar-collapsed="true"]
+  > :has([data-vexel-sidebar-storage]) {
+  align-items: flex-start;
+}
+
+[data-vexel-workspace-shell]
+  .astryx-side-nav[data-vexel-sidebar-collapsed="true"]
+  .astryx-side-nav-section {
+  align-self: flex-start;
+}
+
+[data-vexel-workspace-shell]
+  .astryx-side-nav
+  > :has([data-vexel-sidebar-storage])
+  .astryx-side-nav-section {
+  transition: transform var(--_astryx-pre-tempo-duration-medium, 300ms)
+    cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-vexel-workspace-shell]
+  .astryx-side-nav[data-vexel-sidebar-collapsed="true"]
+  > :has([data-vexel-sidebar-storage])
+  .astryx-side-nav-section {
+  transform: translateX(calc(0rem - var(--spacing-2)));
+}
+
+@starting-style {
+  [data-vexel-workspace-shell]
+    .astryx-side-nav[data-vexel-sidebar-has-toggled="true"][data-vexel-sidebar-collapsed="true"]
+    > :has([data-vexel-sidebar-storage])
+    .astryx-side-nav-section {
+    transform: none;
+  }
+
+  [data-vexel-workspace-shell]
+    .astryx-side-nav[data-vexel-sidebar-has-toggled="true"][data-vexel-sidebar-collapsed="false"]
+    > :has([data-vexel-sidebar-storage])
+    .astryx-side-nav-section {
+    transform: translateX(calc(0rem - var(--spacing-2)));
+  }
+}
+
+[data-vexel-workspace-shell] [data-vexel-sidebar-storage] {
+  position: relative;
+}
+
+[data-vexel-workspace-shell] [data-vexel-sidebar-storage-compact] {
+  display: none;
+}
+
+[data-vexel-workspace-shell]
+  .astryx-side-nav[data-vexel-sidebar-collapsed="true"]
+  [data-vexel-sidebar-storage-details] {
+  visibility: hidden;
+}
+
+/* Keep the compact storage action over its reserved slot so footer items stay anchored. */
+[data-vexel-workspace-shell]
+  .astryx-side-nav[data-vexel-sidebar-collapsed="true"]
+  [data-vexel-sidebar-storage-compact] {
+  display: flex;
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+.astryx-side-nav-item[data-selected="selected"] {
+  position: relative;
+  background-color: transparent !important;
+  color: var(--color-text-primary) !important;
+}
+
+.astryx-side-nav-item[data-selected="selected"]:hover {
+  background-color: var(--color-background-hover) !important;
+}
+
+.astryx-side-nav-item[data-selected="selected"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3px;
+  height: var(--spacing-4);
+  border-radius: var(--radius-full);
+  background-color: var(--color-accent);
+}
+
+.astryx-side-nav-item[data-selected="selected"] svg {
+  color: var(--color-accent);
+}
+
+/* ==========================================================================
+   Reduced Motion
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  [data-vexel-workspace-shell] .astryx-side-nav,
+  [data-vexel-workspace-shell] .astryx-side-nav > *,
+  [data-vexel-workspace-shell] [role="main"] > *,
+  [data-vexel-workspace-shell]
+    .astryx-side-nav
+    > :has([data-vexel-sidebar-storage])
+    .astryx-side-nav-section {
+    transition: none;
+  }
+
+  [data-vexel-workspace-shell] .astryx-side-nav {
+    transition-duration: 0.01ms !important;
+  }
+}

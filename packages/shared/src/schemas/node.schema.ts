@@ -59,6 +59,9 @@ export const MoveNodesRequestSchema = z.object({
 });
 export type MoveNodesRequest = z.infer<typeof MoveNodesRequestSchema>;
 
+export const CopyNodesRequestSchema = MoveNodesRequestSchema;
+export type CopyNodesRequest = z.infer<typeof CopyNodesRequestSchema>;
+
 export const StarNodeRequestSchema = z.object({
   isStarred: z.boolean(),
 });
@@ -71,6 +74,7 @@ export type BatchNodeIdsRequest = z.infer<typeof BatchNodeIdsRequestSchema>;
 
 export const ContentDownloadQuerySchema = z.object({
   download: z.enum(["0", "1", "true", "false"]).optional(),
+  proxy: z.enum(["0", "1", "true", "false"]).optional(),
 });
 
 export const NodeDtoSchema = z.object({

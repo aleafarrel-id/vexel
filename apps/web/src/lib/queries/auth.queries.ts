@@ -6,6 +6,8 @@ import type {
   ResetPasswordRequest,
   SetupRequest,
 } from "@vexel/shared";
+import { resetAllUploadTasks } from "../../features/drive/uploads/upload-engine";
+import { clearVideoThumbnailCache } from "../../features/preview/media/video-thumbnail";
 import { useAuthStore } from "../../stores/auth.store";
 import { apiClient, parseApiError } from "../api-client";
 import { systemKeys } from "./system.queries";
@@ -79,6 +81,8 @@ export function useLogout() {
       }
     },
     onSettled: () => {
+      resetAllUploadTasks();
+      clearVideoThumbnailCache();
       setUser(null);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), null);
       queryClient.removeQueries({

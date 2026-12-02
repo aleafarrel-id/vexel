@@ -10,6 +10,16 @@ const API_PROXY = {
 
 export default defineConfig({
   plugins: [react()],
+  optimizeDeps: {
+    // Keep @silurus/ooxml out of esbuild pre-bundling so its relative
+    // `new URL("*_parser_bg.wasm", import.meta.url)` asset paths resolve in dev.
+    exclude: [
+      "@silurus/ooxml",
+      "@silurus/ooxml/docx",
+      "@silurus/ooxml/xlsx",
+      "@silurus/ooxml/pptx",
+    ],
+  },
   resolve: {
     dedupe: ["react", "react-dom"],
   },

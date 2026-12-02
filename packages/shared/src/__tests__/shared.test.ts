@@ -2,8 +2,10 @@ import { describe, expect, it } from "bun:test";
 import {
   StorageKeySchema,
   isWithinMaterializedPath,
+  preserveFileExtension,
   resolveContentDisposition,
   sanitizeNodeName,
+  splitFileNameExtension,
 } from "../index";
 
 describe("@vexel/shared security & domain helpers", () => {
@@ -47,6 +49,19 @@ describe("@vexel/shared security & domain helpers", () => {
     expect(sanitizeNodeName("sub/file.txt").ok).toBe(false);
     expect(sanitizeNodeName("sub\\file.txt").ok).toBe(false);
     expect(sanitizeNodeName("null\x00byte.txt").ok).toBe(false);
+  });
+
+  it("locks original file extensions during rename even if removed or changed", () => {
+    expect(splitFileNameExtension("report.pdf")).toEqual({ stem: "report", extension: ".pdf" });
+    expect(splitFileNameExtension(".env")).toEqual({ stem: ".env", extension: "" });
+    expect(splitFileNameExtension("README")).toEqual({ stem: "README", extension: "" });
+
+    expect(preserveFileExtension("report.pdf", "quarterly")).toBe("quarterly.pdf");
+    expect(preserveFileExtension("report.pdf", "quarterly.pdf")).toBe("quarterly.pdf");
+    expect(preserveFileExtension("report.pdf", "quarterly.PDF")).toBe("quarterly.pdf");
+    expect(preserveFileExtension("report.pdf", "quarterly.exe")).toBe("quarterly.exe.pdf");
+    expect(preserveFileExtension("report.pdf", "quarterly...")).toBe("quarterly.pdf");
+    expect(preserveFileExtension("README", "CHANGELOG")).toBe("CHANGELOG");
   });
 
   it("enforces strict ShareScope ancestry boundaries", () => {

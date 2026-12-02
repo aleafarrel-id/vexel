@@ -114,8 +114,8 @@ export class LocalDiskAdapter implements StorageAdapter {
     const hasher = new Bun.CryptoHasher("sha256");
     let bytesWritten = 0;
 
-    const handle = await open(tmpPath, "w", 0o640);
     const reader = params.stream.getReader();
+    const handle = await open(tmpPath, "w", 0o640);
 
     try {
       while (true) {

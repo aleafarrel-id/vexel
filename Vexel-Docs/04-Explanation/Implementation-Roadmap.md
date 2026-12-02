@@ -118,7 +118,7 @@ flowchart LR
 - Build the frontend only after Phases 1–3 backend contracts and their acceptance gates are stable.
 - Complete `/setup`, `/login`, `/register`, and `/reset-password` flows and connect the authenticated `/drive` UI to the existing API.
 - Build file and folder browsing, search, breadcrumbs, selection, create/rename/move/star/trash/restore actions, and Grid/List views.
-- Build the resumable upload queue, public share pages and owner share controls, previews, and admin console using the Astryx workflow described in [[UI-UX-and-Astryx-Design-System]].
+- Build the resumable upload queue, public share pages and owner share controls, previews (including selectable PDF text, custom audio player, and read-only Office `.docx`/`.xlsx`/`.pptx` previews via client-side `@silurus/ooxml` WASM/Canvas with worker `ImageBitmap` thumbnails and auto-activated initial worksheet), and admin console using the Astryx workflow described in [[UI-UX-and-Astryx-Design-System]].
 - Build one shared Settings dialog for all authenticated users, including admins, with searchable settings navigation and a content pane. Put the theme preference under Appearance and keep it out of the Drive toolbar; an unset preference defaults to System.
 - Keep the Admin Dashboard as a separate, protected `/admin` destination. Add an admin-only entry to the shared Settings dialog without hiding the shared user settings from admins.
 

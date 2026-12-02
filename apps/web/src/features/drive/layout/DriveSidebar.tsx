@@ -5,14 +5,14 @@ import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdes
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { type CSSProperties, useState } from "react";
-import { BrandLogo } from "../../components/BrandLogo";
+import { BrandLogo } from "../../../components/BrandLogo";
 import {
   CollapseSidebarIcon,
   ExpandSidebarIcon,
   LogOutIcon,
   SettingsIcon,
   StorageIcon,
-} from "../../lib/icons";
+} from "../../../lib/icons";
 import { DRIVE_DESTINATIONS, type DriveDestinationId } from "./drive-destinations";
 import type { StorageMeterState } from "./storage-meter";
 

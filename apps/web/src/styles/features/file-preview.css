@@ -1,0 +1,508 @@
+/* ==========================================================================
+   Fullscreen In-App File Previewer (Image, PDF, Office, Video, Audio, Text/Code)
+   ========================================================================== */
+[data-vexel-preview-shell] {
+  background-color: var(--color-background-body);
+  overflow: hidden;
+}
+
+[data-vexel-preview-header] {
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-background-card);
+  flex-shrink: 0;
+}
+
+[data-vexel-preview-title],
+[data-vexel-preview-meta] {
+  min-width: 0;
+}
+
+[data-vexel-preview-card] {
+  max-width: calc(100vw - var(--spacing-8));
+  overflow: hidden;
+}
+
+[data-vexel-truncate-wrap] {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  align-items: stretch !important;
+}
+
+[data-vexel-truncate-wrap] > * {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+[data-vexel-preview-body] {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+[data-vexel-preview-loading-top] {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 0;
+  z-index: 15;
+}
+
+[data-vexel-preview-stage] {
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+[data-vexel-preview-scroll] {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Image viewer */
+[data-vexel-preview-image] {
+  max-width: 100%;
+  max-height: calc(100dvh - 10rem);
+  object-fit: contain;
+  border-radius: var(--radius-inner);
+  transition: opacity 160ms ease-out;
+}
+
+[data-vexel-preview-stage]:fullscreen [data-vexel-preview-image] {
+  max-height: calc(100dvh - 6.5rem);
+}
+
+[data-vexel-preview-image][data-zoomed="true"] {
+  max-width: none;
+  max-height: none;
+}
+
+[data-vexel-preview-image][data-loaded="false"] {
+  opacity: 0;
+  position: absolute;
+}
+
+[data-vexel-preview-controls] {
+  position: absolute;
+  inset-block-end: var(--spacing-5);
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+}
+
+[data-vexel-image-dock] {
+  max-width: calc(100vw - var(--spacing-6));
+}
+
+[data-vexel-dock-divider] {
+  width: 1px;
+  height: var(--spacing-5);
+  background-color: var(--color-border);
+  flex-shrink: 0;
+}
+
+/* OneDrive-style continuous PDF reader */
+[data-vexel-pdf-reader] {
+  background-color: var(--color-background-body);
+  min-height: 0;
+  overflow: hidden;
+}
+
+[data-vexel-pdf-toolbar] {
+  background-color: var(--color-background-card);
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+[data-vexel-pdf-page-input] input,
+[data-vexel-pdf-zoom-input] input {
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-vexel-pdf-workspace] {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+[data-vexel-pdf-sidebar] {
+  width: 8.5rem;
+  flex-shrink: 0;
+  height: 100%;
+  background-color: var(--color-background-card);
+  border-inline-end: 1px solid var(--color-border);
+  transition: width var(--_astryx-pre-tempo-duration-medium, 300ms) cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms ease-out, padding-inline var(--_astryx-pre-tempo-duration-medium, 300ms)
+    cubic-bezier(0.22, 1, 0.36, 1), border-color 200ms ease-out;
+}
+
+[data-vexel-pdf-sidebar][data-collapsed="true"] {
+  width: 0;
+  padding-inline: 0;
+  border-inline-end-color: transparent;
+  opacity: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+[data-vexel-pdf-thumb-trigger] {
+  padding: var(--spacing-0-5) !important;
+  height: auto !important;
+  min-height: auto !important;
+  border-radius: var(--radius-inner) !important;
+  border: 2px solid transparent !important;
+  background-color: transparent !important;
+  transition: border-color var(--duration-fast-max) ease-out;
+}
+
+[data-vexel-pdf-thumb-trigger]:hover {
+  border-color: color-mix(in srgb, var(--color-text-secondary) 45%, transparent) !important;
+}
+
+[data-vexel-pdf-thumb-trigger][data-active="true"] {
+  border-color: var(--color-accent) !important;
+}
+
+[data-vexel-pdf-viewport] {
+  flex: 1;
+  height: 100%;
+  min-width: 0;
+}
+
+[data-vexel-pdf-slot] {
+  position: relative;
+  flex-shrink: 0;
+  background-color: #ffffff;
+  border-radius: var(--radius-inner);
+  overflow: hidden;
+}
+
+[data-vexel-pdf-slot="page"] {
+  box-shadow: var(--shadow-med);
+}
+
+[data-vexel-pdf-slot="thumb"] {
+  box-shadow: var(--shadow-low);
+}
+
+[data-vexel-pdf-canvas] {
+  display: block;
+}
+
+/* PDF.js v6 selectable text layer aligned with rendered page canvas */
+[data-vexel-pdf-slot="page"] .textLayer {
+  color-scheme: only light;
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 2;
+  user-select: text;
+  -webkit-user-select: text;
+  --scale-round-x: 1px;
+  --scale-round-y: 1px;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor, 1) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+[data-vexel-pdf-slot="page"] .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+[data-vexel-pdf-slot="page"] .textLayer > :not(.markedContent),
+[data-vexel-pdf-slot="page"] .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+[data-vexel-pdf-slot="page"] .textLayer .markedContent {
+  display: contents;
+}
+
+[data-vexel-pdf-slot="page"] .textLayer span[role="img"] {
+  user-select: none;
+  -webkit-user-select: none;
+  cursor: default;
+}
+
+[data-vexel-pdf-slot="page"] .textLayer ::selection {
+  background: color-mix(in srgb, var(--color-accent) 32%, transparent);
+  color: transparent;
+}
+
+[data-vexel-pdf-slot="page"] .textLayer br::selection {
+  background: transparent;
+}
+
+[data-vexel-pdf-slot="page"] .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Read-only Office viewers (.docx, .xlsx, .pptx) powered by @silurus/ooxml */
+[data-vexel-office-scroll-host] {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+  background-color: var(--color-background-body);
+}
+
+[data-vexel-office-scroll-host] ::selection {
+  background: color-mix(in srgb, var(--color-accent) 32%, transparent);
+}
+
+[data-vexel-office-sheet-host] {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background-color: #ffffff;
+}
+
+[data-vexel-office-sheetbar] {
+  flex-shrink: 0;
+  width: 100%;
+  overflow-x: auto;
+  background-color: var(--color-background-card);
+  border-top: 1px solid var(--color-border);
+}
+
+[data-vexel-office-sheet-tab] {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+[data-vexel-office-sheet-tab][data-active="true"] {
+  border-bottom: 2px solid var(--color-accent) !important;
+  border-bottom-left-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+}
+
+/* Custom Astryx video player */
+[data-vexel-video-stage] {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: var(--radius-container);
+  background-color: #000000;
+  overflow: hidden;
+}
+
+[data-vexel-video-stage]:fullscreen {
+  border-radius: 0;
+  width: 100vw;
+  height: 100vh;
+}
+
+[data-vexel-video-stage][data-controls-hidden="true"] {
+  cursor: none;
+}
+
+[data-vexel-preview-video] {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background-color: #000000;
+  outline: none;
+  cursor: pointer;
+}
+
+[data-vexel-video-stage][data-controls-hidden="true"] [data-vexel-preview-video] {
+  cursor: none;
+}
+
+[data-vexel-video-center-overlay] {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+[data-vexel-video-spinner] {
+  width: 3.75rem;
+  height: 3.75rem;
+  border-radius: var(--radius-full);
+  background-color: rgba(0, 0, 0, 0.46);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 2px 10px var(--color-shadow);
+}
+
+[data-vexel-video-center-play] {
+  pointer-events: auto;
+  width: 4rem !important;
+  height: 4rem !important;
+  border-radius: var(--radius-full) !important;
+  box-shadow: 0 2px 10px var(--color-shadow);
+}
+
+[data-vexel-video-center-play] svg {
+  width: 2rem;
+  height: 2rem;
+  transform: translateX(2px);
+}
+
+[data-vexel-video-controls] {
+  position: absolute;
+  inset-block-end: var(--spacing-4);
+  inset-inline: var(--spacing-4);
+  width: auto !important;
+  max-width: min(56rem, calc(100% - var(--spacing-8)));
+  margin-inline: auto;
+  z-index: 6;
+  background-color: color-mix(in srgb, var(--color-background-card) 94%, transparent);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-container);
+  box-shadow: 0 2px 8px var(--color-shadow);
+  transition: opacity 180ms ease-out, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-vexel-video-stage][data-controls-hidden="true"] [data-vexel-video-controls] {
+  opacity: 0;
+  transform: translateY(var(--spacing-1-5));
+  pointer-events: none;
+}
+
+[data-vexel-video-controls]:focus-within {
+  opacity: 1 !important;
+  transform: translateY(0) !important;
+  pointer-events: auto !important;
+}
+
+[data-vexel-video-volume] {
+  flex-shrink: 0;
+}
+
+[data-vexel-video-time] {
+  white-space: nowrap;
+  padding-inline-start: var(--spacing-1);
+}
+
+/* Custom borderless audio player with embedded album artwork */
+[data-vexel-audio-stage] {
+  max-width: calc(100vw - var(--spacing-6));
+}
+
+[data-vexel-audio-art] {
+  width: 17.5rem;
+  height: 17.5rem;
+  border-radius: var(--radius-container);
+  overflow: hidden;
+  background-color: var(--color-background-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 2px 8px var(--color-shadow);
+  flex-shrink: 0;
+}
+
+[data-vexel-audio-art="cover"] {
+  box-shadow: var(--shadow-low);
+}
+
+[data-vexel-audio-art-img] {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+[data-vexel-audio-art-fallback] svg {
+  width: 4.5rem;
+  height: 4.5rem;
+}
+
+[data-vexel-audio-play-btn] {
+  width: 3.5rem !important;
+  height: 3.5rem !important;
+  border-radius: var(--radius-full) !important;
+}
+
+[data-vexel-audio-play-btn] svg {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+[data-vexel-audio-play-btn="paused"] svg {
+  transform: translateX(1.5px);
+}
+
+[data-vexel-audio-volume] {
+  flex-shrink: 0;
+}
+
+/* Escaped plain-text & code viewer */
+[data-vexel-text-preview-wrap] {
+  min-height: 0;
+  overflow: hidden;
+}
+
+[data-vexel-text-preview-card] {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+[data-vexel-text-preview-pre] {
+  margin: 0;
+  padding: var(--spacing-5);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: var(--font-size-sm);
+  line-height: 1.6;
+  color: var(--color-text-primary);
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* ==========================================================================
+   Responsive & Reduced Motion
+   ========================================================================== */
+@media (max-width: 520px) {
+  [data-vexel-audio-art] {
+    width: 13.5rem;
+    height: 13.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-vexel-preview-image],
+  [data-vexel-pdf-thumb-trigger],
+  [data-vexel-pdf-sidebar],
+  [data-vexel-video-controls] {
+    transition: none;
+  }
+}

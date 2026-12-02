@@ -17,6 +17,35 @@ export function isThumbnailableMime(mimeType: string | null | undefined): boolea
 }
 
 /**
+ * Video MIME types and extensions eligible for client-extracted poster frames
+ * that the server sanitizes and re-encodes through `sharp` as 400x400 WebP.
+ */
+export const THUMBNAIL_VIDEO_MIME_TYPES: ReadonlySet<string> = new Set([
+  "video/mp4",
+  "video/webm",
+  "video/quicktime",
+]);
+
+const THUMBNAIL_VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(["mp4", "webm", "m4v", "mov"]);
+
+/** Maximum byte size accepted for a client-extracted video poster upload (512 KiB). */
+export const MAX_CLIENT_THUMBNAIL_BYTES = 512 * 1024;
+
+export function isVideoThumbnailable(
+  fileName: string | null | undefined,
+  mimeType: string | null | undefined,
+): boolean {
+  const normalizedMime = mimeType?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (THUMBNAIL_VIDEO_MIME_TYPES.has(normalizedMime)) {
+    return true;
+  }
+  const lowerName = fileName?.trim().toLowerCase() ?? "";
+  const dot = lowerName.lastIndexOf(".");
+  if (dot <= 0 || dot === lowerName.length - 1) return false;
+  return THUMBNAIL_VIDEO_EXTENSIONS.has(lowerName.slice(dot + 1));
+}
+
+/**
  * Strict allowlist of MIME types safe to render inline from the primary origin.
  * Never add image/svg+xml, text/html, text/xml, or application/javascript.
  */

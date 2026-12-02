@@ -435,6 +435,56 @@ describe("Admin Console, Bounded Sharp ThumbnailService & HousekeepingJob Integr
         })
       ).status,
     ).toBe(404);
+
+    // 4. Client-extracted video poster upload (PUT /api/nodes/:id/thumbnail) sanitizes through sharp
+    const videoNode = await uploadSinglePart(
+      "clip.mp4",
+      "video/mp4",
+      new TextEncoder().encode("placeholder-video-bytes"),
+    );
+    expect(videoNode.thumbnailStatus).toBe("NONE");
+
+    // Reject non-image bytes on video thumbnail upload
+    const badPosterRes = await app.request(`${APP_ORIGIN}/api/nodes/${videoNode.id}/thumbnail`, {
+      method: "PUT",
+      headers: { Cookie: adminCookie, Origin: APP_ORIGIN, "Content-Type": "image/webp" },
+      body: new TextEncoder().encode("not-an-image"),
+    });
+    expect(badPosterRes.status).toBe(400);
+
+    // Reject client thumbnail uploads for non-video files (e.g. SVG)
+    const nonVideoPosterRes = await app.request(`${APP_ORIGIN}/api/nodes/${svgNode.id}/thumbnail`, {
+      method: "PUT",
+      headers: { Cookie: adminCookie, Origin: APP_ORIGIN, "Content-Type": "image/png" },
+      body: pngBuf,
+    });
+    expect(nonVideoPosterRes.status).toBe(400);
+
+    // Reject cross-user video thumbnail upload
+    const bobPosterRes = await app.request(`${APP_ORIGIN}/api/nodes/${videoNode.id}/thumbnail`, {
+      method: "PUT",
+      headers: { Cookie: bobCookie, Origin: APP_ORIGIN, "Content-Type": "image/png" },
+      body: pngBuf,
+    });
+    expect(bobPosterRes.status).toBe(404);
+
+    // Valid poster upload re-encodes to 400x400 WebP, marks READY, and serves via GET /thumbnail
+    const okPosterRes = await app.request(`${APP_ORIGIN}/api/nodes/${videoNode.id}/thumbnail`, {
+      method: "PUT",
+      headers: { Cookie: adminCookie, Origin: APP_ORIGIN, "Content-Type": "image/png" },
+      body: pngBuf,
+    });
+    expect(okPosterRes.status).toBe(200);
+    const savedVideoThumb = await app.request(`${APP_ORIGIN}/api/nodes/${videoNode.id}/thumbnail`, {
+      headers: { Cookie: adminCookie },
+    });
+    expect(savedVideoThumb.status).toBe(200);
+    expect(savedVideoThumb.headers.get("content-type")).toBe("image/webp");
+    const savedVideoThumbMeta = await sharp(
+      new Uint8Array(await savedVideoThumb.arrayBuffer()),
+    ).metadata();
+    expect(savedVideoThumbMeta.format).toBe("webp");
+    expect(savedVideoThumbMeta.width).toBe(400);
   });
 
   it("HousekeepingJob purges expired sessions, invites, stale uploads, and expired Trash with blob cleanup & quota refund", async () => {

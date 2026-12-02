@@ -77,13 +77,15 @@ All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404
 | `POST /api/nodes/folder` | Creates folder `{ parentId: string \| null, name: string }`. |
 | `PATCH /api/nodes/:id/rename` | Renames file or folder `{ name: string }`. |
 | `PATCH /api/nodes/move` | Moves one or more nodes `{ nodeIds: string[], targetParentId: string \| null }` with circular-ancestry protection and transactional `path` rewrite. |
+| `POST /api/nodes/copy` | Copies one or more files or folders `{ nodeIds: string[], targetParentId: string \| null }` recursively with stream-first blob duplication, automatic copy-name disambiguation, circular-ancestry protection, and atomic SQL quota enforcement (`201`, `{ copiedCount, nodes }`). |
 | `PATCH /api/nodes/:id/star` | Toggles favorite status `{ isStarred: boolean }`. |
 | `POST /api/nodes/trash` | Soft-deletes `{ nodeIds: string[] }` (`deleted_at = Date.now()`). |
 | `POST /api/nodes/restore` | Restores `{ nodeIds: string[] }` from Trash (falls back to root if parent was purged). |
 | `DELETE /api/nodes/permanent` | Permanently deletes `{ nodeIds: string[] }` + all descendant blobs & thumbnails, atomically decrementing `storage_used`. |
 | `DELETE /api/nodes/trash/empty` | Permanently deletes all trashed nodes owned by the caller + descendant blobs & thumbnails, atomically decrementing `storage_used` and returning `{ deletedCount, freedBytes }`. |
-| `GET /api/nodes/:id/content` | Streams file (`200` or `206 Partial Content` on `Range`) or `302` redirects to Presigned GET URL (`S3_DIRECT_TRANSFER=true`). Supports `?download=1` to force `attachment`. |
+| `GET /api/nodes/:id/content` | Streams file (`200` or `206 Partial Content` on `Range`) or `302` redirects to Presigned GET URL (`S3_DIRECT_TRANSFER=true`). Supports `?download=1` to force `attachment` and `?proxy=1` to stream via the API when browser `fetch()` previewers (PDF/text) require same-origin access. |
 | `GET /api/nodes/:id/thumbnail` | Serves `thumbs/<id>.webp` with `Cache-Control: private, max-age=86400`. |
+| `PUT /api/nodes/:id/thumbnail` | Accepts a bounded (`<= 512 KiB`) client-extracted poster image for an active video node owned by the caller, always re-encodes/sanitizes it through `sharp` as a `400×400` WebP thumbnail stored at `thumbs/<id>.webp`, and marks `thumbnailStatus = "READY"` (`200`, `{ thumbnailStatus: "READY" }`). |
 | `POST /api/nodes/archive` | Streams on-the-fly ZIP archive (`fflate`) of `{ nodeIds: string[] }` preserving relative folder hierarchy. |
 
 ---
@@ -117,7 +119,7 @@ Accessible via either `requireAuth` (`vexel_session` cookie) OR `requireShareAcc
 - `GET /api/s/:token/info` - Public metadata `{ info: { id, name, type, permission, requiresPassword, isUnlocked, allowDownload, expiresAt } }`.
 - `POST /api/s/:token/unlock` - Rate-limited (`5 / 5m / IP+token`, honoring `TRUST_PROXY` with `Retry-After`); verifies Argon2id password and sets HMAC-signed `HttpOnly` cookie `vexel_share_<shareId>` with `Path=/api` (enabling both `/api/s/:token/*` and guest `/api/uploads/*`).
 - `GET /api/s/:token/nodes` - Lists active children within `ShareScope` (`?parentId=...`, folders first, sorted case-insensitively by name) plus scoped `{ breadcrumbs }` starting at `rootSharedNode` (never exposing ancestor folders above the share root). Single-file shares return the shared file node.
-- `GET /api/s/:token/nodes/:nodeId/content` - Streams (`200`/`206`) or presign-redirects (`302`, `Cache-Control: private, no-store`) file within `ShareScope`. Enforces `allowDownload` (blocking `?download=1` and non-inline attachments when `allowDownload=false`) and atomic `max_downloads` increment (mid-stream Range seeks with `start > 0` do not consume additional download quota).
+- `GET /api/s/:token/nodes/:nodeId/content` - Streams (`200`/`206`) or presign-redirects (`302`, `Cache-Control: private, no-store`) file within `ShareScope` (supports `?proxy=1` for same-origin API streaming). Enforces `allowDownload` (blocking `?download=1` and non-inline attachments when `allowDownload=false`) and atomic `max_downloads` increment (mid-stream Range seeks with `start > 0` do not consume additional download quota).
 - `GET /api/s/:token/nodes/:nodeId/thumbnail` - Serves `thumbs/<id>.webp` (`Cache-Control: private, max-age=86400`) or presigned redirect within `ShareScope`.
 - `POST /api/s/:token/archive` - Streams an on-the-fly ZIP archive (`{ nodeIds?: string[] }`, defaults to full shared root when omitted/empty) enforced by `allowDownload === true`, `ShareScope`, and atomic `max_downloads` increment.
 - `POST /api/s/:token/folder` - Creates subfolder `{ name, parentId? }` within `ShareScope` (`EDITOR` only; forbidden on single-file shares).

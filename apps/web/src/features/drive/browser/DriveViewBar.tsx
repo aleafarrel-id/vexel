@@ -3,13 +3,14 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { HStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { ListIcon, RetryIcon, TilesIcon } from "../../lib/icons";
-import type { DriveViewMode } from "../../stores/view.store";
+import { ListIcon, RetryIcon, TilesIcon } from "../../../lib/icons";
+import type { DriveViewMode } from "../../../stores/view.store";
 
 export interface DriveViewBarProps {
   readonly viewMode: DriveViewMode;
   readonly onViewModeChange: (mode: DriveViewMode) => void;
-  readonly itemCount: number;
+  readonly itemCount: number | null;
+  readonly hasMoreItems?: boolean | undefined;
   readonly isRefreshing: boolean;
   readonly onRefresh: () => void;
 }
@@ -22,13 +23,23 @@ export function DriveViewBar({
   viewMode,
   onViewModeChange,
   itemCount,
+  hasMoreItems = false,
   isRefreshing,
   onRefresh,
 }: DriveViewBarProps) {
+  const countLabel =
+    itemCount === null
+      ? ""
+      : hasMoreItems
+        ? `${itemCount}+ items`
+        : itemCount === 1
+          ? "1 item"
+          : `${itemCount} items`;
+
   return (
     <HStack data-vexel-view-bar="" hAlign="between" vAlign="center" paddingInline={1} width="100%">
       <Text type="supporting" hasTabularNumbers>
-        {itemCount === 0 ? "" : itemCount === 1 ? "1 item" : `${itemCount} items`}
+        {countLabel}
       </Text>
 
       <HStack vAlign="center" gap={1.5}>

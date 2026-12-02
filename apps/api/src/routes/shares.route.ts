@@ -156,8 +156,9 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
       zValidator("query", ContentDownloadQuerySchema, zodHook),
       async (c) => {
         const { token, nodeId } = c.req.valid("param");
-        const { download } = c.req.valid("query");
+        const { download, proxy } = c.req.valid("query");
         const forceDownload = download === "1" || download === "true";
+        const forceProxy = proxy === "1" || proxy === "true";
 
         const ctx = await shareService.resolveShareAccess({
           token,
@@ -167,6 +168,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         });
         const outcome = await shareService.streamShareFile(ctx, nodeId, {
           forceDownload,
+          forceProxy,
           rangeHeader: c.req.header("range"),
         });
 

@@ -1,0 +1,132 @@
+import { Icon } from "@astryxdesign/core/Icon";
+import { VStack } from "@astryxdesign/core/Stack";
+import type { NodeDto } from "@vexel/shared";
+import { useEffect, useRef, useState } from "react";
+import {
+  canExtractVideoThumbnail,
+  getCachedVideoThumbnailUrl,
+  requestVideoThumbnail,
+} from "../features/preview/media/video-thumbnail";
+import { FolderSolidIcon } from "../lib/icons";
+import { getNodeThumbnailUrl } from "../lib/queries/nodes.queries";
+import { FileTypeIcon } from "./FileTypeIcon";
+
+export interface NodePreviewProps {
+  readonly node: NodeDto;
+  readonly size: "sm" | "lg";
+}
+
+/**
+ * Renders a folder icon, a live WebP thumbnail when ready, a lazy browser-extracted
+ * video poster (which auto-persists to the server as a 400x400 WebP), or a rounded
+ * format-specific file icon fallback across both List and Tiles views.
+ */
+export function NodePreview({ node, size }: NodePreviewProps) {
+  const thumbKey = `${node.id}:${node.thumbnailStatus}`;
+  const [failedThumbKey, setFailedThumbKey] = useState<string | null>(null);
+  const [videoPosterUrl, setVideoPosterUrl] = useState<string | null>(() =>
+    getCachedVideoThumbnailUrl(node.id),
+  );
+  const [isVisible, setIsVisible] = useState(false);
+  const hostRef = useRef<HTMLElement | null>(null);
+
+  const needsVideoPoster =
+    node.type === "FILE" &&
+    node.deletedAt === null &&
+    node.thumbnailStatus === "NONE" &&
+    videoPosterUrl === null &&
+    canExtractVideoThumbnail(node.name, node.mimeType);
+
+  useEffect(() => {
+    setVideoPosterUrl(getCachedVideoThumbnailUrl(node.id));
+  }, [node.id]);
+
+  useEffect(() => {
+    if (!needsVideoPoster) return;
+    const el = hostRef.current;
+    if (!el) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setIsVisible(true);
+            observer.disconnect();
+            break;
+          }
+        }
+      },
+      { rootMargin: "160px 0px", threshold: 0.01 },
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [needsVideoPoster]);
+
+  useEffect(() => {
+    if (!needsVideoPoster || !isVisible) return;
+    let cancelled = false;
+    void requestVideoThumbnail(node.id).then((url) => {
+      if (!cancelled && url) {
+        setVideoPosterUrl(url);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isVisible, needsVideoPoster, node.id]);
+
+  if (node.type === "FOLDER") {
+    if (size === "lg") {
+      return (
+        <VStack data-vexel-tile-icon="" hAlign="center" vAlign="center">
+          <Icon icon={FolderSolidIcon} color="yellow" size="lg" label="Folder" />
+        </VStack>
+      );
+    }
+    return <Icon icon={FolderSolidIcon} color="yellow" size="lg" label="Folder" />;
+  }
+
+  const showServerThumb = node.thumbnailStatus === "READY" && failedThumbKey !== thumbKey;
+  if (showServerThumb) {
+    return (
+      <img
+        data-vexel-node-thumb={size}
+        src={getNodeThumbnailUrl(node.id)}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        onError={() => setFailedThumbKey(thumbKey)}
+      />
+    );
+  }
+
+  if (videoPosterUrl) {
+    return (
+      <img
+        data-vexel-node-thumb={size}
+        src={videoPosterUrl}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        onError={() => setVideoPosterUrl(null)}
+      />
+    );
+  }
+
+  if (size === "lg") {
+    return (
+      <VStack ref={hostRef} data-vexel-tile-file-icon="" hAlign="center" vAlign="center">
+        <FileTypeIcon fileName={node.name} mimeType={node.mimeType} size="lg" />
+      </VStack>
+    );
+  }
+
+  return (
+    <VStack ref={hostRef} gap={0} hAlign="center" vAlign="center">
+      <FileTypeIcon fileName={node.name} mimeType={node.mimeType} size="sm" />
+    </VStack>
+  );
+}

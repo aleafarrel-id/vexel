@@ -1,11 +1,16 @@
 import {
   type BreadcrumbItem,
+  type CopyNodesRequest,
   type CreateFolderRequest,
   type ListNodesQuery,
+  MAX_CLIENT_THUMBNAIL_BYTES,
+  MAX_NODE_NAME_LENGTH,
   type MoveNodesRequest,
   type NodeDto,
   type SearchNodesQuery,
+  isVideoThumbnailable,
   isWithinMaterializedPath,
+  preserveFileExtension,
   resolveContentDisposition,
   sanitizeNodeName,
 } from "@vexel/shared";
@@ -15,6 +20,7 @@ import type { SubtreeMoveItem } from "../db/repositories/node.repo";
 import type { NodeRow } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
 import type { ByteRange, StorageAdapter } from "../storage/adapter";
+import type { ThumbnailService } from "./thumbnail.service";
 
 export function toNodeDto(row: NodeRow): NodeDto {
   return {
@@ -220,10 +226,16 @@ export type StreamContentOutcome =
 export class NodeService {
   private readonly repos: Repositories;
   private readonly storage: StorageAdapter;
+  private readonly thumbnailService?: ThumbnailService | undefined;
 
-  constructor(repos: Repositories, storage: StorageAdapter) {
+  constructor(
+    repos: Repositories,
+    storage: StorageAdapter,
+    thumbnailService?: ThumbnailService | undefined,
+  ) {
     this.repos = repos;
     this.storage = storage;
+    this.thumbnailService = thumbnailService;
   }
 
   public async listFolder(
@@ -315,14 +327,16 @@ export class NodeService {
   }
 
   public async renameNode(ownerId: string, nodeId: string, rawName: string): Promise<NodeDto> {
-    const sanitized = sanitizeNodeName(rawName);
-    if (!sanitized.ok) {
-      throw new AppError("VALIDATION_ERROR", 400, sanitized.reason);
-    }
-
     const existing = await this.repos.nodes.findByIdForOwner(ownerId, nodeId);
     if (!existing || existing.deletedAt !== null) {
       throw new AppError("NODE_NOT_FOUND", 404, "Item not found.");
+    }
+
+    const effectiveName =
+      existing.type === "FILE" ? preserveFileExtension(existing.name, rawName) : rawName;
+    const sanitized = sanitizeNodeName(effectiveName);
+    if (!sanitized.ok) {
+      throw new AppError("VALIDATION_ERROR", 400, sanitized.reason);
     }
 
     const conflict = await this.repos.nodes.hasActiveSiblingConflict({
@@ -451,6 +465,276 @@ export class NodeService {
     return { movedCount: moves.length };
   }
 
+  private async resolveCopyName(
+    ownerId: string,
+    parentId: string | null,
+    originalName: string,
+    isFolder: boolean,
+  ): Promise<string> {
+    const initialConflict = await this.repos.nodes.hasActiveSiblingConflict({
+      ownerId,
+      parentId,
+      name: originalName,
+    });
+    if (!initialConflict) {
+      return originalName;
+    }
+
+    const lastDot = isFolder ? -1 : originalName.lastIndexOf(".");
+    const hasExtension = lastDot > 0 && lastDot < originalName.length - 1;
+    const rawStem = hasExtension ? originalName.slice(0, lastDot) : originalName;
+    const ext = hasExtension ? originalName.slice(lastDot) : "";
+
+    for (let attempt = 1; attempt <= 1000; attempt += 1) {
+      const suffix = attempt === 1 ? " (copy)" : ` (copy ${attempt})`;
+      const maxStemLength = Math.max(1, MAX_NODE_NAME_LENGTH - suffix.length - ext.length);
+      const candidate = `${rawStem.slice(0, maxStemLength)}${suffix}${ext}`;
+      const conflict = await this.repos.nodes.hasActiveSiblingConflict({
+        ownerId,
+        parentId,
+        name: candidate,
+      });
+      if (!conflict) {
+        return candidate;
+      }
+    }
+
+    throw new AppError(
+      "NAME_CONFLICT",
+      409,
+      `Could not find an available copy name for "${originalName}".`,
+    );
+  }
+
+  private async copySingleFile(params: {
+    readonly ownerId: string;
+    readonly source: NodeRow;
+    readonly parentId: string | null;
+    readonly parentPath: string;
+    readonly name: string;
+  }): Promise<NodeRow> {
+    const { ownerId, source, parentId, parentPath, name } = params;
+    const newFileId = Bun.randomUUIDv7();
+    const newBlobKey = `blobs/${newFileId}`;
+    const mimeType = source.mimeType ?? "application/octet-stream";
+
+    if (source.storageKey) {
+      const { stream: sourceStream } = await this.storage.getStream({ key: source.storageKey });
+      await this.storage.putStream({
+        key: newBlobKey,
+        stream: sourceStream,
+        contentLength: source.size,
+        mimeType,
+      });
+    } else {
+      const emptyStream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.close();
+        },
+      });
+      await this.storage.putStream({
+        key: newBlobKey,
+        stream: emptyStream,
+        contentLength: 0,
+        mimeType,
+      });
+    }
+
+    const outcome = await this.repos.nodes.insertFileNodeWithQuota({
+      id: newFileId,
+      ownerId,
+      parentId,
+      type: "FILE",
+      name,
+      path: `${parentPath}${newFileId}/`,
+      size: source.size,
+      mimeType: source.mimeType,
+      storageKey: newBlobKey,
+      thumbnailStatus: "NONE",
+    });
+
+    if (!outcome.ok) {
+      await this.storage.delete(newBlobKey).catch(() => undefined);
+      if (outcome.reason === "QUOTA_EXCEEDED") {
+        throw new AppError(
+          "QUOTA_EXCEEDED",
+          413,
+          "Storage quota exceeded. Free up space or contact your administrator.",
+        );
+      }
+      throw new AppError(
+        "NAME_CONFLICT",
+        409,
+        `An item named "${name}" already exists in the destination folder.`,
+      );
+    }
+
+    if (source.thumbnailStatus === "READY" && source.thumbnailKey) {
+      const newThumbKey = `thumbs/${newFileId}.webp`;
+      try {
+        const thumbStat = await this.storage.stat(source.thumbnailKey);
+        if (thumbStat) {
+          const { stream: thumbStream } = await this.storage.getStream({
+            key: source.thumbnailKey,
+          });
+          await this.storage.putStream({
+            key: newThumbKey,
+            stream: thumbStream,
+            contentLength: thumbStat.size,
+            mimeType: "image/webp",
+          });
+          await this.repos.nodes.updateThumbnailState({
+            ownerId,
+            nodeId: newFileId,
+            thumbnailStatus: "READY",
+            thumbnailKey: newThumbKey,
+          });
+          return {
+            ...outcome.node,
+            thumbnailStatus: "READY",
+            thumbnailKey: newThumbKey,
+          };
+        }
+      } catch {
+        // Thumbnail copy is best-effort; never fail a completed file copy.
+      }
+    }
+
+    return outcome.node;
+  }
+
+  public async copyNodes(
+    ownerId: string,
+    input: CopyNodesRequest,
+  ): Promise<{ copiedCount: number; nodes: NodeDto[] }> {
+    const uniqueNodeIds = [...new Set(input.nodeIds)];
+    const sourceNodes = await this.repos.nodes.findManyByIdsForOwner(ownerId, uniqueNodeIds);
+    if (sourceNodes.length !== uniqueNodeIds.length) {
+      throw new AppError("NODE_NOT_FOUND", 404, "One or more selected items were not found.");
+    }
+
+    for (const node of sourceNodes) {
+      if (node.deletedAt !== null) {
+        throw new AppError("INVALID_NODE_MOVE", 400, "Cannot copy items that are in Trash.");
+      }
+    }
+
+    let targetParentPath = "/";
+    if (input.targetParentId !== null) {
+      const targetFolder = await this.repos.nodes.findByIdForOwner(ownerId, input.targetParentId);
+      if (!targetFolder || targetFolder.deletedAt !== null || targetFolder.type !== "FOLDER") {
+        throw new AppError("NODE_NOT_FOUND", 404, "Destination folder was not found.");
+      }
+
+      for (const source of sourceNodes) {
+        if (
+          source.type === "FOLDER" &&
+          isWithinMaterializedPath({
+            rootId: source.id,
+            rootPath: source.path,
+            targetId: targetFolder.id,
+            targetPath: targetFolder.path,
+          })
+        ) {
+          throw new AppError(
+            "INVALID_NODE_MOVE",
+            400,
+            "Cannot copy a folder into itself or one of its subfolders.",
+          );
+        }
+      }
+      targetParentPath = targetFolder.path;
+    }
+
+    // Deduplicate nested selections so descendants of a selected folder are copied once
+    const sortedSources = [...sourceNodes].sort((a, b) => a.path.length - b.path.length);
+    const rootSources: NodeRow[] = [];
+    for (const candidate of sortedSources) {
+      const coveredBySelectedFolder = rootSources.some(
+        (existing) => existing.type === "FOLDER" && candidate.path.startsWith(existing.path),
+      );
+      if (!coveredBySelectedFolder) {
+        rootSources.push(candidate);
+      }
+    }
+
+    const copiedNodes: NodeDto[] = [];
+
+    for (const source of rootSources) {
+      if (source.type === "FILE") {
+        const copyName = await this.resolveCopyName(
+          ownerId,
+          input.targetParentId,
+          source.name,
+          false,
+        );
+        const copiedFile = await this.copySingleFile({
+          ownerId,
+          source,
+          parentId: input.targetParentId,
+          parentPath: targetParentPath,
+          name: copyName,
+        });
+        copiedNodes.push(toNodeDto(copiedFile));
+        continue;
+      }
+
+      // Snapshot the active subtree BEFORE creating the copy root so copying a folder
+      // into its own parent doesn't re-read the newly created folder.
+      const subtree = await this.repos.nodes.listActiveSubtreeNodes({
+        ownerId,
+        rootPaths: [source.path],
+      });
+
+      const copyName = await this.resolveCopyName(ownerId, input.targetParentId, source.name, true);
+      const newRootFolderId = Bun.randomUUIDv7();
+      const newRootPath = `${targetParentPath}${newRootFolderId}/`;
+      const createdRoot = await this.repos.nodes.createFolderNode({
+        id: newRootFolderId,
+        ownerId,
+        parentId: input.targetParentId,
+        type: "FOLDER",
+        name: copyName,
+        path: newRootPath,
+      });
+      copiedNodes.push(toNodeDto(createdRoot));
+
+      const idMap = new Map<string, { id: string; path: string }>([
+        [source.id, { id: newRootFolderId, path: newRootPath }],
+      ]);
+
+      for (const descendant of subtree) {
+        if (descendant.id === source.id) continue;
+        const mappedParent = descendant.parentId ? idMap.get(descendant.parentId) : undefined;
+        if (!mappedParent) continue;
+
+        if (descendant.type === "FOLDER") {
+          const newFolderId = Bun.randomUUIDv7();
+          const newFolderPath = `${mappedParent.path}${newFolderId}/`;
+          await this.repos.nodes.createFolderNode({
+            id: newFolderId,
+            ownerId,
+            parentId: mappedParent.id,
+            type: "FOLDER",
+            name: descendant.name,
+            path: newFolderPath,
+          });
+          idMap.set(descendant.id, { id: newFolderId, path: newFolderPath });
+        } else {
+          await this.copySingleFile({
+            ownerId,
+            source: descendant,
+            parentId: mappedParent.id,
+            parentPath: mappedParent.path,
+            name: descendant.name,
+          });
+        }
+      }
+    }
+
+    return { copiedCount: copiedNodes.length, nodes: copiedNodes };
+  }
+
   public async trashNodes(
     ownerId: string,
     nodeIds: readonly string[],
@@ -526,6 +810,7 @@ export class NodeService {
     ownerId: string;
     nodeId: string;
     forceDownload: boolean;
+    forceProxy?: boolean | undefined;
     rangeHeader?: string | undefined;
   }): Promise<StreamContentOutcome> {
     const node = await this.repos.nodes.findByIdForOwner(params.ownerId, params.nodeId);
@@ -534,7 +819,11 @@ export class NodeService {
     }
 
     // Cloud direct-transfer mode (R2 / AWS S3 / Supabase Storage): offload bandwidth via short-lived Presigned GET
-    if (this.storage.supportsPresignedUrls && this.storage.getPresignedDownloadUrl) {
+    if (
+      !params.forceProxy &&
+      this.storage.supportsPresignedUrls &&
+      this.storage.getPresignedDownloadUrl
+    ) {
       const url = await this.storage.getPresignedDownloadUrl({
         key: node.storageKey,
         fileName: node.name,
@@ -599,6 +888,88 @@ export class NodeService {
       stream: streamResult.stream,
       headers,
     };
+  }
+
+  /**
+   * Accepts a bounded client-extracted poster frame for an active video node,
+   * sanitizes it through `ThumbnailService` (`sharp` -> 400x400 WebP), and marks
+   * the node's thumbnail `READY`.
+   */
+  public async saveVideoThumbnail(params: {
+    readonly ownerId: string;
+    readonly nodeId: string;
+    readonly stream: ReadableStream<Uint8Array>;
+    readonly contentLength?: number | undefined;
+  }): Promise<{ readonly thumbnailStatus: "READY" }> {
+    if (!this.thumbnailService) {
+      throw new AppError("INTERNAL_ERROR", 500, "Thumbnail service is unavailable.");
+    }
+
+    const node = await this.repos.nodes.findByIdForOwner(params.ownerId, params.nodeId);
+    if (!node || node.deletedAt !== null || node.type !== "FILE") {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+
+    if (!isVideoThumbnailable(node.name, node.mimeType)) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        "Client thumbnails are only supported for video files.",
+      );
+    }
+
+    if (
+      params.contentLength !== undefined &&
+      Number.isFinite(params.contentLength) &&
+      params.contentLength > MAX_CLIENT_THUMBNAIL_BYTES
+    ) {
+      throw new AppError(
+        "FILE_TOO_LARGE",
+        413,
+        `Thumbnail payload exceeds maximum allowed ${MAX_CLIENT_THUMBNAIL_BYTES} bytes.`,
+      );
+    }
+
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const reader = params.stream.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        total += value.byteLength;
+        if (total > MAX_CLIENT_THUMBNAIL_BYTES) {
+          await reader.cancel().catch(() => undefined);
+          throw new AppError(
+            "FILE_TOO_LARGE",
+            413,
+            `Thumbnail payload exceeds maximum allowed ${MAX_CLIENT_THUMBNAIL_BYTES} bytes.`,
+          );
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (total === 0) {
+      throw new AppError("VALIDATION_ERROR", 400, "Thumbnail body cannot be empty.");
+    }
+
+    const sourceBytes = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      sourceBytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    const saved = await this.thumbnailService.saveClientThumbnail({
+      ownerId: params.ownerId,
+      nodeId: params.nodeId,
+      sourceBytes,
+    });
+    return { thumbnailStatus: saved.thumbnailStatus };
   }
 
   public async streamFileThumbnail(ownerId: string, nodeId: string): Promise<StreamContentOutcome> {

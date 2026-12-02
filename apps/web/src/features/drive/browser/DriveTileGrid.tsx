@@ -1,0 +1,248 @@
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Skeleton } from "@astryxdesign/core/Skeleton";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { type NodeDto, formatBytes } from "@vexel/shared";
+import { type CSSProperties, type MouseEvent, useEffect, useState } from "react";
+import { NodePreview } from "../../../components/NodePreview";
+import { StarSolidIcon } from "../../../lib/icons";
+import { formatNodeDate } from "../layout/drive-destinations";
+import type { DriveSelectionController } from "./use-drive-selection";
+import {
+  TILE_ESTIMATED_ROW_HEIGHT_PX,
+  TILE_GAP_PX,
+  computeTileColumnCount,
+  shouldPrefetchNextPage,
+} from "./virtual-layout";
+
+const INTERACTIVE_TILE_TARGET_SELECTOR =
+  'button, a, input, label, [role="checkbox"], [data-vexel-node-open]';
+const SKELETON_TILE_KEYS = ["a", "b", "c", "d", "e", "f", "g", "h"];
+const GRID_PREFETCH_ROW_THRESHOLD = 3;
+
+export function DriveTileGridSkeleton() {
+  return (
+    <VStack data-vexel-drive-tiles="" width="100%" aria-busy="true">
+      {SKELETON_TILE_KEYS.map((key, index) => (
+        <Card key={key} variant="muted" padding={3}>
+          <VStack gap={3}>
+            <Skeleton width="100%" height={96} index={index * 2} />
+            <VStack gap={1}>
+              <Skeleton width="72%" height={16} index={index * 2 + 1} />
+              <Skeleton width="45%" height={12} index={index * 2 + 2} />
+            </VStack>
+          </VStack>
+        </Card>
+      ))}
+    </VStack>
+  );
+}
+
+export interface DriveTileGridProps {
+  readonly items: readonly NodeDto[];
+  readonly isTrashView: boolean;
+  readonly selection: DriveSelectionController;
+  readonly onOpenFolder: (folder: NodeDto) => void;
+  readonly onOpenFile: (file: NodeDto) => void;
+  readonly hasNextPage?: boolean | undefined;
+  readonly isFetchingNextPage?: boolean | undefined;
+  readonly onLoadMore?: (() => void) | undefined;
+  readonly scrollResetKey?: string | undefined;
+}
+
+export function DriveTileGrid({
+  items,
+  isTrashView,
+  selection,
+  onOpenFolder,
+  onOpenFile,
+  hasNextPage = false,
+  isFetchingNextPage = false,
+  onLoadMore,
+  scrollResetKey,
+}: DriveTileGridProps) {
+  const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null);
+  const [columnCount, setColumnCount] = useState(4);
+
+  useEffect(() => {
+    if (!scrollEl) return;
+    const syncColumns = () => {
+      setColumnCount(computeTileColumnCount(scrollEl.clientWidth));
+    };
+    syncColumns();
+    const observer = new ResizeObserver(syncColumns);
+    observer.observe(scrollEl);
+    return () => observer.disconnect();
+  }, [scrollEl]);
+
+  const rowCount = Math.ceil(items.length / columnCount);
+
+  const rowVirtualizer = useVirtualizer({
+    count: rowCount,
+    getScrollElement: () => scrollEl,
+    estimateSize: () => TILE_ESTIMATED_ROW_HEIGHT_PX,
+    gap: TILE_GAP_PX,
+    overscan: 4,
+    initialRect: { width: 960, height: 720 },
+  });
+
+  // Reset scroll offset when navigating folders, tabs, or changing sort order.
+  useEffect(() => {
+    if (scrollEl && scrollResetKey !== undefined) {
+      scrollEl.scrollTop = 0;
+    }
+  }, [scrollEl, scrollResetKey]);
+
+  const virtualRows = rowVirtualizer.getVirtualItems();
+  const lastVisibleRowIndex = virtualRows[virtualRows.length - 1]?.index;
+
+  useEffect(() => {
+    if (
+      onLoadMore &&
+      shouldPrefetchNextPage({
+        lastVisibleIndex: lastVisibleRowIndex,
+        totalLoadedCount: rowCount,
+        threshold: GRID_PREFETCH_ROW_THRESHOLD,
+        hasNextPage,
+        isFetchingNextPage,
+      })
+    ) {
+      onLoadMore();
+    }
+  }, [hasNextPage, isFetchingNextPage, lastVisibleRowIndex, onLoadMore, rowCount]);
+
+  return (
+    <VStack ref={setScrollEl} data-vexel-drive-tiles-scroll="" gap={3} width="100%" isScrollable>
+      <VStack data-vexel-tiles-stage="" width="100%" height={rowVirtualizer.getTotalSize()}>
+        {virtualRows.map((virtualRow) => {
+          const rowStart = virtualRow.index * columnCount;
+          const rowItems = items.slice(rowStart, rowStart + columnCount);
+          const rowStyle = {
+            transform: `translateY(${virtualRow.start}px)`,
+            "--vexel-tile-cols": String(columnCount),
+          } as CSSProperties;
+
+          return (
+            <VStack
+              key={virtualRow.key}
+              ref={rowVirtualizer.measureElement}
+              data-index={virtualRow.index}
+              data-vexel-tiles-row=""
+              width="100%"
+              style={rowStyle}
+            >
+              {rowItems.map((node) => {
+                const isFolder = node.type === "FOLDER";
+                const isSelected = selection.isItemSelected(node.id);
+                const hasThumbnail = !isFolder && node.thumbnailStatus === "READY";
+
+                const handleTileClick = (event: MouseEvent<HTMLElement>) => {
+                  if (
+                    event.target instanceof Element &&
+                    event.target.closest(INTERACTIVE_TILE_TARGET_SELECTOR)
+                  ) {
+                    return;
+                  }
+                  selection.toggleItem(node.id, { shiftKey: event.shiftKey });
+                };
+
+                const handleTileDoubleClick = () => {
+                  if (isTrashView) return;
+                  if (isFolder) {
+                    onOpenFolder(node);
+                  } else {
+                    onOpenFile(node);
+                  }
+                };
+
+                const subtitle = isFolder
+                  ? formatNodeDate(isTrashView && node.deletedAt ? node.deletedAt : node.updatedAt)
+                  : `${formatBytes(node.size)} · ${formatNodeDate(
+                      isTrashView && node.deletedAt ? node.deletedAt : node.updatedAt,
+                    )}`;
+
+                return (
+                  <Card
+                    key={node.id}
+                    data-vexel-node-row={node.id}
+                    data-vexel-drive-tile=""
+                    data-selected={isSelected ? "selected" : undefined}
+                    aria-selected={isSelected}
+                    variant="muted"
+                    padding={3}
+                    onClick={handleTileClick}
+                    onDoubleClick={handleTileDoubleClick}
+                  >
+                    <VStack gap={2} height="100%">
+                      <VStack
+                        data-vexel-tile-preview=""
+                        data-has-thumb={hasThumbnail ? "true" : undefined}
+                        hAlign="center"
+                        vAlign="center"
+                      >
+                        <VStack data-vexel-tile-check="">
+                          <CheckboxInput
+                            size="sm"
+                            label={`Select ${node.name}`}
+                            isLabelHidden
+                            value={isSelected}
+                            onChange={(checked) => selection.setItemSelected(node.id, checked)}
+                          />
+                        </VStack>
+                        {!isTrashView && node.isStarred && (
+                          <VStack data-vexel-tile-star="" aria-hidden="true">
+                            <Icon icon={StarSolidIcon} color="accent" size="sm" />
+                          </VStack>
+                        )}
+                        <NodePreview node={node} size="lg" />
+                      </VStack>
+
+                      <VStack data-vexel-tile-caption="" gap={0.5} align="start">
+                        <HStack vAlign="center" gap={1} width="100%">
+                          {isTrashView ? (
+                            <Text type="label" maxLines={1}>
+                              {node.name}
+                            </Text>
+                          ) : isFolder ? (
+                            <Button
+                              data-vexel-node-open=""
+                              variant="ghost"
+                              size="sm"
+                              label={node.name}
+                              onClick={() => onOpenFolder(node)}
+                            />
+                          ) : (
+                            <Button
+                              data-vexel-node-open=""
+                              variant="ghost"
+                              size="sm"
+                              label={node.name}
+                              onClick={() => onOpenFile(node)}
+                            />
+                          )}
+                        </HStack>
+                        <Text type="supporting" size="xsm" hasTabularNumbers maxLines={1}>
+                          {subtitle}
+                        </Text>
+                      </VStack>
+                    </VStack>
+                  </Card>
+                );
+              })}
+            </VStack>
+          );
+        })}
+      </VStack>
+
+      {isFetchingNextPage && (
+        <HStack data-vexel-load-more-row="" hAlign="center" vAlign="center" paddingBlock={3}>
+          <Text type="supporting">Loading more items…</Text>
+        </HStack>
+      )}
+    </VStack>
+  );
+}

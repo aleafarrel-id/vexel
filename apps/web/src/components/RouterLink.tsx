@@ -9,6 +9,7 @@ type RouterLinkProps = AnchorHTMLAttributes<HTMLAnchorElement> & {
 
 function isExternalHref(href: string): boolean {
   return (
+    href.startsWith("/api/") ||
     href.startsWith("http://") ||
     href.startsWith("https://") ||
     href.startsWith("mailto:") ||

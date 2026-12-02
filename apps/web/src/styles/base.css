@@ -1,0 +1,105 @@
+/* ==========================================================================
+   Global Scrollbar, Brand Primitives & View Transitions
+   ========================================================================== */
+*::-webkit-scrollbar {
+  width: var(--spacing-3);
+  height: var(--spacing-3);
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--color-text-secondary) 30%, transparent);
+  border-radius: var(--radius-full);
+  border: 3px solid transparent;
+  background-clip: content-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--color-text-secondary) 54%, transparent);
+  border-width: 1px;
+}
+
+*::-webkit-scrollbar-thumb:active {
+  background-color: color-mix(in srgb, var(--color-accent) 72%, transparent);
+  border-width: 1px;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Firefox fallback kept in @supports so Chromium retains rounded pill thumbs */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--color-text-secondary) 28%, transparent) transparent;
+  }
+}
+
+[data-vexel-logo] {
+  display: block;
+  object-fit: contain;
+}
+
+[data-vexel-empty-illustration] {
+  display: block;
+  object-fit: contain;
+  user-select: none;
+  pointer-events: none;
+}
+
+[data-vexel-hidden-input] {
+  display: none;
+}
+
+[data-vexel-logo-pulse] {
+  animation: vexel-logo-pulse 1.8s ease-in-out infinite;
+  display: block;
+  user-select: none;
+  pointer-events: none;
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  z-index: 1;
+}
+
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
+/* ==========================================================================
+   Keyframes & Reduced Motion
+   ========================================================================== */
+@keyframes vexel-logo-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+
+  50% {
+    opacity: 0.4;
+    transform: scale(0.94);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-old(root),
+  ::view-transition-new(root) {
+    animation-duration: 0.01ms !important;
+  }
+
+  [data-vexel-logo-pulse] {
+    animation: none;
+    opacity: 0.7;
+  }
+}
