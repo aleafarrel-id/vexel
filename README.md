@@ -1,19 +1,51 @@
+<div align="center">
+
+<img src="apps/web/public/vexel-logo.svg" alt="Vexel Logo" width="88" height="88" />
+
 # Vexel
 
-**Vexel** is being built as a self-hosted & cloud-ready file workspace combining homelab simplicity (**SQLite WAL + Sharded Local Disk**) with cloud scalability (**PostgreSQL + S3/R2 Direct Transfer**) and a desktop-class interface designed with the **Astryx Design System** (`@astryxdesign/core`).
+**Self-hosted & cloud-ready file workspace combining homelab simplicity with cloud scalability and a desktop-class Astryx interface.**
+
+<p>
+  <a href="https://bun.sh"><img src="https://img.shields.io/badge/Bun-%E2%89%A51.2.0-f9f1e1?style=for-the-badge&logo=bun&logoColor=14151a" alt="Bun >= 1.2.0" /></a>
+  <a href="https://www.typescriptlang.org/"><img src="https://img.shields.io/badge/TypeScript-5.8-3178c6?style=for-the-badge&logo=typescript&logoColor=white" alt="TypeScript 5.8" /></a>
+  <a href="https://hono.dev/"><img src="https://img.shields.io/badge/Hono-RPC-e36002?style=for-the-badge&logo=hono&logoColor=white" alt="Hono RPC" /></a>
+  <a href="https://orm.drizzle.team/"><img src="https://img.shields.io/badge/Drizzle-ORM-c5f74f?style=for-the-badge&logo=drizzle&logoColor=14151a" alt="Drizzle ORM" /></a>
+  <a href="https://react.dev/"><img src="https://img.shields.io/badge/React-19-20232a?style=for-the-badge&logo=react&logoColor=61dafb" alt="React 19" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-3b82f6?style=for-the-badge" alt="MIT License" /></a>
+</p>
+
+<p>
+  <a href="#features">Features</a> •
+  <a href="#monorepo-architecture">Architecture</a> •
+  <a href="#quickstart">Quickstart</a> •
+  <a href="#verification">Verification</a> •
+  <a href="#documentation">Documentation</a>
+</p>
+
+</div>
 
 ---
 
-## Current Implementation
+## Overview
 
-- **Backend:** First-run setup, account/session flows, file and folder operations, streaming downloads, resumable uploads, public shares, administration endpoints, thumbnails, and housekeeping are implemented in the API.
-- **Persistence:** SQLite WAL and PostgreSQL metadata repositories are available, alongside local-disk and S3-compatible storage adapters.
-- **Frontend foundation:** Setup, login, registration, password reset, theme controls, and a basic authenticated drive shell are implemented with React and Astryx.
-- **Frontend still in progress:** The drive shell does not yet provide file listing or working file/folder actions. The virtualized workspace, upload queue, previews, public-share pages, and admin UI remain planned work.
-- **Verification:** Current implementation and remaining acceptance gates are tracked in [`Vexel-Docs/04-Explanation/Implementation-Roadmap.md`](Vexel-Docs/04-Explanation/Implementation-Roadmap.md). Docker configuration exists, but deployment and resource targets are not claimed as verified here.
-- **End-to-end type safety:** Strict TypeScript, shared Zod contracts, Drizzle repositories, and Hono RPC (`hc<AppType>`) are in use.
+**Vexel** pairs rigorous backend engineering — atomic SQL storage quotas, dual-dialect persistence (**SQLite WAL + Sharded Local Disk** or **PostgreSQL + S3/R2 Direct Transfer**), resumable chunked uploads, and strict security boundaries — with a calm, consumer-simple client built on the **Astryx Design System** (`@astryxdesign/core@0.7.17`).
 
-The long-term product vision and binding target contracts are described in [`Vexel-Docs/ARCHITECTURE.md`](Vexel-Docs/ARCHITECTURE.md); they are not a claim that every target UI or deployment feature is already delivered.
+> [!NOTE]
+> **Delivery Status:** Core Phases 1–4 and Phase 4.5 (Code & Architecture Optimization) are implemented and covered by unit/integration tests (`104` passing tests across `packages/shared`, `apps/api`, and `apps/web`). Formal 5,000+ node browser benchmarks, E2E test suites, and live Docker Compose smoke tests remain tracked in [`Vexel-Docs/04-Explanation/Implementation-Roadmap.md`](Vexel-Docs/04-Explanation/Implementation-Roadmap.md).
+
+---
+
+## Features
+
+| Area | Implemented Capabilities |
+| :--- | :--- |
+| **Drive Workspace** | List & Tiles views with cursor pagination, hysteresis-buffered table windowing & virtualized tile grid, **Optimistic UI** with automatic snapshot rollback, internal drag-and-drop (`@dnd-kit`), and browser-safe keyboard shortcuts (`Ctrl/Cmd + C`, `Ctrl/Cmd + X`, `F2`, `Delete`, `S`, `/`, `Shift + N`). |
+| **In-App Previews** | Fullscreen modal viewer for **Images**, **PDFs** (`pdfjs-dist` with selectable text layer), **Video & Audio** (HTTP `Range` `206` streaming + browser-extracted WebP video poster thumbnails), **Plain Text / Code** (XSS-safe `<pre><code>`), and client-side read-only **Office** documents (`.docx`, `.xlsx`, `.pptx` via `@silurus/ooxml` Web Workers). |
+| **Resumable Uploads** | `5 MiB` chunked uploads (`Blob.slice`) with bounded concurrency (`2` files × `3` chunks), exponential backoff retries, pause/cancel controls, and recursive folder drop (`webkitGetAsEntry`). |
+| **Sharing & Guest Access** | Owner link management (`Can view` / `Can edit`, expiry presets, password protection, download caps), public `/s/:token` guest browsing & uploads, and strict `ShareScope` anti-IDOR ancestry enforcement. |
+| **Dual-Dialect Storage** | Zero-config **SQLite WAL + Sharded Local Disk** for homelabs/CasaOS/ZimaOS, or **PostgreSQL + S3/R2** with presigned `S3_DIRECT_TRANSFER` and post-completion `HeadObject` size verification. |
+| **Settings & Admin** | Unified `WorkspaceSettingsDialog` with Profile, Security (session-revoking password rotation), Theme (`System` / `Light` / `Dark`), Shortcuts, and role-gated **Administration** (`Overview` upload activity chart, `Workspace` caps, `Users`, `Invites`). |
 
 ---
 
@@ -22,37 +54,64 @@ The long-term product vision and binding target contracts are described in [`Vex
 ```text
 vexel/
 ├── apps/
-│   ├── api/            # Bun + Hono RPC API, Drizzle repositories & StorageAdapters
-│   └── web/            # React 19 + Vite 6 + Astryx Design System (@astryxdesign/core)
+│   ├── api/            # Bun + Hono RPC API, Drizzle repositories, StorageAdapters & Sharp thumbnails
+│   └── web/            # React 19 + Vite 6 + TanStack Router/Query + Astryx Design System
 ├── packages/
-│   └── shared/         # Shared Zod schemas, branded IDs, MIME rules & error codes
-└── Vexel-Docs/         # Obsidian Knowledge Vault (Diátaxis SSOT)
+│   └── shared/         # Shared Zod contracts, branded IDs, MIME disposition & error codes
+├── docker/             # Multi-stage Dockerfile (oven/bun:1-slim) & cloud Compose stack
+└── Vexel-Docs/         # Obsidian Knowledge Vault (Diátaxis Single Source of Truth)
 ```
 
 ---
 
 ## Quickstart
 
+### Local Development (SQLite WAL + Local Disk)
+
 ```bash
-# 1. Copy environment defaults (SQLite WAL + Local Disk)
+# 1. Copy environment defaults
 cp .env.example .env
 
 # 2. Install workspace dependencies
 bun install
 
-# 3. Verify type safety, lint rules, and tests
-bun run typecheck
-bun run lint
-bun test
-
-# 4. Run API (:8080) and Web (:5173) in development
+# 3. Start API (:8080) and Web (:5173) in development
 bun run dev:api
 bun run dev:web
 ```
 
+### Docker Compose (Configuration Provided — Phase 5 Verification Pending)
+
+- **Homelab / Single-Container (`SQLite + Local Disk`):** [`compose.yaml`](compose.yaml)
+- **Cloud Stack (`PostgreSQL + MinIO / S3`):** [`docker/compose.cloud.yaml`](docker/compose.cloud.yaml)
+
+```bash
+docker compose up -d
+```
+
 ---
 
-## Documentation (Obsidian Vault)
+## Verification
 
-Open `Vexel-Docs/` as an **Obsidian Vault** starting at [`Vexel-Docs/00-Home.md`](Vexel-Docs/00-Home.md) or read [`Vexel-Docs/ARCHITECTURE.md`](Vexel-Docs/ARCHITECTURE.md).
-AI Coding Agents must read [`AGENTS.md`](AGENTS.md) before modifying any file.
+Run the full workspace quality gates from the repository root:
+
+```bash
+bun run lint
+bun run typecheck
+bun test
+bun run build
+bunx --cwd apps/web astryx doctor --built .
+```
+
+---
+
+## Documentation
+
+- **Obsidian Vault Entry:** [`Vexel-Docs/00-Home.md`](Vexel-Docs/00-Home.md)
+- **Architecture Blueprint:** [`Vexel-Docs/ARCHITECTURE.md`](Vexel-Docs/ARCHITECTURE.md)
+- **Implementation Roadmap:** [`Vexel-Docs/04-Explanation/Implementation-Roadmap.md`](Vexel-Docs/04-Explanation/Implementation-Roadmap.md)
+- **AI Agent Specification:** [`AGENTS.md`](AGENTS.md)
+
+## License
+
+Released under the [MIT License](LICENSE).
