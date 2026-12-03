@@ -119,15 +119,25 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
       return;
     }
     setErrorMessage(null);
+    const targetId = node.id;
+    onClose();
     renameNode(
-      { id: node.id, name: finalName },
+      { id: targetId, name: finalName },
       {
         onSuccess: (updated) => {
-          showToast({ title: `Renamed to "${updated.name}"`, uniqueID: "drive-node-renamed" });
-          onClose();
+          showToast({
+            title: "Item renamed",
+            description: updated.name,
+            uniqueID: "drive-node-renamed",
+          });
         },
         onError: (err) => {
-          setErrorMessage(err instanceof Error ? err.message : "Unable to rename item.");
+          showToast({
+            type: "error",
+            title: "Unable to rename item",
+            description: err instanceof Error ? err.message : undefined,
+            uniqueID: "drive-node-rename-error",
+          });
         },
       },
     );

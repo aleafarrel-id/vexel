@@ -17,8 +17,22 @@ interface CachedRowBounds {
 }
 
 const DRAG_THRESHOLD_PX = 6;
+const SCROLLBAR_GUARD_PX = 4;
 const IGNORE_START_SELECTOR =
   'button, a, input, textarea, label, [role="checkbox"], [role="separator"], [data-resize-handle], [data-vexel-selection-bar], [data-vexel-view-bar], [data-vexel-upload-tray], [data-vexel-node-open], [data-vexel-draggable="true"]';
+
+function isPointerOnScrollbar(el: HTMLElement, clientX: number, clientY: number): boolean {
+  const rect = el.getBoundingClientRect();
+  const hasVerticalScrollbar = el.scrollHeight > el.clientHeight + 1;
+  const hasHorizontalScrollbar = el.scrollWidth > el.clientWidth + 1;
+  const clickedVertical =
+    hasVerticalScrollbar &&
+    clientX >= rect.left + el.clientLeft + el.clientWidth - SCROLLBAR_GUARD_PX;
+  const clickedHorizontal =
+    hasHorizontalScrollbar &&
+    clientY >= rect.top + el.clientTop + el.clientHeight - SCROLLBAR_GUARD_PX;
+  return clickedVertical || clickedHorizontal;
+}
 
 function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   if (a.size !== b.size) return false;
@@ -67,6 +81,15 @@ export function useMarqueeSelection(params: {
     box.style.height = "0px";
   }, [marqueeBoxRef]);
 
+  const cancelActiveMarquee = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    dragStateRef.current = null;
+    hideMarqueeBox();
+  }, [hideMarqueeBox]);
+
   useEffect(() => {
     return () => {
       if (rafIdRef.current !== null) {
@@ -74,6 +97,16 @@ export function useMarqueeSelection(params: {
       }
     };
   }, []);
+
+  // Prevent the rubber-band box from getting stuck if disabled mid-drag or window loses focus.
+  useEffect(() => {
+    if (!isEnabled) {
+      cancelActiveMarquee();
+      return;
+    }
+    window.addEventListener("blur", cancelActiveMarquee);
+    return () => window.removeEventListener("blur", cancelActiveMarquee);
+  }, [cancelActiveMarquee, isEnabled]);
 
   const flushFrame = useCallback(() => {
     rafIdRef.current = null;
@@ -114,16 +147,16 @@ export function useMarqueeSelection(params: {
       if (event.target instanceof Element && event.target.closest(IGNORE_START_SELECTOR)) {
         return;
       }
-      // Do not hijack native scrollbar dragging on scrollable list/grid containers.
+      // Do not hijack native scrollbar dragging on scrollable list/grid containers
+      // (including subpixel DPI / DevTools zoom offsets via SCROLLBAR_GUARD_PX).
       if (event.target instanceof HTMLElement) {
-        const rect = event.target.getBoundingClientRect();
-        const clickedVerticalScrollbar =
-          event.target.scrollHeight > event.target.clientHeight &&
-          event.clientX >= rect.left + event.target.clientWidth;
-        const clickedHorizontalScrollbar =
-          event.target.scrollWidth > event.target.clientWidth &&
-          event.clientY >= rect.top + event.target.clientHeight;
-        if (clickedVerticalScrollbar || clickedHorizontalScrollbar) {
+        if (isPointerOnScrollbar(event.target, event.clientX, event.clientY)) {
+          return;
+        }
+        const scrollHost = event.target.closest<HTMLElement>(
+          "[data-vexel-table-scroll], [data-vexel-drive-tiles-scroll]",
+        );
+        if (scrollHost && isPointerOnScrollbar(scrollHost, event.clientX, event.clientY)) {
           return;
         }
       }
@@ -229,6 +262,7 @@ export function useMarqueeSelection(params: {
       onPointerMove,
       onPointerUp: finishDrag,
       onPointerCancel: finishDrag,
+      onLostPointerCapture: finishDrag,
       onClickCapture,
     },
   };

@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   AdminInviteDto,
   AdminOverviewDto,
@@ -6,10 +6,14 @@ import type {
   AdminUserDto,
   CreateInviteRequest,
   CreateInviteResponseDto,
+  PublicUser,
   ResetLinkResponseDto,
+  SystemStatus,
+  SystemStorageStatus,
   UpdateAdminSettingsRequest,
   UpdateAdminUserRequest,
 } from "@vexel/shared";
+import { useAuthStore } from "../../stores/auth.store";
 import { apiClient, parseApiError } from "../api-client";
 import { authKeys } from "./auth.queries";
 import { systemKeys } from "./system.queries";
@@ -18,6 +22,7 @@ export const adminKeys = {
   all: ["admin"] as const,
   overview: () => [...adminKeys.all, "overview"] as const,
   settings: () => [...adminKeys.all, "settings"] as const,
+  usersRoot: () => [...adminKeys.all, "users"] as const,
   users: (params: { readonly q?: string; readonly limit?: number; readonly offset?: number }) =>
     [...adminKeys.all, "users", params] as const,
   invites: () => [...adminKeys.all, "invites"] as const,
@@ -70,9 +75,87 @@ export function useUpdateAdminSettings() {
       const data = (await res.json()) as { readonly settings: AdminSettingsDto };
       return data.settings;
     },
-    onSuccess: async (settings) => {
-      queryClient.setQueryData(adminKeys.settings(), settings);
+    onMutate: async (input) => {
       await Promise.all([
+        queryClient.cancelQueries({ queryKey: adminKeys.settings() }),
+        queryClient.cancelQueries({ queryKey: adminKeys.overview() }),
+        queryClient.cancelQueries({ queryKey: systemKeys.status() }),
+        queryClient.cancelQueries({ queryKey: systemKeys.storage() }),
+      ]);
+
+      const prevSettings = queryClient.getQueryData<AdminSettingsDto>(adminKeys.settings());
+      const prevOverview = queryClient.getQueryData<AdminOverviewDto>(adminKeys.overview());
+      const prevStatus = queryClient.getQueryData<SystemStatus>(systemKeys.status());
+      const prevStorage = queryClient.getQueryData<SystemStorageStatus>(systemKeys.storage());
+
+      if (prevSettings) {
+        queryClient.setQueryData<AdminSettingsDto>(adminKeys.settings(), {
+          ...prevSettings,
+          ...(input.instanceName !== undefined ? { instanceName: input.instanceName } : {}),
+          ...(input.registrationMode !== undefined
+            ? { registrationMode: input.registrationMode }
+            : {}),
+          ...(input.defaultQuotaBytes !== undefined
+            ? { defaultQuotaBytes: input.defaultQuotaBytes }
+            : {}),
+          ...(input.maxFileSizeBytes !== undefined
+            ? { maxFileSizeBytes: input.maxFileSizeBytes }
+            : {}),
+          ...(input.storagePlanBytes !== undefined
+            ? { storagePlanBytes: input.storagePlanBytes }
+            : {}),
+        });
+      }
+
+      if (prevStatus) {
+        queryClient.setQueryData<SystemStatus>(systemKeys.status(), {
+          ...prevStatus,
+          ...(input.instanceName !== undefined ? { instanceName: input.instanceName } : {}),
+          ...(input.registrationMode !== undefined
+            ? { registrationMode: input.registrationMode }
+            : {}),
+          ...(input.maxFileSizeBytes !== undefined
+            ? { maxUploadSizeBytes: input.maxFileSizeBytes }
+            : {}),
+        });
+      }
+
+      if (prevStorage && input.storagePlanBytes !== undefined) {
+        queryClient.setQueryData<SystemStorageStatus>(systemKeys.storage(), {
+          ...prevStorage,
+          planCapacityBytes: input.storagePlanBytes > 0 ? input.storagePlanBytes : null,
+        });
+      }
+
+      if (prevOverview && input.storagePlanBytes !== undefined) {
+        queryClient.setQueryData<AdminOverviewDto>(adminKeys.overview(), {
+          ...prevOverview,
+          storagePlanBytes: input.storagePlanBytes,
+        });
+      }
+
+      return { prevSettings, prevOverview, prevStatus, prevStorage };
+    },
+    onError: (_err, _input, context) => {
+      if (!context) return;
+      if (context.prevSettings !== undefined) {
+        queryClient.setQueryData(adminKeys.settings(), context.prevSettings);
+      }
+      if (context.prevOverview !== undefined) {
+        queryClient.setQueryData(adminKeys.overview(), context.prevOverview);
+      }
+      if (context.prevStatus !== undefined) {
+        queryClient.setQueryData(systemKeys.status(), context.prevStatus);
+      }
+      if (context.prevStorage !== undefined) {
+        queryClient.setQueryData(systemKeys.storage(), context.prevStorage);
+      }
+    },
+    onSuccess: (settings) => {
+      queryClient.setQueryData(adminKeys.settings(), settings);
+    },
+    onSettled: () => {
+      void Promise.all([
         queryClient.invalidateQueries({ queryKey: adminKeys.settings() }),
         queryClient.invalidateQueries({ queryKey: adminKeys.overview() }),
         queryClient.invalidateQueries({ queryKey: systemKeys.status() }),
@@ -123,8 +206,69 @@ export function useUpdateAdminUser() {
       const data = (await res.json()) as { readonly user: AdminUserDto };
       return data.user;
     },
-    onSuccess: async () => {
+    onMutate: async ({ userId, input }) => {
       await Promise.all([
+        queryClient.cancelQueries({ queryKey: adminKeys.usersRoot() }),
+        queryClient.cancelQueries({ queryKey: authKeys.me() }),
+      ]);
+
+      const prevUserLists = queryClient.getQueriesData<AdminUsersResponse>({
+        queryKey: adminKeys.usersRoot(),
+      });
+      const prevMe = queryClient.getQueryData<PublicUser | null>(authKeys.me());
+      const prevStoreUser = useAuthStore.getState().user;
+
+      for (const [key, data] of prevUserLists) {
+        if (!data) continue;
+        let changed = false;
+        const nextUsers = data.users.map((user) => {
+          if (user.id !== userId) return user;
+          changed = true;
+          return {
+            ...user,
+            ...(input.role !== undefined ? { role: input.role } : {}),
+            ...(input.storageQuota !== undefined ? { storageQuota: input.storageQuota } : {}),
+            ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+          };
+        });
+        if (changed) {
+          queryClient.setQueryData<AdminUsersResponse>(key, { ...data, users: nextUsers });
+        }
+      }
+
+      if (prevMe && prevMe.id === userId) {
+        const nextMe: PublicUser = {
+          ...prevMe,
+          ...(input.role !== undefined ? { role: input.role } : {}),
+          ...(input.storageQuota !== undefined ? { storageQuota: input.storageQuota } : {}),
+        };
+        queryClient.setQueryData<PublicUser | null>(authKeys.me(), nextMe);
+        if (prevStoreUser && prevStoreUser.id === userId) {
+          useAuthStore.getState().setUser(nextMe);
+        }
+      }
+
+      return {
+        prevUserLists: prevUserLists as readonly (readonly [
+          QueryKey,
+          AdminUsersResponse | undefined,
+        ])[],
+        prevMe,
+        prevStoreUser,
+      };
+    },
+    onError: (_err, _vars, context) => {
+      if (!context) return;
+      for (const [key, data] of context.prevUserLists) {
+        queryClient.setQueryData(key, data);
+      }
+      if (context.prevMe !== undefined) {
+        queryClient.setQueryData<PublicUser | null>(authKeys.me(), context.prevMe);
+      }
+      useAuthStore.getState().setUser(context.prevStoreUser);
+    },
+    onSettled: () => {
+      void Promise.all([
         queryClient.invalidateQueries({ queryKey: adminKeys.all }),
         queryClient.invalidateQueries({ queryKey: authKeys.me() }),
       ]);
@@ -189,8 +333,24 @@ export function useDeleteAdminInvite() {
         throw await parseApiError(res, "Unable to revoke invite.");
       }
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: adminKeys.invites() });
+    onMutate: async (inviteId) => {
+      await queryClient.cancelQueries({ queryKey: adminKeys.invites() });
+      const prevInvites = queryClient.getQueryData<AdminInviteDto[]>(adminKeys.invites());
+      if (prevInvites) {
+        queryClient.setQueryData<AdminInviteDto[]>(
+          adminKeys.invites(),
+          prevInvites.filter((invite) => invite.id !== inviteId),
+        );
+      }
+      return { prevInvites };
+    },
+    onError: (_err, _inviteId, context) => {
+      if (context?.prevInvites !== undefined) {
+        queryClient.setQueryData(adminKeys.invites(), context.prevInvites);
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: adminKeys.invites() });
     },
   });
 }

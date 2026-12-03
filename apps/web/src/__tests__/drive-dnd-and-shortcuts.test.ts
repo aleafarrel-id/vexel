@@ -172,6 +172,18 @@ describe("resolveDriveShortcutAction (browser-safe shortcuts)", () => {
       type: "rename",
       node: FILE_B,
     });
+    expect(resolveDriveShortcutAction({ ...baseKey, key: "c", ctrlKey: true }, baseCtx)).toEqual({
+      type: "copy",
+    });
+    expect(resolveDriveShortcutAction({ ...baseKey, key: "C", metaKey: true }, baseCtx)).toEqual({
+      type: "copy",
+    });
+    expect(resolveDriveShortcutAction({ ...baseKey, key: "x", ctrlKey: true }, baseCtx)).toEqual({
+      type: "move",
+    });
+    expect(resolveDriveShortcutAction({ ...baseKey, key: "X", metaKey: true }, baseCtx)).toEqual({
+      type: "move",
+    });
     expect(resolveDriveShortcutAction({ ...baseKey, key: "Delete" }, baseCtx)).toEqual({
       type: "trash",
     });
@@ -199,6 +211,27 @@ describe("resolveDriveShortcutAction (browser-safe shortcuts)", () => {
     expect(resolveDriveShortcutAction({ ...baseKey, key: "n", ctrlKey: true }, baseCtx)).toBeNull();
     expect(resolveDriveShortcutAction({ ...baseKey, key: "w", metaKey: true }, baseCtx)).toBeNull();
     expect(resolveDriveShortcutAction({ ...baseKey, key: "f", ctrlKey: true }, baseCtx)).toBeNull();
+    expect(
+      resolveDriveShortcutAction({ ...baseKey, key: "c", ctrlKey: true, shiftKey: true }, baseCtx),
+    ).toBeNull();
+    expect(
+      resolveDriveShortcutAction(
+        { ...baseKey, key: "c", ctrlKey: true, hasTextSelection: true },
+        baseCtx,
+      ),
+    ).toBeNull();
+    expect(
+      resolveDriveShortcutAction(
+        { ...baseKey, key: "c", ctrlKey: true },
+        { ...baseCtx, isTrashView: true },
+      ),
+    ).toBeNull();
+    expect(
+      resolveDriveShortcutAction(
+        { ...baseKey, key: "x", ctrlKey: true },
+        { ...baseCtx, selectedNodes: [] },
+      ),
+    ).toBeNull();
     expect(
       resolveDriveShortcutAction({ ...baseKey, key: "ArrowLeft", altKey: true }, baseCtx),
     ).toBeNull();

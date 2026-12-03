@@ -18,7 +18,16 @@ import {
   type SortDirection,
   formatBytes,
 } from "@vexel/shared";
-import { type ChangeEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type MouseEvent,
+  Suspense,
+  lazy,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FolderGlyph } from "../../components/FolderGlyph";
 import { NodePreview } from "../../components/NodePreview";
 import { ApiClientError } from "../../lib/api-client";
@@ -44,15 +53,18 @@ import { useAppToast } from "../../lib/toast";
 import { useViewStore } from "../../stores/view.store";
 import { DriveFileList } from "../drive/browser/DriveFileList";
 import { DriveViewBar } from "../drive/browser/DriveViewBar";
-import { useDriveSelection } from "../drive/browser/use-drive-selection";
+import { blurFocusedRowControl, useDriveSelection } from "../drive/browser/use-drive-selection";
 import { ConfirmDeleteDialog } from "../drive/dialogs/DriveDialogs";
 import { type DriveDestination, formatNodeDate } from "../drive/layout/drive-destinations";
 import { UploadQueueCard } from "../drive/uploads/UploadQueueCard";
 import { enqueueFileUploads } from "../drive/uploads/upload-engine";
-import { FilePreviewModal } from "../preview/FilePreviewModal";
 import { formatShareDate } from "../share/share-form";
 import { GuestCreateFolderDialog, GuestRenameDialog } from "./PublicShareDialogs";
 import { sortGuestNodes } from "./public-share-helpers";
+
+const LazyFilePreviewModal = lazy(() =>
+  import("../preview/FilePreviewModal").then((mod) => ({ default: mod.FilePreviewModal })),
+);
 
 const GUEST_DESTINATION: DriveDestination = {
   id: "shared",
@@ -163,12 +175,13 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
   const [renamingNode, setRenamingNode] = useState<NodeDto | null>(null);
   const [deletingNodes, setDeletingNodes] = useState<readonly NodeDto[]>([]);
+  const [hasMountedPreview, setHasMountedPreview] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const nodesQuery = usePublicShareNodes(token, currentFolderId, true);
-  const { mutate: deleteGuestNodes, isPending: isDeleting } = useDeletePublicShareNode(token);
+  const { mutate: deleteGuestNodes } = useDeletePublicShareNode(token);
 
   useEffect(() => {
     const err = nodesQuery.error;
@@ -197,6 +210,12 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
     if (!search.preview) return null;
     return previewableFiles.find((item) => item.id === search.preview) ?? null;
   }, [previewableFiles, search.preview]);
+
+  useEffect(() => {
+    if (previewNode !== null && !hasMountedPreview) {
+      setHasMountedPreview(true);
+    }
+  }, [hasMountedPreview, previewNode]);
 
   const selection = useDriveSelection(sortedItems);
 
@@ -274,6 +293,8 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   const handleConfirmDelete = () => {
     if (deletingNodes.length === 0) return;
     const targets = deletingNodes;
+    setDeletingNodes([]);
+    selection.clearSelection();
     deleteGuestNodes(
       targets.map((node) => node.id),
       {
@@ -285,8 +306,6 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                 : `Removed ${targets.length} items`,
             uniqueID: "guest-delete-batch",
           });
-          setDeletingNodes([]);
-          selection.clearSelection();
         },
         onError: (err) => {
           showToast({
@@ -300,11 +319,14 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   };
 
   const handleCanvasClick = (event: MouseEvent<HTMLElement>) => {
-    if (selection.selectedCount === 0) return;
     if (event.target instanceof Element && event.target.closest(KEEP_SELECTION_CLICK_SELECTOR)) {
       return;
     }
-    selection.clearSelection();
+    if (selection.selectedCount > 0) {
+      selection.clearSelection();
+    } else {
+      blurFocusedRowControl();
+    }
   };
 
   const createMenuItems = useMemo<DropdownMenuOption[]>(
@@ -465,7 +487,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                       allowDownload={info.allowDownload}
                       isEditor={isEditor}
                       isDownloading={isDownloading}
-                      isDeleting={isDeleting}
+                      isDeleting={false}
                       onDownload={() => void handleDownloadTargets(selection.selectedNodes)}
                       onRename={() => {
                         const first = selection.selectedNodes[0];
@@ -516,12 +538,16 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
         }
       />
 
-      <FilePreviewModal
-        node={previewNode}
-        siblingFiles={previewableFiles}
-        onSelectNode={handleSelectPreviewFile}
-        onClose={handleClosePreview}
-      />
+      {hasMountedPreview && (
+        <Suspense fallback={null}>
+          <LazyFilePreviewModal
+            node={previewNode}
+            siblingFiles={previewableFiles}
+            onSelectNode={handleSelectPreviewFile}
+            onClose={handleClosePreview}
+          />
+        </Suspense>
+      )}
 
       {isEditor && (
         <>
@@ -547,7 +573,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                 : `${deletingNodes.length} selected items will be moved to the owner's Trash.`
             }
             confirmLabel="Delete"
-            isPending={isDeleting}
+            isPending={false}
             onCancel={() => setDeletingNodes([])}
             onConfirm={handleConfirmDelete}
           />

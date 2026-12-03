@@ -132,7 +132,9 @@ export function PdfPageSlot({
       ref={slotRef}
       data-vexel-pdf-slot={variant}
       data-page-number={pageNumber}
-      style={{ width: `${width}px`, height: `${height}px` }}
+      gap={0}
+      width={width}
+      height={height}
     >
       {isEnabled && isNearViewport && (
         <>

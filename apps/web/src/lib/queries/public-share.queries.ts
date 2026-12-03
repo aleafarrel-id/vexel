@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { BreadcrumbItem, NodeDto, SharePublicInfoDto } from "@vexel/shared";
 import { apiClient, parseApiError } from "../api-client";
 
@@ -6,6 +6,7 @@ export const publicShareKeys = {
   all: ["public-share"] as const,
   byToken: (token: string) => [...publicShareKeys.all, token] as const,
   info: (token: string) => [...publicShareKeys.byToken(token), "info"] as const,
+  nodesRoot: (token: string) => [...publicShareKeys.byToken(token), "nodes"] as const,
   nodes: (token: string, parentId: string | null) =>
     [...publicShareKeys.byToken(token), "nodes", parentId ?? "root"] as const,
 };
@@ -13,6 +14,10 @@ export const publicShareKeys = {
 export interface PublicShareNodesResponse {
   readonly items: NodeDto[];
   readonly breadcrumbs: BreadcrumbItem[];
+}
+
+interface PublicShareNodesSnapshot {
+  readonly nodes: readonly (readonly [QueryKey, PublicShareNodesResponse | undefined])[];
 }
 
 export function getPublicShareContentUrl(
@@ -138,8 +143,19 @@ export function useCreatePublicShareFolder(token: string) {
       const data = (await res.json()) as { readonly node: NodeDto };
       return data.node;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: publicShareKeys.byToken(token) });
+    onSuccess: (created, params) => {
+      queryClient.setQueryData<PublicShareNodesResponse>(
+        publicShareKeys.nodes(token, params.parentId),
+        (prev) => {
+          if (!prev) return prev;
+          if (prev.items.some((item) => item.id === created.id)) return prev;
+          return {
+            ...prev,
+            items: [created, ...prev.items],
+          };
+        },
+      );
+      void queryClient.invalidateQueries({ queryKey: publicShareKeys.byToken(token) });
     },
   });
 }
@@ -161,8 +177,43 @@ export function useRenamePublicShareNode(token: string) {
       const data = (await res.json()) as { readonly node: NodeDto };
       return data.node;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: publicShareKeys.byToken(token) });
+    onMutate: async ({ nodeId, name }): Promise<PublicShareNodesSnapshot> => {
+      await queryClient.cancelQueries({ queryKey: publicShareKeys.nodesRoot(token) });
+      const snapshot = queryClient.getQueriesData<PublicShareNodesResponse>({
+        queryKey: publicShareKeys.nodesRoot(token),
+      });
+      const now = Date.now();
+      for (const [key, data] of snapshot) {
+        if (!data) continue;
+        let itemsChanged = false;
+        const nextItems = data.items.map((item) => {
+          if (item.id !== nodeId) return item;
+          itemsChanged = true;
+          return { ...item, name, updatedAt: now };
+        });
+        let crumbsChanged = false;
+        const nextCrumbs = data.breadcrumbs.map((crumb) => {
+          if (crumb.id !== nodeId) return crumb;
+          crumbsChanged = true;
+          return { ...crumb, name };
+        });
+        if (itemsChanged || crumbsChanged) {
+          queryClient.setQueryData<PublicShareNodesResponse>(key, {
+            items: itemsChanged ? nextItems : data.items,
+            breadcrumbs: crumbsChanged ? nextCrumbs : data.breadcrumbs,
+          });
+        }
+      }
+      return { nodes: snapshot };
+    },
+    onError: (_err, _vars, context) => {
+      if (!context) return;
+      for (const [key, data] of context.nodes) {
+        queryClient.setQueryData(key, data);
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: publicShareKeys.byToken(token) });
     },
   });
 }
@@ -171,17 +222,43 @@ export function useDeletePublicShareNode(token: string) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (nodeIds: readonly string[]): Promise<void> => {
-      for (const nodeId of nodeIds) {
-        const res = await apiClient.api.s[":token"].nodes[":nodeId"].$delete({
-          param: { token, nodeId },
-        });
-        if (!res.ok) {
-          throw await parseApiError(res, "Unable to delete item.");
+      await Promise.all(
+        nodeIds.map(async (nodeId) => {
+          const res = await apiClient.api.s[":token"].nodes[":nodeId"].$delete({
+            param: { token, nodeId },
+          });
+          if (!res.ok) {
+            throw await parseApiError(res, "Unable to delete item.");
+          }
+        }),
+      );
+    },
+    onMutate: async (nodeIds): Promise<PublicShareNodesSnapshot> => {
+      await queryClient.cancelQueries({ queryKey: publicShareKeys.nodesRoot(token) });
+      const snapshot = queryClient.getQueriesData<PublicShareNodesResponse>({
+        queryKey: publicShareKeys.nodesRoot(token),
+      });
+      const idsSet = new Set(nodeIds);
+      for (const [key, data] of snapshot) {
+        if (!data) continue;
+        const nextItems = data.items.filter((item) => !idsSet.has(item.id));
+        if (nextItems.length !== data.items.length) {
+          queryClient.setQueryData<PublicShareNodesResponse>(key, {
+            ...data,
+            items: nextItems,
+          });
         }
       }
+      return { nodes: snapshot };
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: publicShareKeys.byToken(token) });
+    onError: (_err, _vars, context) => {
+      if (!context) return;
+      for (const [key, data] of context.nodes) {
+        queryClient.setQueryData(key, data);
+      }
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: publicShareKeys.byToken(token) });
     },
   });
 }

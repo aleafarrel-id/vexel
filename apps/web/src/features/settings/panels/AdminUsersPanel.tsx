@@ -53,7 +53,6 @@ function AdminUserRow({ member, isSelf, isExpanded, onToggleExpand }: AdminUserR
     setRole(member.role);
     setStorageQuota(member.storageQuota);
     setIsActive(member.isActive);
-    setRowError(null);
   }, [member.isActive, member.role, member.storageQuota]);
 
   const quotaOptions = useMemo(

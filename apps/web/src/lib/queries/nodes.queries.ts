@@ -8,6 +8,23 @@ import type {
 } from "@vexel/shared";
 import { apiClient, parseApiError } from "../api-client";
 import { authKeys } from "./auth.queries";
+import {
+  applyEmptyTrashToInfiniteList,
+  applyInsertNodesToFolderList,
+  applyMoveToInfiniteList,
+  applyMoveToSearch,
+  applyRemoveIdsFromSearch,
+  applyRemoveIdsFromTrashedList,
+  applyRenameToInfiniteList,
+  applyRenameToSearch,
+  applyStarToInfiniteList,
+  applyStarToSearch,
+  applyTrashToInfiniteList,
+  collectCachedNodesByIds,
+  patchAllNodeCaches,
+  prepareOptimisticNodeMutation,
+  restoreNodeCacheSnapshot,
+} from "./nodes-cache";
 import { systemKeys } from "./system.queries";
 
 export interface ListNodesParams {
@@ -136,8 +153,11 @@ export function useCreateFolder() {
       const data = (await res.json()) as { node: NodeDto };
       return data.node;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: nodeKeys.all });
+    onSuccess: (created) => {
+      patchAllNodeCaches(queryClient, {
+        updateList: (data, listParams) => applyInsertNodesToFolderList(data, listParams, [created]),
+      });
+      void queryClient.invalidateQueries({ queryKey: nodeKeys.all });
     },
   });
 }
@@ -159,8 +179,20 @@ export function useRenameNode() {
       const data = (await res.json()) as { node: NodeDto };
       return data.node;
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: nodeKeys.all });
+    onMutate: async (params) => {
+      const snapshot = await prepareOptimisticNodeMutation(queryClient);
+      const updatedAt = Date.now();
+      patchAllNodeCaches(queryClient, {
+        updateList: (data) => applyRenameToInfiniteList(data, { ...params, updatedAt }),
+        updateSearch: (data) => applyRenameToSearch(data, { ...params, updatedAt }),
+      });
+      return { snapshot };
+    },
+    onError: (_err, _vars, context) => {
+      restoreNodeCacheSnapshot(queryClient, context?.snapshot);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: nodeKeys.all });
     },
   });
 }
@@ -180,8 +212,27 @@ export function useMoveNodes() {
       }
       return (await res.json()) as { movedCount: number };
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: nodeKeys.all });
+    onMutate: async (params) => {
+      const snapshot = await prepareOptimisticNodeMutation(queryClient);
+      const idsSet = new Set(params.nodeIds);
+      const movedNodes = collectCachedNodesByIds(queryClient, idsSet);
+      patchAllNodeCaches(queryClient, {
+        updateList: (data, listParams) =>
+          applyMoveToInfiniteList(data, listParams, {
+            idsSet,
+            targetParentId: params.targetParentId,
+            movedNodes,
+          }),
+        updateSearch: (data) =>
+          applyMoveToSearch(data, { idsSet, targetParentId: params.targetParentId }),
+      });
+      return { snapshot };
+    },
+    onError: (_err, _vars, context) => {
+      restoreNodeCacheSnapshot(queryClient, context?.snapshot);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: nodeKeys.all });
     },
   });
 }
@@ -201,12 +252,57 @@ export function useCopyNodes() {
       }
       return (await res.json()) as { copiedCount: number; nodes: NodeDto[] };
     },
-    onSuccess: async () => {
-      await Promise.all([
+    onSuccess: (result) => {
+      if (result.nodes.length > 0) {
+        patchAllNodeCaches(queryClient, {
+          updateList: (data, listParams) =>
+            applyInsertNodesToFolderList(data, listParams, result.nodes),
+        });
+      }
+      void Promise.all([
         queryClient.invalidateQueries({ queryKey: nodeKeys.all }),
         queryClient.invalidateQueries({ queryKey: authKeys.me() }),
         queryClient.invalidateQueries({ queryKey: systemKeys.storage() }),
       ]);
+    },
+  });
+}
+
+async function patchStarSingle(id: string, isStarred: boolean): Promise<NodeDto> {
+  const res = await apiClient.api.nodes[":id"].star.$patch({
+    param: { id },
+    json: { isStarred },
+  });
+  if (!res.ok) {
+    throw await parseApiError(res, "Unable to update starred status.");
+  }
+  const data = (await res.json()) as { node: NodeDto };
+  return data.node;
+}
+
+export function useToggleStarNodes() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: {
+      readonly ids: readonly string[];
+      readonly isStarred: boolean;
+    }): Promise<NodeDto[]> =>
+      Promise.all(params.ids.map((id) => patchStarSingle(id, params.isStarred))),
+    onMutate: async (params) => {
+      const snapshot = await prepareOptimisticNodeMutation(queryClient);
+      const idsSet = new Set(params.ids);
+      patchAllNodeCaches(queryClient, {
+        updateList: (data, listParams) =>
+          applyStarToInfiniteList(data, listParams, { idsSet, isStarred: params.isStarred }),
+        updateSearch: (data) => applyStarToSearch(data, { idsSet, isStarred: params.isStarred }),
+      });
+      return { snapshot };
+    },
+    onError: (_err, _vars, context) => {
+      restoreNodeCacheSnapshot(queryClient, context?.snapshot);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: nodeKeys.all });
     },
   });
 }
@@ -217,19 +313,22 @@ export function useToggleStarNode() {
     mutationFn: async (params: {
       readonly id: string;
       readonly isStarred: boolean;
-    }): Promise<NodeDto> => {
-      const res = await apiClient.api.nodes[":id"].star.$patch({
-        param: { id: params.id },
-        json: { isStarred: params.isStarred },
+    }): Promise<NodeDto> => patchStarSingle(params.id, params.isStarred),
+    onMutate: async (params) => {
+      const snapshot = await prepareOptimisticNodeMutation(queryClient);
+      const idsSet = new Set([params.id]);
+      patchAllNodeCaches(queryClient, {
+        updateList: (data, listParams) =>
+          applyStarToInfiniteList(data, listParams, { idsSet, isStarred: params.isStarred }),
+        updateSearch: (data) => applyStarToSearch(data, { idsSet, isStarred: params.isStarred }),
       });
-      if (!res.ok) {
-        throw await parseApiError(res, "Unable to update starred status.");
-      }
-      const data = (await res.json()) as { node: NodeDto };
-      return data.node;
+      return { snapshot };
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: nodeKeys.all });
+    onError: (_err, _vars, context) => {
+      restoreNodeCacheSnapshot(queryClient, context?.snapshot);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: nodeKeys.all });
     },
   });
 }
@@ -243,8 +342,23 @@ export function useTrashNodes() {
         throw await parseApiError(res, "Unable to move item to Trash.");
       }
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: nodeKeys.all });
+    onMutate: async (nodeIds) => {
+      const snapshot = await prepareOptimisticNodeMutation(queryClient);
+      const idsSet = new Set(nodeIds);
+      const trashedNodes = collectCachedNodesByIds(queryClient, idsSet);
+      const deletedAt = Date.now();
+      patchAllNodeCaches(queryClient, {
+        updateList: (data, listParams) =>
+          applyTrashToInfiniteList(data, listParams, { idsSet, trashedNodes, deletedAt }),
+        updateSearch: (data) => applyRemoveIdsFromSearch(data, idsSet),
+      });
+      return { snapshot };
+    },
+    onError: (_err, _vars, context) => {
+      restoreNodeCacheSnapshot(queryClient, context?.snapshot);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: nodeKeys.all });
     },
   });
 }
@@ -258,8 +372,19 @@ export function useRestoreNodes() {
         throw await parseApiError(res, "Unable to restore item.");
       }
     },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: nodeKeys.all });
+    onMutate: async (nodeIds) => {
+      const snapshot = await prepareOptimisticNodeMutation(queryClient);
+      const idsSet = new Set(nodeIds);
+      patchAllNodeCaches(queryClient, {
+        updateList: (data, listParams) => applyRemoveIdsFromTrashedList(data, listParams, idsSet),
+      });
+      return { snapshot };
+    },
+    onError: (_err, _vars, context) => {
+      restoreNodeCacheSnapshot(queryClient, context?.snapshot);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: nodeKeys.all });
     },
   });
 }
@@ -273,8 +398,19 @@ export function usePermanentlyDeleteNodes() {
         throw await parseApiError(res, "Unable to permanently delete item.");
       }
     },
-    onSuccess: async () => {
-      await Promise.all([
+    onMutate: async (nodeIds) => {
+      const snapshot = await prepareOptimisticNodeMutation(queryClient);
+      const idsSet = new Set(nodeIds);
+      patchAllNodeCaches(queryClient, {
+        updateList: (data, listParams) => applyRemoveIdsFromTrashedList(data, listParams, idsSet),
+      });
+      return { snapshot };
+    },
+    onError: (_err, _vars, context) => {
+      restoreNodeCacheSnapshot(queryClient, context?.snapshot);
+    },
+    onSettled: () => {
+      void Promise.all([
         queryClient.invalidateQueries({ queryKey: nodeKeys.all }),
         queryClient.invalidateQueries({ queryKey: authKeys.me() }),
         queryClient.invalidateQueries({ queryKey: systemKeys.storage() }),
@@ -293,8 +429,18 @@ export function useEmptyTrash() {
       }
       return (await res.json()) as { deletedCount: number; freedBytes: number };
     },
-    onSuccess: async () => {
-      await Promise.all([
+    onMutate: async () => {
+      const snapshot = await prepareOptimisticNodeMutation(queryClient);
+      patchAllNodeCaches(queryClient, {
+        updateList: (data, listParams) => applyEmptyTrashToInfiniteList(data, listParams),
+      });
+      return { snapshot };
+    },
+    onError: (_err, _vars, context) => {
+      restoreNodeCacheSnapshot(queryClient, context?.snapshot);
+    },
+    onSettled: () => {
+      void Promise.all([
         queryClient.invalidateQueries({ queryKey: nodeKeys.all }),
         queryClient.invalidateQueries({ queryKey: authKeys.me() }),
         queryClient.invalidateQueries({ queryKey: systemKeys.storage() }),

@@ -36,7 +36,7 @@ import { copyTextToClipboard } from "../../lib/clipboard";
 import { ErrorCircleIcon, FileIcon, LockIcon, RetryIcon } from "../../lib/icons";
 import { useOwnerShares, useRevokeShares } from "../../lib/queries/shares.queries";
 import { useAppToast } from "../../lib/toast";
-import { useDriveSelection } from "../drive/browser/use-drive-selection";
+import { blurFocusedRowControl, useDriveSelection } from "../drive/browser/use-drive-selection";
 import { ConfirmDeleteDialog } from "../drive/dialogs/DriveDialogs";
 import type { DriveDestination } from "../drive/layout/drive-destinations";
 import { ShareDialog, type ShareDialogTarget } from "./ShareDialog";
@@ -130,7 +130,7 @@ export function SharedLinksView({
 }: SharedLinksViewProps) {
   const showToast = useAppToast();
   const sharesQuery = useOwnerShares(true);
-  const { mutate: revokeShares, isPending: isRevoking } = useRevokeShares();
+  const { mutate: revokeShares } = useRevokeShares();
 
   const [sortBy, setSortBy] = useState<ShareSortField>("createdAt");
   const [sortDir, setSortDir] = useState<SortDirection>("desc");
@@ -195,6 +195,8 @@ export function SharedLinksView({
   const handleConfirmRevoke = () => {
     if (revokingShares.length === 0) return;
     const targets = revokingShares;
+    setRevokingShares([]);
+    selection.clearSelection();
     revokeShares(
       targets.map((share) => share.id),
       {
@@ -206,8 +208,6 @@ export function SharedLinksView({
                 : `Stopped sharing ${targets.length} links`,
             uniqueID: "shared-links-revoked",
           });
-          setRevokingShares([]);
-          selection.clearSelection();
         },
         onError: (err) => {
           showToast({
@@ -221,11 +221,14 @@ export function SharedLinksView({
   };
 
   const handleCanvasClick = (event: MouseEvent<HTMLElement>) => {
-    if (selection.selectedCount === 0) return;
     if (event.target instanceof Element && event.target.closest(KEEP_SELECTION_CLICK_SELECTOR)) {
       return;
     }
-    selection.clearSelection();
+    if (selection.selectedCount > 0) {
+      selection.clearSelection();
+    } else {
+      blurFocusedRowControl();
+    }
   };
 
   const columns = useMemo<TableColumn<ShareDto>[]>(
@@ -395,6 +398,8 @@ export function SharedLinksView({
     },
   });
 
+  const toggleRowSelection = selection.toggleItem;
+
   const rowClickPlugin = useMemo<TablePlugin<ShareDto>>(
     () => ({
       rowModel: "flat",
@@ -411,13 +416,13 @@ export function SharedLinksView({
               if (target instanceof Element && target.closest(INTERACTIVE_ROW_TARGET_SELECTOR)) {
                 return;
               }
-              selection.toggleItem(item.id, { shiftKey: event.shiftKey });
+              toggleRowSelection(item.id, { shiftKey: event.shiftKey });
             },
           },
         };
       },
     }),
-    [selection],
+    [toggleRowSelection],
   );
 
   const scrollPlugin = useMemo<TablePlugin<ShareDto>>(
@@ -458,7 +463,7 @@ export function SharedLinksView({
         {selection.selectedCount > 0 ? (
           <SharedLinksSelectionBar
             selectedShares={selection.selectedNodes}
-            isRevoking={isRevoking}
+            isRevoking={false}
             onCopyLink={(share) => void handleCopyShareLink(share)}
             onManageShare={(share) => setManagingShareId(share.id)}
             onOpenLink={handleOpenShareLink}
@@ -565,7 +570,7 @@ export function SharedLinksView({
             : `People with these ${revokingShares.length} links will immediately lose access.`
         }
         confirmLabel="Stop sharing"
-        isPending={isRevoking}
+        isPending={false}
         onCancel={() => setRevokingShares([])}
         onConfirm={handleConfirmRevoke}
       />

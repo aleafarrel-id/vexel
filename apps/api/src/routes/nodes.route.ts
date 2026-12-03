@@ -10,7 +10,6 @@ import {
   RenameNodeRequestSchema,
   SearchNodesQuerySchema,
   StarNodeRequestSchema,
-  resolveContentDisposition,
 } from "@vexel/shared";
 import { Hono } from "hono";
 import type { Repositories } from "../db";
@@ -18,6 +17,7 @@ import { createRequireAuth } from "../middleware/auth.middleware";
 import { zodHook } from "../middleware/validate";
 import type { NodeService } from "../services/node.service";
 import type { HonoAppBindings } from "../types/context";
+import { createZipArchiveResponse, sendStreamOutcome } from "./stream-response";
 
 export interface NodesRouteDeps {
   readonly repos: Repositories;
@@ -125,35 +125,14 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
           rangeHeader: c.req.header("range"),
         });
 
-        if (outcome.kind === "redirect") {
-          for (const [k, v] of Object.entries(outcome.headers)) {
-            c.header(k, v);
-          }
-          return c.redirect(outcome.url, 302);
-        }
-
-        return new Response(outcome.stream, {
-          status: outcome.status,
-          headers: outcome.headers,
-        });
+        return sendStreamOutcome(c, outcome);
       },
     )
     .get("/:id/thumbnail", zValidator("param", NodeIdParamSchema, zodHook), async (c) => {
       const user = c.get("user");
       const { id } = c.req.valid("param");
       const outcome = await deps.nodeService.streamFileThumbnail(user.id, id);
-
-      if (outcome.kind === "redirect") {
-        for (const [k, v] of Object.entries(outcome.headers)) {
-          c.header(k, v);
-        }
-        return c.redirect(outcome.url, 302);
-      }
-
-      return new Response(outcome.stream, {
-        status: outcome.status,
-        headers: outcome.headers,
-      });
+      return sendStreamOutcome(c, outcome);
     })
     .put("/:id/thumbnail", zValidator("param", NodeIdParamSchema, zodHook), async (c) => {
       const user = c.get("user");
@@ -183,20 +162,6 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
         nodeIds,
       });
 
-      const disposition = resolveContentDisposition({
-        mimeType: "application/zip",
-        fileName: archiveFileName,
-        forceDownload: true,
-      });
-
-      return new Response(stream, {
-        status: 200,
-        headers: {
-          "Content-Type": "application/zip",
-          "Content-Disposition": disposition.contentDispositionHeader,
-          "Cache-Control": "private, no-store",
-          ...disposition.securityHeaders,
-        },
-      });
+      return createZipArchiveResponse(stream, archiveFileName);
     });
 }

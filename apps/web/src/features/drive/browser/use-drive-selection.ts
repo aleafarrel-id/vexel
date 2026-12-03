@@ -17,6 +17,18 @@ export interface DriveSelectionController<T extends { readonly id: string } = No
 }
 
 /**
+ * Blurs any focused checkbox/button left inside a table row, tile card, or table header
+ * so dismissed selections never leave stale focus rings or stuck hover-revealed controls.
+ */
+export function blurFocusedRowControl(): void {
+  if (typeof document === "undefined") return;
+  const active = document.activeElement;
+  if (active instanceof HTMLElement && active.closest("[data-vexel-node-row], thead")) {
+    active.blur();
+  }
+}
+
+/**
  * Manages single, multi, and Shift-range row selection for the active list,
  * automatically pruning stale IDs on navigation/refresh and binding
  * Escape (clear) and Ctrl/Cmd+A (select all) when no text input or dialog is active.
@@ -49,6 +61,7 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
   const clearSelection = useCallback(() => {
     setSelectedIds(new Set());
     setAnchorId(null);
+    blurFocusedRowControl();
   }, []);
 
   const setItemSelected = useCallback((id: string, selected: boolean) => {
@@ -147,17 +160,32 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
 
   const isItemSelected = useCallback((id: string) => selectedIds.has(id), [selectedIds]);
 
-  return {
-    selectedIds,
-    selectedNodes,
-    selectedCount,
-    isAllSelected,
-    isIndeterminate,
-    isItemSelected,
-    toggleItem,
-    setItemSelected,
-    setSelectedIds: setSelectedIdsDirect,
-    setAllSelected,
-    clearSelection,
-  };
+  return useMemo(
+    () => ({
+      selectedIds,
+      selectedNodes,
+      selectedCount,
+      isAllSelected,
+      isIndeterminate,
+      isItemSelected,
+      toggleItem,
+      setItemSelected,
+      setSelectedIds: setSelectedIdsDirect,
+      setAllSelected,
+      clearSelection,
+    }),
+    [
+      clearSelection,
+      isAllSelected,
+      isIndeterminate,
+      isItemSelected,
+      selectedCount,
+      selectedIds,
+      selectedNodes,
+      setAllSelected,
+      setItemSelected,
+      setSelectedIdsDirect,
+      toggleItem,
+    ],
+  );
 }

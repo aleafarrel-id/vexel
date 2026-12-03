@@ -21,14 +21,15 @@ import {
 } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { useVirtualizer } from "@tanstack/react-virtual";
 import { type NodeDto, type NodeSortField, type SortDirection, formatBytes } from "@vexel/shared";
 import {
   type MouseEvent,
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
+  type Ref,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -41,9 +42,16 @@ import { type DriveDestination, formatNodeDate } from "../layout/drive-destinati
 import { DriveTileGrid, DriveTileGridSkeleton } from "./DriveTileGrid";
 import { toDragNodeId, toDropFolderId } from "./drive-dnd";
 import type { DriveSelectionController } from "./use-drive-selection";
-import { LIST_DEFAULT_ROW_HEIGHT_PX, shouldPrefetchNextPage } from "./virtual-layout";
+import {
+  LIST_DEFAULT_ROW_HEIGHT_PX,
+  type ListWindowRange,
+  computeStableListWindow,
+  shouldPrefetchNextPage,
+} from "./virtual-layout";
 
-type RowPointerDownHandler = (event: ReactPointerEvent<HTMLElement>) => void;
+interface RowDndListeners {
+  readonly onMouseDown?: ((event: MouseEvent<HTMLElement>) => void) | undefined;
+}
 
 /**
  * Attaches `@dnd-kit/core` draggable & droppable registration directly onto the
@@ -53,12 +61,12 @@ function DriveTableRowDndCell({
   node,
   isDndEnabled,
   isDropDisabled,
-  pointerDownMapRef,
+  listenersMapRef,
 }: {
   readonly node: NodeDto;
   readonly isDndEnabled: boolean;
   readonly isDropDisabled: boolean;
-  readonly pointerDownMapRef: MutableRefObject<Map<string, RowPointerDownHandler>>;
+  readonly listenersMapRef: MutableRefObject<Map<string, RowDndListeners>>;
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const canDrop = isDndEnabled && node.type === "FOLDER" && !isDropDisabled;
@@ -100,20 +108,26 @@ function DriveTableRowDndCell({
     } else {
       delete tr.dataset.vexelDropTarget;
     }
+    return () => {
+      delete tr.dataset.vexelDragging;
+      delete tr.dataset.vexelDropTarget;
+    };
   }, [canDrop, isDragging, isOver]);
 
   useEffect(() => {
-    const map = pointerDownMapRef.current;
-    const handler = listeners?.onPointerDown as RowPointerDownHandler | undefined;
-    if (isDndEnabled && handler) {
-      map.set(node.id, handler);
+    const map = listenersMapRef.current;
+    const onMouseDown = listeners?.onMouseDown as
+      | ((event: MouseEvent<HTMLElement>) => void)
+      | undefined;
+    if (isDndEnabled && onMouseDown) {
+      map.set(node.id, { onMouseDown });
     } else {
       map.delete(node.id);
     }
     return () => {
       map.delete(node.id);
     };
-  }, [isDndEnabled, listeners, node.id, pointerDownMapRef]);
+  }, [isDndEnabled, listeners, listenersMapRef, node.id]);
 
   return (
     <VStack ref={hostRef} gap={0} hAlign="center" vAlign="center">
@@ -240,20 +254,111 @@ export function DriveFileList({
   const setColumnWidths = useViewStore((s) => s.setColumnWidths);
   const [tableScrollEl, setTableScrollEl] = useState<HTMLDivElement | null>(null);
   const rowHeightRef = useRef<number>(LIST_DEFAULT_ROW_HEIGHT_PX);
-  const rowDndPointerDownMapRef = useRef<Map<string, RowPointerDownHandler>>(new Map());
+  const topSpacerRef = useRef<HTMLDivElement | null>(null);
+  const bottomSpacerRef = useRef<HTMLDivElement | null>(null);
+  const rowDndListenersMapRef = useRef<Map<string, RowDndListeners>>(new Map());
+  const mergedScrollRefCacheRef = useRef<{
+    readonly inner: Ref<HTMLDivElement> | undefined;
+    readonly merged: (node: HTMLDivElement | null) => void;
+  } | null>(null);
   const isSharingColumnVisible = showSharingColumn ?? !isTrashView;
   const activeDragIdSet = useMemo(() => new Set(activeDragIds), [activeDragIds]);
 
   const isListActive = viewMode === "list" && !isLoading && !error && items.length > 0;
-
-  const rowVirtualizer = useVirtualizer({
-    count: isListActive ? items.length : 0,
-    getScrollElement: () => tableScrollEl,
-    estimateSize: () => rowHeightRef.current,
-    getItemKey: (index) => items[index]?.id ?? index,
-    overscan: 8,
-    initialRect: { width: 960, height: 720 },
+  const prefetchStateRef = useRef({
+    hasNextPage,
+    isFetchingNextPage,
+    onLoadMore,
+    totalCount: items.length,
   });
+  prefetchStateRef.current = {
+    hasNextPage,
+    isFetchingNextPage,
+    onLoadMore,
+    totalCount: items.length,
+  };
+
+  const [windowRange, setWindowRange] = useState<ListWindowRange>(
+    () =>
+      computeStableListWindow({
+        totalCount: isListActive ? items.length : 0,
+        scrollTop: 0,
+        viewportHeight: 720,
+        rowHeight: LIST_DEFAULT_ROW_HEIGHT_PX,
+        prevRange: null,
+      }).range,
+  );
+  const windowRangeRef = useRef(windowRange);
+  windowRangeRef.current = windowRange;
+
+  const syncListWindow = useCallback(
+    (forceReset = false) => {
+      const totalCount = isListActive ? items.length : 0;
+      const scrollTop = tableScrollEl?.scrollTop ?? 0;
+      const viewportHeight =
+        tableScrollEl && tableScrollEl.clientHeight > 0 ? tableScrollEl.clientHeight : 720;
+      const { range, lastVisibleIndex } = computeStableListWindow({
+        totalCount,
+        scrollTop,
+        viewportHeight,
+        rowHeight: rowHeightRef.current,
+        prevRange: forceReset ? null : windowRangeRef.current,
+      });
+
+      if (
+        range.start !== windowRangeRef.current.start ||
+        range.end !== windowRangeRef.current.end
+      ) {
+        windowRangeRef.current = range;
+        setWindowRange(range);
+      }
+
+      const prefetch = prefetchStateRef.current;
+      if (
+        isListActive &&
+        prefetch.onLoadMore &&
+        shouldPrefetchNextPage({
+          lastVisibleIndex,
+          totalLoadedCount: prefetch.totalCount,
+          threshold: LIST_PREFETCH_ROW_THRESHOLD,
+          hasNextPage: prefetch.hasNextPage,
+          isFetchingNextPage: prefetch.isFetchingNextPage,
+        })
+      ) {
+        prefetch.onLoadMore();
+      }
+    },
+    [isListActive, items.length, tableScrollEl],
+  );
+
+  // Recompute window when list items, active state, or scroll container changes.
+  useLayoutEffect(() => {
+    syncListWindow(false);
+  }, [syncListWindow]);
+
+  // Passive scroll + resize observation: zero React renders while viewport stays inside the buffer.
+  useEffect(() => {
+    if (!isListActive || !tableScrollEl) return;
+    let rafId: number | null = null;
+    const scheduleSync = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        syncListWindow(false);
+      });
+    };
+    tableScrollEl.addEventListener("scroll", scheduleSync, { passive: true });
+    const resizeObserver =
+      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleSync);
+    resizeObserver?.observe(tableScrollEl);
+    return () => {
+      tableScrollEl.removeEventListener("scroll", scheduleSync);
+      resizeObserver?.disconnect();
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
+    };
+  }, [isListActive, syncListWindow, tableScrollEl]);
 
   // Calibrate row pitch from the rendered Astryx table row once so zoom/font scaling stays exact.
   useEffect(() => {
@@ -265,49 +370,48 @@ export function DriveFileList({
     const measured = Math.round(firstRow.getBoundingClientRect().height);
     if (measured > 20 && Math.abs(measured - rowHeightRef.current) >= 1) {
       rowHeightRef.current = measured;
-      rowVirtualizer.measure();
+      syncListWindow(true);
     }
-  }, [isListActive, rowVirtualizer, tableScrollEl]);
+  }, [isListActive, syncListWindow, tableScrollEl]);
 
   // Reset scroll offset when navigating folders, tabs, or changing sort order.
   useEffect(() => {
     if (tableScrollEl && scrollResetKey !== undefined) {
       tableScrollEl.scrollTop = 0;
+      syncListWindow(true);
     }
-  }, [scrollResetKey, tableScrollEl]);
+  }, [scrollResetKey, syncListWindow, tableScrollEl]);
 
-  const virtualRows = rowVirtualizer.getVirtualItems();
-  const firstVisibleIndex = virtualRows[0]?.index ?? 0;
-  const lastVisibleIndex = virtualRows[virtualRows.length - 1]?.index;
-  const totalVirtualSize = rowVirtualizer.getTotalSize();
-  const paddingTop = virtualRows[0]?.start ?? 0;
+  const firstVisibleIndex = isListActive ? Math.min(windowRange.start, items.length - 1) : 0;
+  const lastVisibleIndex = isListActive ? Math.min(windowRange.end, items.length - 1) : -1;
+  const paddingTop = firstVisibleIndex > 0 ? firstVisibleIndex * rowHeightRef.current : 0;
   const paddingBottom =
-    virtualRows.length > 0
-      ? Math.max(0, totalVirtualSize - (virtualRows[virtualRows.length - 1]?.end ?? 0))
+    lastVisibleIndex >= firstVisibleIndex
+      ? Math.max(0, items.length - 1 - lastVisibleIndex) * rowHeightRef.current
       : 0;
 
+  // Imperatively sync spacer heights so `virtualScrollPlugin` and `plugins` never recreate on scroll.
+  useLayoutEffect(() => {
+    if (!tableScrollEl) return;
+    const topEl = topSpacerRef.current;
+    if (topEl) {
+      topEl.style.height = paddingTop > 0 ? `${paddingTop}px` : "0px";
+    }
+    const bottomEl = bottomSpacerRef.current;
+    if (bottomEl) {
+      bottomEl.style.height = paddingBottom > 0 ? `${paddingBottom}px` : "0px";
+    }
+  }, [paddingBottom, paddingTop, tableScrollEl]);
+
   const visibleItems = useMemo(() => {
-    if (!isListActive || lastVisibleIndex === undefined || lastVisibleIndex < firstVisibleIndex) {
+    if (!isListActive || lastVisibleIndex < firstVisibleIndex) {
       return [] as NodeDto[];
+    }
+    if (firstVisibleIndex === 0 && lastVisibleIndex === items.length - 1) {
+      return items as NodeDto[];
     }
     return items.slice(firstVisibleIndex, lastVisibleIndex + 1);
   }, [firstVisibleIndex, isListActive, items, lastVisibleIndex]);
-
-  useEffect(() => {
-    if (
-      isListActive &&
-      onLoadMore &&
-      shouldPrefetchNextPage({
-        lastVisibleIndex,
-        totalLoadedCount: items.length,
-        threshold: LIST_PREFETCH_ROW_THRESHOLD,
-        hasNextPage,
-        isFetchingNextPage,
-      })
-    ) {
-      onLoadMore();
-    }
-  }, [hasNextPage, isFetchingNextPage, isListActive, items.length, lastVisibleIndex, onLoadMore]);
 
   const columns = useMemo<TableColumn<NodeDto>[]>(
     () => [
@@ -323,7 +427,7 @@ export function DriveFileList({
               node={node}
               isDndEnabled={isDndEnabled}
               isDropDisabled={isTrashView || activeDragIdSet.has(node.id)}
-              pointerDownMapRef={rowDndPointerDownMapRef}
+              listenersMapRef={rowDndListenersMapRef}
             />
           ) : (
             <NodePreview node={node} size="sm" />
@@ -480,26 +584,28 @@ export function DriveFileList({
     },
   });
 
+  const toggleRowSelection = selection.toggleItem;
+
   const rowClickPlugin = useMemo<TablePlugin<NodeDto>>(
     () => ({
       rowModel: "flat",
       transformBodyRow: (props, item) => {
         const prevOnClick = props.htmlProps?.onClick;
-        const prevOnPointerDown = props.htmlProps?.onPointerDown;
+        const prevOnMouseDown = props.htmlProps?.onMouseDown;
         return {
           ...props,
           htmlProps: {
             ...props.htmlProps,
             "data-vexel-node-row": item.id,
             "data-vexel-draggable": isDndEnabled ? "true" : undefined,
-            onPointerDown: (event: ReactPointerEvent<HTMLTableRowElement>) => {
-              prevOnPointerDown?.(event);
-              if (!isDndEnabled || !event.isPrimary || event.button !== 0) return;
+            onMouseDown: (event: MouseEvent<HTMLTableRowElement>) => {
+              prevOnMouseDown?.(event);
+              if (!isDndEnabled || event.button !== 0) return;
               const target = event.target;
               if (target instanceof Element && target.closest(DND_IGNORE_ROW_TARGET_SELECTOR)) {
                 return;
               }
-              rowDndPointerDownMapRef.current.get(item.id)?.(event);
+              rowDndListenersMapRef.current.get(item.id)?.onMouseDown?.(event);
             },
             onClick: (event: MouseEvent<HTMLTableRowElement>) => {
               prevOnClick?.(event);
@@ -507,35 +613,51 @@ export function DriveFileList({
               if (target instanceof Element && target.closest(INTERACTIVE_ROW_TARGET_SELECTOR)) {
                 return;
               }
-              selection.toggleItem(item.id, { shiftKey: event.shiftKey });
+              toggleRowSelection(item.id, { shiftKey: event.shiftKey });
             },
           },
         };
       },
     }),
-    [isDndEnabled, selection],
+    [isDndEnabled, toggleRowSelection],
   );
 
   const virtualScrollPlugin = useMemo<TablePlugin<NodeDto>>(
     () => ({
       rowModel: "flat",
-      transformScrollWrapper: (props) => ({
-        ...props,
-        htmlProps: {
-          ...props.htmlProps,
-          ref: setTableScrollEl,
-          "data-vexel-table-scroll": "",
-        },
-        beforeTable:
-          paddingTop > 0 ? (
-            <VStack data-vexel-virtual-spacer="" height={paddingTop} aria-hidden="true" />
-          ) : undefined,
-        afterTable:
-          paddingBottom > 0 || isFetchingNextPage ? (
+      transformScrollWrapper: (props) => {
+        // Compose with any ref attached by prior plugins (e.g. useTableColumnResize's scroll gate)
+        // and keep the callback identity stable so TableScrollWrapper never re-attaches observers.
+        const existingRef = props.htmlProps?.ref as Ref<HTMLDivElement> | undefined;
+        const cached = mergedScrollRefCacheRef.current;
+        const composedRef =
+          cached && cached.inner === existingRef
+            ? cached.merged
+            : (node: HTMLDivElement | null) => {
+                setTableScrollEl(node);
+                if (typeof existingRef === "function") {
+                  existingRef(node);
+                } else if (existingRef != null && "current" in existingRef) {
+                  (existingRef as MutableRefObject<HTMLDivElement | null>).current = node;
+                }
+              };
+        if (!cached || cached.inner !== existingRef) {
+          mergedScrollRefCacheRef.current = { inner: existingRef, merged: composedRef };
+        }
+
+        return {
+          ...props,
+          htmlProps: {
+            ...props.htmlProps,
+            ref: composedRef,
+            "data-vexel-table-scroll": "",
+          },
+          beforeTable: (
+            <VStack ref={topSpacerRef} data-vexel-virtual-spacer="" aria-hidden="true" />
+          ),
+          afterTable: (
             <>
-              {paddingBottom > 0 && (
-                <VStack data-vexel-virtual-spacer="" height={paddingBottom} aria-hidden="true" />
-              )}
+              <VStack ref={bottomSpacerRef} data-vexel-virtual-spacer="" aria-hidden="true" />
               {isFetchingNextPage && (
                 <HStack
                   data-vexel-load-more-row=""
@@ -547,10 +669,11 @@ export function DriveFileList({
                 </HStack>
               )}
             </>
-          ) : undefined,
-      }),
+          ),
+        };
+      },
     }),
-    [isFetchingNextPage, paddingBottom, paddingTop],
+    [isFetchingNextPage],
   );
 
   const plugins = useMemo(

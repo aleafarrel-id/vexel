@@ -88,7 +88,6 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
   useEffect(() => {
     if (!isOpen || !activeNode) return;
     setDraft(createInitialShareDraft(activeShare, activeNode.type === "FOLDER"));
-    setFormError(null);
   }, [activeNode, activeShare, isOpen]);
 
   const { mutate: createShare, isPending: isCreating } = useCreateShare();
@@ -172,6 +171,7 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
       return;
     }
 
+    setFormError(null);
     updateShare(
       { id: activeShare.id, input: pendingUpdatePayload },
       {
@@ -191,6 +191,7 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
 
   const handleStopSharing = () => {
     if (!activeShare || !activeNode) return;
+    setFormError(null);
     revokeShare(activeShare.id, {
       onSuccess: () => {
         showToast({

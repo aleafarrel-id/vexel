@@ -41,7 +41,6 @@ export function AdminWorkspacePanel() {
     setDefaultQuotaBytes(serverSettings.defaultQuotaBytes);
     setMaxFileSizeBytes(serverSettings.maxFileSizeBytes);
     setStoragePlanBytes(serverSettings.storagePlanBytes);
-    setErrorMessage(null);
   }, [serverSettings]);
 
   const quotaOptions = useMemo(

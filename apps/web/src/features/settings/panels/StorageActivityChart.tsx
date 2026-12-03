@@ -140,6 +140,7 @@ export function StorageActivityChart({ activity }: StorageActivityChartProps) {
             aria-label={`Daily ${metric === "bytes" ? "bytes written" : "files added"} over the last ${windowDays} days`}
             onPointerMove={handlePointerMove}
             onPointerLeave={handlePointerLeave}
+            onPointerCancel={handlePointerLeave}
           >
             <defs>
               <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">

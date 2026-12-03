@@ -66,7 +66,7 @@ export function DroppableBreadcrumbTarget({
       as="span"
       ref={setNodeRef}
       data-vexel-breadcrumb-drop=""
-      data-vexel-drop-target={isOver ? "active" : undefined}
+      data-vexel-drop-target={isOver && !isDisabled ? "active" : undefined}
       vAlign="center"
       gap={0}
     >

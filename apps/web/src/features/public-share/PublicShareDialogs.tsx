@@ -100,7 +100,7 @@ export function GuestRenameDialog({
   const [latchedNode, setLatchedNode] = useState<NodeDto | null>(null);
   const [name, setName] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const { mutate: renameNode, isPending } = useRenamePublicShareNode(token);
+  const { mutate: renameNode } = useRenamePublicShareNode(token);
   const showToast = useAppToast();
 
   useEffect(() => {
@@ -128,15 +128,21 @@ export function GuestRenameDialog({
       return;
     }
     setErrorMessage(null);
+    const targetId = node.id;
+    const previousName = node.name;
+    onClose();
     renameNode(
-      { nodeId: node.id, name: finalName },
+      { nodeId: targetId, name: finalName },
       {
         onSuccess: (updated) => {
           showToast({ title: `Renamed to "${updated.name}"`, uniqueID: "guest-node-renamed" });
-          onClose();
         },
         onError: (err) => {
-          setErrorMessage(err instanceof Error ? err.message : "Unable to rename item.");
+          showToast({
+            type: "error",
+            title: `Could not rename "${previousName}"`,
+            description: err instanceof Error ? err.message : "Unable to rename item.",
+          });
         },
       },
     );
@@ -146,7 +152,7 @@ export function GuestRenameDialog({
     <Dialog
       isOpen={node !== null}
       onOpenChange={(open) => {
-        if (!open && !isPending) onClose();
+        if (!open) onClose();
       }}
       purpose="info"
       width={420}
@@ -156,7 +162,7 @@ export function GuestRenameDialog({
         <DialogHeader
           title={displayNode?.type === "FOLDER" ? "Rename folder" : "Rename file"}
           onOpenChange={(open) => {
-            if (!open && !isPending) onClose();
+            if (!open) onClose();
           }}
         />
       </VStack>
@@ -176,12 +182,11 @@ export function GuestRenameDialog({
           onEnter={handleSubmit}
           status={errorMessage ? { type: "error", message: errorMessage } : undefined}
           hasAutoFocus
-          isDisabled={isPending}
           width="100%"
         />
         <HStack hAlign="end" gap={2}>
-          <Button variant="primary" label="Save" isLoading={isPending} onClick={handleSubmit} />
-          <Button variant="secondary" label="Cancel" onClick={onClose} isDisabled={isPending} />
+          <Button variant="primary" label="Save" onClick={handleSubmit} />
+          <Button variant="secondary" label="Cancel" onClick={onClose} />
         </HStack>
       </VStack>
     </Dialog>

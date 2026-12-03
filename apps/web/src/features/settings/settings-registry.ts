@@ -90,6 +90,8 @@ export const SETTINGS_PANELS: readonly SettingsPanelMeta[] = [
       "navigation",
       "rename",
       "f2",
+      "copy",
+      "move",
       "search",
       "star",
       "delete",

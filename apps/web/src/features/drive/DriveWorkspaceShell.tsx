@@ -12,7 +12,7 @@ import {
   type DragEndEvent,
   DragOverlay,
   type DragStartEvent,
-  PointerSensor,
+  MouseSensor,
   pointerWithin,
   useSensor,
   useSensors,
@@ -24,7 +24,17 @@ import {
   type NodeSortField,
   type SortDirection,
 } from "@vexel/shared";
-import { type ChangeEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ChangeEvent,
+  type MouseEvent,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FolderGlyph } from "../../components/FolderGlyph";
 import { ApiClientError } from "../../lib/api-client";
 import {
@@ -46,17 +56,13 @@ import {
   useNodesSearch,
   usePermanentlyDeleteNodes,
   useRestoreNodes,
-  useToggleStarNode,
+  useToggleStarNodes,
   useTrashNodes,
 } from "../../lib/queries/nodes.queries";
 import { useSystemStatus, useSystemStorage } from "../../lib/queries/system.queries";
 import { useAppToast } from "../../lib/toast";
 import { useAuthStore } from "../../stores/auth.store";
 import { useViewStore } from "../../stores/view.store";
-import { FilePreviewModal } from "../preview/FilePreviewModal";
-import { WorkspaceSettingsDialog } from "../settings/WorkspaceSettingsDialog";
-import { ShareDialog } from "../share/ShareDialog";
-import { SharedLinksView } from "../share/SharedLinksView";
 import { DriveDragOverlayPill, DroppableBreadcrumbTarget } from "./browser/DriveDndPrimitives";
 import { DriveFileList } from "./browser/DriveFileList";
 import { DriveSelectionBar } from "./browser/DriveSelectionBar";
@@ -69,11 +75,11 @@ import {
   toDropFolderId,
 } from "./browser/drive-dnd";
 import { useDriveKeyboardShortcuts } from "./browser/use-drive-keyboard-shortcuts";
-import { useDriveSelection } from "./browser/use-drive-selection";
+import { blurFocusedRowControl, useDriveSelection } from "./browser/use-drive-selection";
 import { useMarqueeSelection } from "./browser/use-marquee-selection";
 import { flattenUniqueNodes } from "./browser/virtual-layout";
 import { ConfirmDeleteDialog, CreateFolderDialog, RenameNodeDialog } from "./dialogs/DriveDialogs";
-import { FolderPickerDialog, type FolderPickerMode } from "./dialogs/FolderPickerDialog";
+import type { FolderPickerMode } from "./dialogs/FolderPickerDialog";
 import { DriveSidebar } from "./layout/DriveSidebar";
 import { DRIVE_DESTINATIONS, type DriveDestinationId } from "./layout/drive-destinations";
 import { resolveStorageMeter } from "./layout/storage-meter";
@@ -81,6 +87,24 @@ import { DriveDropOverlay } from "./uploads/DriveDropOverlay";
 import { UploadQueueCard } from "./uploads/UploadQueueCard";
 import { enqueueFileUploads, enqueueStructuredUpload } from "./uploads/upload-engine";
 import { useDriveDropzone } from "./uploads/use-drive-dropzone";
+
+const LazyFilePreviewModal = lazy(() =>
+  import("../preview/FilePreviewModal").then((mod) => ({ default: mod.FilePreviewModal })),
+);
+const LazyWorkspaceSettingsDialog = lazy(() =>
+  import("../settings/WorkspaceSettingsDialog").then((mod) => ({
+    default: mod.WorkspaceSettingsDialog,
+  })),
+);
+const LazyShareDialog = lazy(() =>
+  import("../share/ShareDialog").then((mod) => ({ default: mod.ShareDialog })),
+);
+const LazySharedLinksView = lazy(() =>
+  import("../share/SharedLinksView").then((mod) => ({ default: mod.SharedLinksView })),
+);
+const LazyFolderPickerDialog = lazy(() =>
+  import("./dialogs/FolderPickerDialog").then((mod) => ({ default: mod.FolderPickerDialog })),
+);
 
 interface CreateActionMenuProps {
   readonly onCreateFolder: () => void;
@@ -160,6 +184,10 @@ export function DriveWorkspaceShell() {
   const [deletingNodes, setDeletingNodes] = useState<readonly NodeDto[]>([]);
   const [isEmptyTrashConfirmOpen, setIsEmptyTrashConfirmOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [hasMountedSettings, setHasMountedSettings] = useState(false);
+  const [hasMountedShare, setHasMountedShare] = useState(false);
+  const [hasMountedPicker, setHasMountedPicker] = useState(false);
+  const [hasMountedPreview, setHasMountedPreview] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [activeDragIds, setActiveDragIds] = useState<readonly string[]>([]);
 
@@ -247,6 +275,21 @@ export function DriveWorkspaceShell() {
     () => (sharingNodeId ? (activeItems.find((item) => item.id === sharingNodeId) ?? null) : null),
     [activeItems, sharingNodeId],
   );
+
+  // Sticky-mount heavy lazy modals on first activation so initial /drive load stays lean
+  // while preserving smooth Astryx Dialog close animations after first open.
+  useEffect(() => {
+    if (isSettingsOpen && !hasMountedSettings) setHasMountedSettings(true);
+  }, [hasMountedSettings, isSettingsOpen]);
+  useEffect(() => {
+    if (sharingNode !== null && !hasMountedShare) setHasMountedShare(true);
+  }, [hasMountedShare, sharingNode]);
+  useEffect(() => {
+    if (folderPickerMode !== null && !hasMountedPicker) setHasMountedPicker(true);
+  }, [folderPickerMode, hasMountedPicker]);
+  useEffect(() => {
+    if (previewNode !== null && !hasMountedPreview) setHasMountedPreview(true);
+  }, [hasMountedPreview, previewNode]);
   const activeItemCount = isSearchActive
     ? searchQuery.data?.items.length
     : listQuery.data
@@ -308,24 +351,27 @@ export function DriveWorkspaceShell() {
     });
   };
 
-  const { mutateAsync: toggleStarAsync, isPending: isTogglingStar } = useToggleStarNode();
-  const { mutate: moveNodes, isPending: isMoving } = useMoveNodes();
+  const { mutate: toggleStarNodes } = useToggleStarNodes();
+  const { mutate: moveNodes } = useMoveNodes();
   const { mutate: copyNodes, isPending: isCopying } = useCopyNodes();
-  const { mutate: trashNodes, isPending: isTrashing } = useTrashNodes();
-  const { mutate: restoreNodes, isPending: isRestoring } = useRestoreNodes();
-  const { mutate: permanentlyDelete, isPending: isDeletingPermanently } =
-    usePermanentlyDeleteNodes();
+  const { mutate: trashNodes } = useTrashNodes();
+  const { mutate: restoreNodes } = useRestoreNodes();
+  const { mutate: permanentlyDelete } = usePermanentlyDeleteNodes();
   const { mutate: emptyTrash, isPending: isEmptyingTrash } = useEmptyTrash();
 
-  const isMutating =
-    isTogglingStar || isMoving || isCopying || isTrashing || isRestoring || isDeletingPermanently;
+  // Only server-authoritative copy locks the toolbar and drag-and-drop;
+  // optimistic mutations (star, move, trash, restore, delete) settle in background.
+  const isMutating = isCopying;
 
-  const isInternalDndEnabled = isNodeView && !isMutating;
+  const isInternalDndEnabled = isNodeView && !isCopying;
   const canDropOnSidebarMyFiles =
     isTrashView || selectedId !== "my-files" || isSearchActive || currentFolderId !== null;
   const suppressClickAfterDragRef = useRef(false);
+  // Use MouseSensor only so touch devices and DevTools mobile emulation keep
+  // 100% compositor-accelerated native scrolling (TouchSensor registers a global
+  // non-passive window touchmove listener that blocks touch scrolling).
   const dndSensors = useSensors(
-    useSensor(PointerSensor, {
+    useSensor(MouseSensor, {
       activationConstraint: { distance: 8 },
     }),
   );
@@ -375,28 +421,33 @@ export function DriveWorkspaceShell() {
     const draggedNodes = activeItems.filter((item) => draggedIds.includes(item.id));
 
     if (dropAction.type === "star") {
-      void Promise.all(draggedIds.map((id) => toggleStarAsync({ id, isStarred: true })))
-        .then(() => {
-          showToast({
-            title:
-              draggedNodes.length === 1
-                ? `Starred "${draggedNodes[0]?.name}"`
-                : `Starred ${draggedIds.length} items`,
-            uniqueID: "drive-dnd-star",
-          });
-          selection.clearSelection();
-        })
-        .catch((err) => {
-          showToast({
-            type: "error",
-            title: "Unable to star items",
-            description: err instanceof Error ? err.message : undefined,
-          });
-        });
+      selection.clearSelection();
+      toggleStarNodes(
+        { ids: [...draggedIds], isStarred: true },
+        {
+          onSuccess: () => {
+            showToast({
+              title:
+                draggedNodes.length === 1
+                  ? `Starred "${draggedNodes[0]?.name}"`
+                  : `Starred ${draggedIds.length} items`,
+              uniqueID: "drive-dnd-star",
+            });
+          },
+          onError: (err) => {
+            showToast({
+              type: "error",
+              title: "Unable to star items",
+              description: err instanceof Error ? err.message : undefined,
+            });
+          },
+        },
+      );
       return;
     }
 
     if (dropAction.type === "trash") {
+      selection.clearSelection();
       trashNodes([...draggedIds], {
         onSuccess: () => {
           showToast({
@@ -406,7 +457,6 @@ export function DriveWorkspaceShell() {
                 : `Moved ${draggedIds.length} items to Trash`,
             uniqueID: "drive-dnd-trash",
           });
-          selection.clearSelection();
         },
         onError: (err) => {
           showToast({
@@ -420,6 +470,7 @@ export function DriveWorkspaceShell() {
     }
 
     if (dropAction.type === "restore") {
+      selection.clearSelection();
       restoreNodes([...draggedIds], {
         onSuccess: () => {
           showToast({
@@ -429,7 +480,6 @@ export function DriveWorkspaceShell() {
                 : `Restored ${draggedIds.length} items`,
             uniqueID: "drive-dnd-restore",
           });
-          selection.clearSelection();
         },
         onError: (err) => {
           showToast({
@@ -449,6 +499,7 @@ export function DriveWorkspaceShell() {
           breadcrumbs.find((crumb) => crumb.id === dropAction.targetParentId)?.name ??
           "folder");
 
+    selection.clearSelection();
     moveNodes(
       { nodeIds: [...draggedIds], targetParentId: dropAction.targetParentId },
       {
@@ -461,7 +512,6 @@ export function DriveWorkspaceShell() {
             description: draggedNodes.length === 1 ? draggedNodes[0]?.name : undefined,
             uniqueID: "drive-dnd-move",
           });
-          selection.clearSelection();
         },
         onError: (err) => {
           showToast({
@@ -500,41 +550,59 @@ export function DriveWorkspaceShell() {
     selection.clearSelection();
   };
 
-  const handleNavigateFolder = (folderId: string | null) => {
-    void navigate({
-      to: "/drive",
-      search: folderId ? { folder: folderId } : {},
-    });
-    setSearchInput("");
-    setDebouncedSearch("");
-    selection.clearSelection();
-  };
+  const clearSelection = selection.clearSelection;
 
-  const handleOpenFile = (file: NodeDto) => {
-    void navigate({
-      to: "/drive",
-      search: (prev) => ({ ...prev, preview: file.id }),
-    });
-  };
+  const handleNavigateFolder = useCallback(
+    (folderId: string | null) => {
+      void navigate({
+        to: "/drive",
+        search: folderId ? { folder: folderId } : {},
+      });
+      setSearchInput("");
+      setDebouncedSearch("");
+      clearSelection();
+    },
+    [clearSelection, navigate],
+  );
 
-  const handleSelectPreviewFile = (file: NodeDto) => {
-    void navigate({
-      to: "/drive",
-      search: (prev) => ({ ...prev, preview: file.id }),
-      replace: true,
-    });
-  };
+  const handleOpenFile = useCallback(
+    (file: NodeDto) => {
+      void navigate({
+        to: "/drive",
+        search: (prev) => ({ ...prev, preview: file.id }),
+      });
+    },
+    [navigate],
+  );
 
-  const handleClosePreview = () => {
+  const handleSelectPreviewFile = useCallback(
+    (file: NodeDto) => {
+      void navigate({
+        to: "/drive",
+        search: (prev) => ({ ...prev, preview: file.id }),
+        replace: true,
+      });
+    },
+    [navigate],
+  );
+
+  const handleClosePreview = useCallback(() => {
     void navigate({
       to: "/drive",
       search: ({ preview: _omitted, ...rest }) => rest,
     });
-  };
+  }, [navigate]);
 
-  const handleOpenFolder = (folder: NodeDto) => {
-    handleNavigateFolder(folder.id);
-  };
+  const handleOpenFolder = useCallback(
+    (folder: NodeDto) => {
+      handleNavigateFolder(folder.id);
+    },
+    [handleNavigateFolder],
+  );
+
+  const handleShareNode = useCallback((node: NodeDto) => {
+    setSharingNodeId(node.id);
+  }, []);
 
   const handleSortChange = (nextSortBy: NodeSortField, nextSortDir: SortDirection) => {
     setSort(nextSortBy, nextSortDir);
@@ -563,32 +631,38 @@ export function DriveWorkspaceShell() {
     }
   };
 
-  const handleToggleStarSelected = async () => {
+  const handleToggleStarSelected = () => {
     const targets = selection.selectedNodes;
     if (targets.length === 0) return;
     const nextStarred = !targets.every((node) => node.isStarred);
-    try {
-      await Promise.all(
-        targets.map((node) => toggleStarAsync({ id: node.id, isStarred: nextStarred })),
-      );
-      showToast({
-        title:
-          targets.length === 1
-            ? nextStarred
-              ? `Starred "${targets[0]?.name}"`
-              : `Removed star from "${targets[0]?.name}"`
-            : nextStarred
-              ? `Starred ${targets.length} items`
-              : `Removed star from ${targets.length} items`,
-        uniqueID: "drive-star-batch",
-      });
-    } catch (err) {
-      showToast({
-        type: "error",
-        title: "Unable to update star",
-        description: err instanceof Error ? err.message : undefined,
-      });
+    if (selectedId === "starred" && !nextStarred) {
+      selection.clearSelection();
     }
+    toggleStarNodes(
+      { ids: targets.map((node) => node.id), isStarred: nextStarred },
+      {
+        onSuccess: () => {
+          showToast({
+            title:
+              targets.length === 1
+                ? nextStarred
+                  ? `Starred "${targets[0]?.name}"`
+                  : `Removed star from "${targets[0]?.name}"`
+                : nextStarred
+                  ? `Starred ${targets.length} items`
+                  : `Removed star from ${targets.length} items`,
+            uniqueID: "drive-star-batch",
+          });
+        },
+        onError: (err) => {
+          showToast({
+            type: "error",
+            title: "Unable to update star",
+            description: err instanceof Error ? err.message : undefined,
+          });
+        },
+      },
+    );
   };
 
   const handleConfirmFolderPicker = (targetParentId: string | null) => {
@@ -597,6 +671,8 @@ export function DriveWorkspaceShell() {
     const nodeIds = targets.map((node) => node.id);
 
     if (folderPickerMode === "move") {
+      setFolderPickerMode(null);
+      selection.clearSelection();
       moveNodes(
         { nodeIds, targetParentId },
         {
@@ -608,8 +684,6 @@ export function DriveWorkspaceShell() {
                   : `Moved ${targets.length} items`,
               uniqueID: "drive-move-batch",
             });
-            setFolderPickerMode(null);
-            selection.clearSelection();
           },
           onError: (err) => {
             showToast({
@@ -657,6 +731,8 @@ export function DriveWorkspaceShell() {
   const handleConfirmMoveToTrash = () => {
     const targets = trashingNodes;
     if (targets.length === 0) return;
+    setTrashingNodes([]);
+    selection.clearSelection();
     trashNodes(
       targets.map((node) => node.id),
       {
@@ -668,8 +744,6 @@ export function DriveWorkspaceShell() {
                 : `Moved ${targets.length} items to Trash`,
             uniqueID: "drive-trash-batch",
           });
-          setTrashingNodes([]);
-          selection.clearSelection();
         },
         onError: (err) => {
           showToast({
@@ -685,6 +759,7 @@ export function DriveWorkspaceShell() {
   const handleRestoreSelected = () => {
     const targets = selection.selectedNodes;
     if (targets.length === 0) return;
+    selection.clearSelection();
     restoreNodes(
       targets.map((node) => node.id),
       {
@@ -696,7 +771,6 @@ export function DriveWorkspaceShell() {
                 : `Restored ${targets.length} items`,
             uniqueID: "drive-restore-batch",
           });
-          selection.clearSelection();
         },
         onError: (err) => {
           showToast({
@@ -712,6 +786,8 @@ export function DriveWorkspaceShell() {
   const handleConfirmPermanentDelete = () => {
     if (deletingNodes.length === 0) return;
     const targets = deletingNodes;
+    setDeletingNodes([]);
+    selection.clearSelection();
     permanentlyDelete(
       targets.map((node) => node.id),
       {
@@ -723,8 +799,6 @@ export function DriveWorkspaceShell() {
                 : `Permanently deleted ${targets.length} items`,
             uniqueID: "drive-delete-batch",
           });
-          setDeletingNodes([]);
-          selection.clearSelection();
         },
         onError: (err) => {
           showToast({
@@ -760,6 +834,8 @@ export function DriveWorkspaceShell() {
       return;
     }
 
+    setIsEmptyTrashConfirmOpen(false);
+    selection.clearSelection();
     emptyTrash(undefined, {
       onSuccess: ({ deletedCount }) => {
         showToast({
@@ -769,8 +845,6 @@ export function DriveWorkspaceShell() {
               : `Deleted ${deletedCount} items permanently`,
           uniqueID: "drive-trash-emptied",
         });
-        setIsEmptyTrashConfirmOpen(false);
-        selection.clearSelection();
       },
       onError: (err) => {
         showToast({
@@ -792,11 +866,14 @@ export function DriveWorkspaceShell() {
   };
 
   const handleCanvasClick = (event: MouseEvent<HTMLElement>) => {
-    if (selection.selectedCount === 0) return;
     if (event.target instanceof Element && event.target.closest(KEEP_SELECTION_CLICK_SELECTOR)) {
       return;
     }
-    selection.clearSelection();
+    if (selection.selectedCount > 0) {
+      selection.clearSelection();
+    } else {
+      blurFocusedRowControl();
+    }
   };
 
   const handleWorkspaceClickCapture = (event: MouseEvent<HTMLElement>) => {
@@ -822,9 +899,11 @@ export function DriveWorkspaceShell() {
       }
     },
     onRenameNode: (node) => setRenamingNode(node),
+    onCopySelected: () => setFolderPickerMode("copy"),
+    onMoveSelected: () => setFolderPickerMode("move"),
     onRequestTrash: handleRequestMoveSelectedToTrash,
     onRequestPermanentDelete: () => setDeletingNodes(selection.selectedNodes),
-    onToggleStar: () => void handleToggleStarSelected(),
+    onToggleStar: handleToggleStarSelected,
     onFocusSearch: () => {
       searchHostRef.current?.querySelector<HTMLInputElement>("input")?.focus();
     },
@@ -954,6 +1033,7 @@ export function DriveWorkspaceShell() {
                   <VStack
                     ref={canvasRef}
                     data-vexel-drive-canvas=""
+                    data-vexel-drag-active={activeDragIds.length > 0 ? "true" : undefined}
                     gap={3}
                     height="100%"
                     onClick={handleCanvasClick}
@@ -975,7 +1055,7 @@ export function DriveWorkspaceShell() {
                           onDownload={() => void handleDownloadSelected()}
                           onMoveTo={() => setFolderPickerMode("move")}
                           onCopyTo={() => setFolderPickerMode("copy")}
-                          onToggleStar={() => void handleToggleStarSelected()}
+                          onToggleStar={handleToggleStarSelected}
                           onRename={() => {
                             const first = selection.selectedNodes[0];
                             if (first) setRenamingNode(first);
@@ -1019,7 +1099,7 @@ export function DriveWorkspaceShell() {
                         selection={selection}
                         onOpenFolder={handleOpenFolder}
                         onOpenFile={handleOpenFile}
-                        onShareNode={(node) => setSharingNodeId(node.id)}
+                        onShareNode={handleShareNode}
                         isDndEnabled={isInternalDndEnabled}
                         activeDragIds={activeDragIds}
                         hasNextPage={hasMoreItems}
@@ -1039,11 +1119,13 @@ export function DriveWorkspaceShell() {
                     <VStack ref={marqueeBoxRef} data-vexel-marquee-box="" aria-hidden="true" />
                   </VStack>
                 ) : (
-                  <SharedLinksView
-                    destination={activeDestination}
-                    onGoToMyFiles={() => handleSelectDestination("my-files")}
-                    onNavigateFolder={handleNavigateFolder}
-                  />
+                  <Suspense fallback={null}>
+                    <LazySharedLinksView
+                      destination={activeDestination}
+                      onGoToMyFiles={() => handleSelectDestination("my-files")}
+                      onNavigateFolder={handleNavigateFolder}
+                    />
+                  </Suspense>
                 )}
               </LayoutContent>
             }
@@ -1060,29 +1142,45 @@ export function DriveWorkspaceShell() {
           parentId={currentFolderId}
         />
         <RenameNodeDialog node={renamingNode} onClose={() => setRenamingNode(null)} />
-        <ShareDialog node={sharingNode} onClose={() => setSharingNodeId(null)} />
-        <WorkspaceSettingsDialog
-          isOpen={isSettingsOpen}
-          onOpenChange={setIsSettingsOpen}
-          user={currentUser}
-          storageMeter={storageMeter}
-          isLoggingOut={isLoggingOut}
-          onSignOut={handleSignOut}
-        />
-        <FolderPickerDialog
-          mode={folderPickerMode}
-          selectedNodes={selection.selectedNodes}
-          initialFolderId={currentFolderId}
-          isPending={isMoving || isCopying}
-          onClose={() => setFolderPickerMode(null)}
-          onConfirm={handleConfirmFolderPicker}
-        />
-        <FilePreviewModal
-          node={previewNode}
-          siblingFiles={previewableFiles}
-          onSelectNode={handleSelectPreviewFile}
-          onClose={handleClosePreview}
-        />
+        {hasMountedShare && (
+          <Suspense fallback={null}>
+            <LazyShareDialog node={sharingNode} onClose={() => setSharingNodeId(null)} />
+          </Suspense>
+        )}
+        {hasMountedSettings && (
+          <Suspense fallback={null}>
+            <LazyWorkspaceSettingsDialog
+              isOpen={isSettingsOpen}
+              onOpenChange={setIsSettingsOpen}
+              user={currentUser}
+              storageMeter={storageMeter}
+              isLoggingOut={isLoggingOut}
+              onSignOut={handleSignOut}
+            />
+          </Suspense>
+        )}
+        {hasMountedPicker && (
+          <Suspense fallback={null}>
+            <LazyFolderPickerDialog
+              mode={folderPickerMode}
+              selectedNodes={selection.selectedNodes}
+              initialFolderId={currentFolderId}
+              isPending={folderPickerMode === "copy" && isCopying}
+              onClose={() => setFolderPickerMode(null)}
+              onConfirm={handleConfirmFolderPicker}
+            />
+          </Suspense>
+        )}
+        {hasMountedPreview && (
+          <Suspense fallback={null}>
+            <LazyFilePreviewModal
+              node={previewNode}
+              siblingFiles={previewableFiles}
+              onSelectNode={handleSelectPreviewFile}
+              onClose={handleClosePreview}
+            />
+          </Suspense>
+        )}
         <ConfirmDeleteDialog
           isOpen={trashingNodes.length > 0}
           title={
@@ -1097,7 +1195,7 @@ export function DriveWorkspaceShell() {
           }
           confirmLabel="Move to Trash"
           confirmVariant="primary"
-          isPending={isTrashing}
+          isPending={false}
           onCancel={() => setTrashingNodes([])}
           onConfirm={handleConfirmMoveToTrash}
         />
@@ -1114,7 +1212,7 @@ export function DriveWorkspaceShell() {
               : `${deletingNodes.length} selected items will be permanently deleted and cannot be recovered.`
           }
           confirmLabel="Delete permanently"
-          isPending={isDeletingPermanently}
+          isPending={false}
           onCancel={() => setDeletingNodes([])}
           onConfirm={handleConfirmPermanentDelete}
         />
@@ -1123,7 +1221,7 @@ export function DriveWorkspaceShell() {
           title="Empty Trash?"
           description="All items in Trash will be permanently deleted and cannot be recovered."
           confirmLabel="Empty trash"
-          isPending={isEmptyingTrash}
+          isPending={false}
           onCancel={() => setIsEmptyTrashConfirmOpen(false)}
           onConfirm={handleConfirmEmptyTrash}
         />

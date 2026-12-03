@@ -4,6 +4,76 @@ export const TILE_MIN_WIDTH_PX = 184; // 11.5rem at 16px root
 export const TILE_GAP_PX = 12; // var(--spacing-3)
 export const LIST_DEFAULT_ROW_HEIGHT_PX = 53;
 export const TILE_ESTIMATED_ROW_HEIGHT_PX = 188;
+export const LIST_VIRTUALIZE_THRESHOLD = 80;
+export const LIST_WINDOW_OVERSCAN = 8;
+export const LIST_WINDOW_STEP = 6; // Even step preserves row parity on surviving rows
+export const LIST_WINDOW_HYSTERESIS = 3;
+
+export interface ListWindowRange {
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * Computes a hysteresis-buffered, even-stepped row window for Astryx `<Table>`.
+ * - Folders up to `LIST_VIRTUALIZE_THRESHOLD` render all rows without scroll-driven React updates.
+ * - Larger lists snap `start` to even multiples of `LIST_WINDOW_STEP` and keep the current range
+ *   stable until the viewport approaches either buffer edge, eliminating per-frame table re-renders
+ *   and `data-parity` thrashing during fast scrolling.
+ */
+export function computeStableListWindow(params: {
+  readonly totalCount: number;
+  readonly scrollTop: number;
+  readonly viewportHeight: number;
+  readonly rowHeight: number;
+  readonly prevRange: ListWindowRange | null;
+}): { readonly range: ListWindowRange; readonly lastVisibleIndex: number } {
+  const { totalCount, scrollTop, viewportHeight, rowHeight, prevRange } = params;
+  if (totalCount <= 0) {
+    return { range: { start: 0, end: -1 }, lastVisibleIndex: -1 };
+  }
+
+  const safeRowHeight = Math.max(20, rowHeight);
+  const safeViewportHeight = Math.max(safeRowHeight, viewportHeight);
+  const clampedScrollTop = Math.max(0, scrollTop);
+  const visStart = Math.max(0, Math.floor(clampedScrollTop / safeRowHeight));
+  const visEnd = Math.min(
+    totalCount - 1,
+    Math.ceil((clampedScrollTop + safeViewportHeight) / safeRowHeight),
+  );
+
+  if (totalCount <= LIST_VIRTUALIZE_THRESHOLD) {
+    const fullEnd = totalCount - 1;
+    if (prevRange && prevRange.start === 0 && prevRange.end === fullEnd) {
+      return { range: prevRange, lastVisibleIndex: visEnd };
+    }
+    return { range: { start: 0, end: fullEnd }, lastVisibleIndex: visEnd };
+  }
+
+  if (
+    prevRange &&
+    prevRange.start >= 0 &&
+    prevRange.end < totalCount &&
+    prevRange.start <= prevRange.end &&
+    (prevRange.start === 0 || visStart >= prevRange.start + LIST_WINDOW_HYSTERESIS) &&
+    (prevRange.end === totalCount - 1 || visEnd <= prevRange.end - LIST_WINDOW_HYSTERESIS)
+  ) {
+    return { range: prevRange, lastVisibleIndex: visEnd };
+  }
+
+  const rawStart = Math.max(0, visStart - LIST_WINDOW_OVERSCAN);
+  const start = Math.floor(rawStart / LIST_WINDOW_STEP) * LIST_WINDOW_STEP;
+  const rawEnd = Math.min(totalCount - 1, visEnd + LIST_WINDOW_OVERSCAN);
+  const end = Math.min(
+    totalCount - 1,
+    Math.ceil((rawEnd + 1) / LIST_WINDOW_STEP) * LIST_WINDOW_STEP - 1,
+  );
+
+  if (prevRange && prevRange.start === start && prevRange.end === end) {
+    return { range: prevRange, lastVisibleIndex: visEnd };
+  }
+  return { range: { start, end }, lastVisibleIndex: visEnd };
+}
 
 /**
  * Computes the responsive grid column count matching

@@ -1,41 +1,46 @@
 /* ==========================================================================
    Global Scrollbar, Brand Primitives & View Transitions
    ========================================================================== */
-*::-webkit-scrollbar {
-  width: var(--spacing-3);
-  height: var(--spacing-3);
-}
+/* Apply custom pill scrollbars only on fine-pointer desktops so touch devices
+   and DevTools mobile emulation retain native overlay scrollbars and Astryx
+   scrollEdgeFade masks never collide with classic scrollbar gutters. */
+@media (hover: hover) and (pointer: fine) {
+  *::-webkit-scrollbar {
+    width: var(--spacing-3);
+    height: var(--spacing-3);
+  }
 
-*::-webkit-scrollbar-track {
-  background: transparent;
-}
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
 
-*::-webkit-scrollbar-thumb {
-  background-color: color-mix(in srgb, var(--color-text-secondary) 30%, transparent);
-  border-radius: var(--radius-full);
-  border: 3px solid transparent;
-  background-clip: content-box;
-}
+  *::-webkit-scrollbar-thumb {
+    background-color: color-mix(in srgb, var(--color-text-secondary) 30%, transparent);
+    border-radius: var(--radius-full);
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
 
-*::-webkit-scrollbar-thumb:hover {
-  background-color: color-mix(in srgb, var(--color-text-secondary) 54%, transparent);
-  border-width: 1px;
-}
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: color-mix(in srgb, var(--color-text-secondary) 54%, transparent);
+    border-width: 1px;
+  }
 
-*::-webkit-scrollbar-thumb:active {
-  background-color: color-mix(in srgb, var(--color-accent) 72%, transparent);
-  border-width: 1px;
-}
+  *::-webkit-scrollbar-thumb:active {
+    background-color: color-mix(in srgb, var(--color-accent) 72%, transparent);
+    border-width: 1px;
+  }
 
-*::-webkit-scrollbar-corner {
-  background: transparent;
-}
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
 
-/* Firefox fallback kept in @supports so Chromium retains rounded pill thumbs */
-@supports not selector(::-webkit-scrollbar) {
-  * {
-    scrollbar-width: thin;
-    scrollbar-color: color-mix(in srgb, var(--color-text-secondary) 28%, transparent) transparent;
+  /* Firefox fallback kept in @supports so Chromium retains rounded pill thumbs */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: color-mix(in srgb, var(--color-text-secondary) 28%, transparent) transparent;
+    }
   }
 }
 

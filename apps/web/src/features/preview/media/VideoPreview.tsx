@@ -447,8 +447,13 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
           gap={2}
           paddingInline={4}
           paddingBlock={3}
-          onPointerEnter={() => setIsPointerInControls(true)}
+          onPointerEnter={(event) => {
+            if (event.pointerType !== "touch") {
+              setIsPointerInControls(true);
+            }
+          }}
           onPointerLeave={() => setIsPointerInControls(false)}
+          onPointerCancel={() => setIsPointerInControls(false)}
         >
           <Slider
             label="Playback position"

@@ -11,7 +11,7 @@ import { type NodeDto, formatBytes } from "@vexel/shared";
 import {
   type CSSProperties,
   type MouseEvent,
-  type PointerEvent as ReactPointerEvent,
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -67,12 +67,14 @@ export interface DriveTileGridProps {
   readonly scrollResetKey?: string | undefined;
 }
 
-function DriveTileCard({
+const DriveTileCard = memo(function DriveTileCard({
   node,
   isTrashView,
   isDndEnabled,
   isDropDisabled,
-  selection,
+  isSelected,
+  onToggleSelect,
+  onSetSelected,
   onOpenFolder,
   onOpenFile,
 }: {
@@ -80,12 +82,13 @@ function DriveTileCard({
   readonly isTrashView: boolean;
   readonly isDndEnabled: boolean;
   readonly isDropDisabled: boolean;
-  readonly selection: DriveSelectionController;
+  readonly isSelected: boolean;
+  readonly onToggleSelect: (id: string, options?: { readonly shiftKey?: boolean }) => void;
+  readonly onSetSelected: (id: string, selected: boolean) => void;
   readonly onOpenFolder: (folder: NodeDto) => void;
   readonly onOpenFile: (file: NodeDto) => void;
 }) {
   const isFolder = node.type === "FOLDER";
-  const isSelected = selection.isItemSelected(node.id);
   const hasThumbnail = !isFolder && node.thumbnailStatus === "READY";
   const canDrop = isDndEnabled && isFolder && !isDropDisabled;
 
@@ -111,14 +114,12 @@ function DriveTileCard({
     [setDragRef, setDropRef],
   );
 
-  const handleTilePointerDown = (event: ReactPointerEvent<HTMLElement>) => {
-    if (!isDndEnabled || !event.isPrimary || event.button !== 0) return;
+  const handleTileMouseDown = (event: MouseEvent<HTMLElement>) => {
+    if (!isDndEnabled || event.button !== 0) return;
     if (event.target instanceof Element && event.target.closest(DND_IGNORE_TILE_TARGET_SELECTOR)) {
       return;
     }
-    const handler = listeners?.onPointerDown as
-      | ((evt: ReactPointerEvent<HTMLElement>) => void)
-      | undefined;
+    const handler = listeners?.onMouseDown as ((evt: MouseEvent<HTMLElement>) => void) | undefined;
     handler?.(event);
   };
 
@@ -126,7 +127,7 @@ function DriveTileCard({
     if (event.target instanceof Element && event.target.closest(INTERACTIVE_TILE_TARGET_SELECTOR)) {
       return;
     }
-    selection.toggleItem(node.id, { shiftKey: event.shiftKey });
+    onToggleSelect(node.id, { shiftKey: event.shiftKey });
   };
 
   const handleTileDoubleClick = () => {
@@ -153,7 +154,7 @@ function DriveTileCard({
       data-vexel-drop-target={isOver && canDrop ? "active" : undefined}
       gap={0}
       height="100%"
-      onPointerDown={handleTilePointerDown}
+      onMouseDown={handleTileMouseDown}
     >
       <Card
         data-vexel-node-row={node.id}
@@ -179,7 +180,7 @@ function DriveTileCard({
                 label={`Select ${node.name}`}
                 isLabelHidden
                 value={isSelected}
-                onChange={(checked) => selection.setItemSelected(node.id, checked)}
+                onChange={(checked) => onSetSelected(node.id, checked)}
               />
             </VStack>
             {!isTrashView && node.isStarred && (
@@ -222,7 +223,7 @@ function DriveTileCard({
       </Card>
     </VStack>
   );
-}
+});
 
 export function DriveTileGrid({
   items,
@@ -315,7 +316,9 @@ export function DriveTileGrid({
                   isTrashView={isTrashView}
                   isDndEnabled={isDndEnabled}
                   isDropDisabled={isTrashView || activeDragIdSet.has(node.id)}
-                  selection={selection}
+                  isSelected={selection.isItemSelected(node.id)}
+                  onToggleSelect={selection.toggleItem}
+                  onSetSelected={selection.setItemSelected}
                   onOpenFolder={onOpenFolder}
                   onOpenFile={onOpenFile}
                 />

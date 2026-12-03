@@ -1,10 +1,12 @@
 import type { NodeDto } from "@vexel/shared";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import type { DriveSelectionController } from "./use-drive-selection";
 
 export type DriveShortcutAction =
   | { readonly type: "open"; readonly node: NodeDto }
   | { readonly type: "rename"; readonly node: NodeDto }
+  | { readonly type: "copy" }
+  | { readonly type: "move" }
   | { readonly type: "trash" }
   | { readonly type: "permanent-delete" }
   | { readonly type: "toggle-star" }
@@ -24,6 +26,7 @@ export interface ShortcutKeyInput {
   readonly shiftKey: boolean;
   readonly isInteractiveTarget: boolean;
   readonly isCheckboxTarget?: boolean;
+  readonly hasTextSelection?: boolean;
 }
 
 export interface DriveShortcutContext {
@@ -102,6 +105,18 @@ export const DRIVE_SHORTCUT_GROUPS: readonly DriveShortcutGroup[] = [
         label: "Rename item",
         description: "Rename the single selected file or folder.",
         keys: [["F2"]],
+      },
+      {
+        id: "copy-to",
+        label: "Copy to folder",
+        description: "Open the destination picker to copy selected items.",
+        keys: [["Ctrl / ⌘", "C"]],
+      },
+      {
+        id: "move-to",
+        label: "Move to folder",
+        description: "Open the destination picker to move selected items.",
+        keys: [["Ctrl / ⌘", "X"]],
       },
       {
         id: "toggle-star",
@@ -206,12 +221,23 @@ export function resolveDriveShortcutAction(
   event: ShortcutKeyInput,
   ctx: DriveShortcutContext,
 ): DriveShortcutAction | null {
-  const hasPrimaryModifier = event.ctrlKey || event.metaKey || event.altKey;
-  if (hasPrimaryModifier) return null;
-
   const { items, selectedNodes, isTrashView, canCreateFolder, canSearch } = ctx;
   const selectedCount = selectedNodes.length;
   const singleSelected = selectedCount === 1 ? (selectedNodes[0] ?? null) : null;
+
+  // Browser-safe Ctrl/Cmd+C (Copy to) and Ctrl/Cmd+X (Move to) — never intercept
+  // DevTools (Ctrl+Shift+C), Alt combos, or native copying of highlighted page text.
+  const isAccelOnly = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
+  if (isAccelOnly) {
+    if (event.hasTextSelection || isTrashView || selectedCount === 0) return null;
+    const lowerKey = event.key.toLowerCase();
+    if (lowerKey === "c") return { type: "copy" };
+    if (lowerKey === "x") return { type: "move" };
+    return null;
+  }
+
+  const hasPrimaryModifier = event.ctrlKey || event.metaKey || event.altKey;
+  if (hasPrimaryModifier) return null;
 
   // Arrow / Home / End navigation across the active node list
   if (
@@ -286,7 +312,7 @@ const CHECKBOX_FOCUS_SELECTOR = 'input[type="checkbox"], [role="checkbox"]';
  * Registers browser-safe Drive keyboard shortcuts while guarding editable inputs,
  * genuinely open dialogs/popovers, and focused interactive controls.
  */
-export function useDriveKeyboardShortcuts(params: {
+export interface UseDriveKeyboardShortcutsParams {
   readonly isEnabled: boolean;
   readonly items: readonly NodeDto[];
   readonly selection: DriveSelectionController<NodeDto>;
@@ -295,39 +321,40 @@ export function useDriveKeyboardShortcuts(params: {
   readonly canSearch: boolean;
   readonly onOpenNode: (node: NodeDto) => void;
   readonly onRenameNode: (node: NodeDto) => void;
+  readonly onCopySelected: () => void;
+  readonly onMoveSelected: () => void;
   readonly onRequestTrash: () => void;
   readonly onRequestPermanentDelete: () => void;
   readonly onToggleStar: () => void;
   readonly onFocusSearch: () => void;
   readonly onCreateFolder: () => void;
-}) {
-  const {
-    isEnabled,
-    items,
-    selection,
-    isTrashView,
-    canCreateFolder,
-    canSearch,
-    onOpenNode,
-    onRenameNode,
-    onRequestTrash,
-    onRequestPermanentDelete,
-    onToggleStar,
-    onFocusSearch,
-    onCreateFolder,
-  } = params;
+}
+
+/**
+ * Registers browser-safe Drive keyboard shortcuts while guarding editable inputs,
+ * genuinely open dialogs/popovers, focused interactive controls, and text selections.
+ * Keeps the window listener attached once via a ref to avoid re-subscribing on renders.
+ */
+export function useDriveKeyboardShortcuts(params: UseDriveKeyboardShortcutsParams) {
+  const latestRef = useRef(params);
+  latestRef.current = params;
 
   useEffect(() => {
-    if (!isEnabled) return;
+    if (!params.isEnabled) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       if (hasOpenOverlay()) return;
       if (isEditableShortcutTarget(event.target)) return;
 
+      const current = latestRef.current;
       const targetEl = event.target instanceof Element ? event.target : null;
       const isInteractiveTarget = targetEl?.closest(INTERACTIVE_FOCUS_SELECTOR) !== null;
       const isCheckboxTarget = targetEl?.closest(CHECKBOX_FOCUS_SELECTOR) !== null;
+      const hasTextSelection =
+        event.ctrlKey || event.metaKey
+          ? (window.getSelection()?.toString().trim().length ?? 0) > 0
+          : false;
 
       const action = resolveDriveShortcutAction(
         {
@@ -338,13 +365,14 @@ export function useDriveKeyboardShortcuts(params: {
           shiftKey: event.shiftKey,
           isInteractiveTarget,
           isCheckboxTarget,
+          hasTextSelection,
         },
         {
-          items,
-          selectedNodes: selection.selectedNodes,
-          isTrashView,
-          canCreateFolder,
-          canSearch,
+          items: current.items,
+          selectedNodes: current.selection.selectedNodes,
+          isTrashView: current.isTrashView,
+          canCreateFolder: current.canCreateFolder,
+          canSearch: current.canSearch,
         },
       );
 
@@ -354,54 +382,46 @@ export function useDriveKeyboardShortcuts(params: {
 
       switch (action.type) {
         case "navigate": {
-          const targetNode = items[action.targetIndex];
+          const targetNode = current.items[action.targetIndex];
           if (!targetNode) return;
           if (action.extend) {
-            selection.toggleItem(targetNode.id, { shiftKey: true });
+            current.selection.toggleItem(targetNode.id, { shiftKey: true });
           } else {
-            selection.setSelectedIds([targetNode.id]);
+            current.selection.setSelectedIds([targetNode.id]);
           }
           break;
         }
         case "open":
-          onOpenNode(action.node);
+          current.onOpenNode(action.node);
           break;
         case "rename":
-          onRenameNode(action.node);
+          current.onRenameNode(action.node);
+          break;
+        case "copy":
+          current.onCopySelected();
+          break;
+        case "move":
+          current.onMoveSelected();
           break;
         case "trash":
-          onRequestTrash();
+          current.onRequestTrash();
           break;
         case "permanent-delete":
-          onRequestPermanentDelete();
+          current.onRequestPermanentDelete();
           break;
         case "toggle-star":
-          onToggleStar();
+          current.onToggleStar();
           break;
         case "focus-search":
-          onFocusSearch();
+          current.onFocusSearch();
           break;
         case "new-folder":
-          onCreateFolder();
+          current.onCreateFolder();
           break;
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [
-    canCreateFolder,
-    canSearch,
-    isEnabled,
-    isTrashView,
-    items,
-    onCreateFolder,
-    onFocusSearch,
-    onOpenNode,
-    onRenameNode,
-    onRequestPermanentDelete,
-    onRequestTrash,
-    onToggleStar,
-    selection,
-  ]);
+  }, [params.isEnabled]);
 }

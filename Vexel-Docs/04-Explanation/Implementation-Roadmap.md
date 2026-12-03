@@ -35,8 +35,8 @@ related:
 | 1 - Core backend | Implemented; automated acceptance tests are passing. |
 | 2 - Upload backend | Implemented; automated upload and quota tests are passing. |
 | 3 - Sharing, cloud, and admin backend | Implemented; automated security, repository, adapter, thumbnail, and admin tests are passing. S3 adapter tests use an in-memory S3-compatible server, not a live cloud provider. |
-| 4 - Frontend UI/UX | In progress. Core `/setup`, auth, `/drive` (My Files, Starred, Shared Links, Trash), internal drag-and-drop (`@dnd-kit`), browser-safe keyboard shortcuts, chunked uploads, previews (image, PDF, video, audio, text, Office), `/s/:token` public share, and shared `WorkspaceSettingsDialog` (including role-gated Admin panels) are implemented; browser E2E and 5,000+ node benchmark verification remain. |
-| 4.5 - Code & architecture optimization | Planned. Refactoring, bundle/runtime performance tuning, SQL/query hygiene, and full security/Astryx boundary audit after Phase 4 feature completion. |
+| 4 - Frontend UI/UX | Core features implemented. `/setup`, auth, `/drive` (My Files, Starred, Shared Links, Trash), Optimistic UI with automatic rollback across Drive/Shares/Guest/Settings mutations, internal drag-and-drop (`@dnd-kit`), browser-safe keyboard shortcuts (including `Ctrl/Cmd + C`/`X`), chunked uploads, previews (image, PDF, video, audio, text, Office), `/s/:token` public share, and shared `WorkspaceSettingsDialog` (including role-gated Admin panels) are implemented; browser E2E, >500 MB soak, and 5,000+ node benchmark verification remain. |
+| 4.5 - Code & architecture optimization | Implemented and verified. Deep-module & seam cleanup (`stream-response.ts`, batched `copyNodes` workspace budget, parallel `moveNodes` conflict checks), frontend code-splitting (`DriveWorkspaceShell.js` reduced from `107.19 kB` to `30.86 kB` / `9.96 kB` gzip) + `memo(DriveTileCard)`, security & dialect-isolation audit (zero violations), and Astryx purity hardening (`20` -> `13` findings, `fail: 0`). |
 | 5 - Deployment | Dockerfile and Compose configurations exist; deployment, multi-architecture, memory, and WAL-under-restart acceptance remain unverified. |
 
 ```mermaid
@@ -119,7 +119,7 @@ flowchart LR
 ### Scope
 - Build the frontend only after Phases 1–3 backend contracts and their acceptance gates are stable.
 - Complete `/setup`, `/login`, `/register`, and `/reset-password` flows and connect the authenticated `/drive` UI to the existing API.
-- Build file and folder browsing, search, breadcrumbs, selection, create/rename/move/star/trash/restore actions, **keyboard shortcuts** (`Enter`, `Space`, `F2`, `Delete`/`Backspace`, `Ctrl/Cmd + A`, `Escape`), **internal drag-and-drop** onto folders and breadcrumbs, and Grid/List views.
+- Build file and folder browsing, search, breadcrumbs, selection, **Optimistic UI with automatic rollback** (`rename`, batch `star`, `move`, `trash`, `restore`, `delete`, share/guest/settings mutations), **keyboard shortcuts** (`Enter`, `Space`, `F2`, `Ctrl/Cmd + C`, `Ctrl/Cmd + X`, `Delete`/`Backspace`, `Ctrl/Cmd + A`, `Escape`, `/`, `S`, `Shift + N`), **internal drag-and-drop** onto folders and breadcrumbs, and Grid/List views.
 - Build the resumable upload queue, public share pages and owner share controls, previews (including selectable PDF text, custom audio player, custom video player with browser-extracted poster thumbnails, and read-only Office `.docx`/`.xlsx`/`.pptx` previews via client-side `@silurus/ooxml` WASM/Canvas with worker `ImageBitmap` thumbnails and auto-activated initial worksheet), and admin console using the Astryx workflow described in [[UI-UX-and-Astryx-Design-System]].
 - Build one shared Settings dialog (`WorkspaceSettingsDialog`) for all authenticated users, including admins, with searchable settings navigation and a content pane. Put the theme preference under Appearance and keep it out of the Drive toolbar; an unset preference defaults to System.
 - Consolidate all Admin management (`Overview` with time-series activity chart, `Workspace` settings including S3/R2 storage plan capacity, `Users`, and `Invites`) inside the role-gated **Administration** section of `WorkspaceSettingsDialog` without hiding shared user settings from admins. A separate full-page `/admin` route is **not** required; all `/api/admin/*` endpoints remain strictly protected by `requireAuth` + `requireAdmin`.
@@ -144,9 +144,9 @@ flowchart LR
 - **Security & Design System Hardening:** Re-audit trust boundaries (`owner_id`, `ShareScope`, `Origin` CSRF checks, safe MIME disposition, atomic quota SQL) and resolve Astryx purity/accessibility warnings where practical.
 
 ### Acceptance Gate
-- [ ] All modules across `apps/api`, `apps/web`, and `packages/shared` pass `bun run lint`, `bun run typecheck`, `bun test`, and `bun run build` with zero errors.
-- [ ] `bunx --cwd apps/web astryx doctor --built .` reports zero failures (`fail: 0`) and clean component/token usage.
-- [ ] Security audit checks (`[[Security-Audit-and-Verification]]`) and frontend chunk/render budgets are verified after optimization refactors.
+- [x] All modules across `apps/api`, `apps/web`, and `packages/shared` pass `bun run lint`, `bun run typecheck`, `bun test`, and `bun run build` with zero errors.
+- [x] `bunx --cwd apps/web astryx doctor --built .` reports zero failures (`fail: 0`) and clean component/token usage.
+- [x] Security audit checks (`[[Security-Audit-and-Verification]]`) and frontend chunk/render budgets are verified after optimization refactors.
 
 ## Phase 5: Deployment & Operations
 

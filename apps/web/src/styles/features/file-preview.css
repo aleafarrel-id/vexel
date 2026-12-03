@@ -191,6 +191,11 @@
   display: block;
 }
 
+[data-vexel-pdf-canvas="thumb"] {
+  width: 100%;
+  height: 100%;
+}
+
 /* PDF.js v6 selectable text layer aligned with rendered page canvas */
 [data-vexel-pdf-slot="page"] .textLayer {
   color-scheme: only light;
@@ -397,7 +402,7 @@
   pointer-events: none;
 }
 
-[data-vexel-video-controls]:focus-within {
+[data-vexel-video-controls]:has(:focus-visible) {
   opacity: 1 !important;
   transform: translateY(0) !important;
   pointer-events: auto !important;

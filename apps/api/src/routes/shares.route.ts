@@ -9,7 +9,6 @@ import {
   UUID_V7_REGEX,
   UnlockShareSchema,
   UpdateShareSchema,
-  resolveContentDisposition,
 } from "@vexel/shared";
 import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
@@ -24,6 +23,7 @@ import {
 import { zodHook } from "../middleware/validate";
 import { type ShareService, shareUnlockCookieName } from "../services/share.service";
 import type { HonoAppBindings } from "../types/context";
+import { createZipArchiveResponse, sendStreamOutcome } from "./stream-response";
 
 export interface SharesRouteDeps {
   readonly env: AppEnv;
@@ -174,16 +174,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           rangeHeader: c.req.header("range"),
         });
 
-        if (outcome.kind === "redirect") {
-          for (const [k, v] of Object.entries(outcome.headers)) {
-            c.header(k, v);
-          }
-          return c.redirect(outcome.url, 302);
-        }
-        return new Response(outcome.stream, {
-          status: outcome.status,
-          headers: outcome.headers,
-        });
+        return sendStreamOutcome(c, outcome);
       },
     )
     // GET /api/s/:token/nodes/:nodeId/thumbnail
@@ -199,16 +190,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         });
         const outcome = await shareService.streamShareThumbnail(ctx, nodeId);
 
-        if (outcome.kind === "redirect") {
-          for (const [k, v] of Object.entries(outcome.headers)) {
-            c.header(k, v);
-          }
-          return c.redirect(outcome.url, 302);
-        }
-        return new Response(outcome.stream, {
-          status: outcome.status,
-          headers: outcome.headers,
-        });
+        return sendStreamOutcome(c, outcome);
       },
     )
     // POST /api/s/:token/archive - stream ZIP archive of shared folder or selected descendants
@@ -230,21 +212,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           nodeIds,
         );
 
-        const disposition = resolveContentDisposition({
-          mimeType: "application/zip",
-          fileName: archiveFileName,
-          forceDownload: true,
-        });
-
-        return new Response(stream, {
-          status: 200,
-          headers: {
-            "Content-Type": "application/zip",
-            "Content-Disposition": disposition.contentDispositionHeader,
-            "Cache-Control": "private, no-store",
-            ...disposition.securityHeaders,
-          },
-        });
+        return createZipArchiveResponse(stream, archiveFileName);
       },
     )
     // POST /api/s/:token/folder - create subfolder (EDITOR only)

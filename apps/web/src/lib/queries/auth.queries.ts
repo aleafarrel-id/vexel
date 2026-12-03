@@ -166,9 +166,40 @@ export function useUpdateProfile() {
       const data = (await res.json()) as AuthUserResponse;
       return data.user;
     },
+    onMutate: async (payload) => {
+      await queryClient.cancelQueries({ queryKey: authKeys.me() });
+      const prevQueryUser = queryClient.getQueryData<PublicUser | null>(authKeys.me());
+      const prevStoreUser = useAuthStore.getState().user;
+      const trimmedName = payload.name.trim();
+
+      if (trimmedName) {
+        if (prevQueryUser) {
+          const nextQueryUser: PublicUser = {
+            ...prevQueryUser,
+            name: trimmedName,
+          };
+          queryClient.setQueryData<PublicUser | null>(authKeys.me(), nextQueryUser);
+        }
+        if (prevStoreUser) {
+          setUser({ ...prevStoreUser, name: trimmedName });
+        }
+      }
+
+      return { prevQueryUser, prevStoreUser };
+    },
+    onError: (_err, _payload, context) => {
+      if (!context) return;
+      if (context.prevQueryUser !== undefined) {
+        queryClient.setQueryData<PublicUser | null>(authKeys.me(), context.prevQueryUser);
+      }
+      setUser(context.prevStoreUser);
+    },
     onSuccess: (user) => {
       setUser(user);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), user);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: authKeys.me() });
     },
   });
 }

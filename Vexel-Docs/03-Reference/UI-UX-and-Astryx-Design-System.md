@@ -19,8 +19,8 @@ related:
 
 # UI/UX Specification, Astryx Workflow & Fluid Motion
 
-> [!note] Target UI Contract
-> This document defines the required UI/UX for planned and existing screens; it does not mean every screen or interaction is implemented. The current frontend contains setup/authentication pages and a basic drive shell. See [[Implementation-Roadmap]] for delivery status.
+> [!note] Target UI Contract & Delivery Status
+> This document defines the binding UI/UX architecture for Vexel. All core Phase 4 frontend surfaces (setup/auth, `/drive` workspace with Optimistic UI, internal DnD, keyboard shortcuts, chunked uploads, in-app previews, `/s/:token` public share, and shared `WorkspaceSettingsDialog` with role-gated Admin panels) are implemented; formal browser E2E suites and 5,000+ node performance benchmarks remain tracked in [[Implementation-Roadmap]].
 
 > [!important] Language & Design System Mandate
 > 1. **100% Professional English UI:** Every button, menu item, breadcrumb, empty state, tooltip, error message, and `aria-label` must use crisp, active-voice English (Chicago Title Case for primary actions/headings, Sentence case for descriptions and helper text).
@@ -53,15 +53,31 @@ Synthesizing our `astryx`, `ui-taste`, `ui-ux-pro-max`, `apple-design`, and `web
 
 ## 2. State Management Architecture
 
-### 2.1 Server State (`@tanstack/react-query`)
-- Canonical Query Keys:
-  - `['system', 'status']`
+### 2.1 Server State (`@tanstack/react-query`) & Optimistic UI Architecture
+
+- **Canonical Query Keys:**
+  - `['system', 'status']` & `['system', 'storage']`
   - `['auth', 'me']`
-  - `['nodes', 'list', { parentId, sortBy, sortDir, starred, trashed }]`
-  - `['nodes', 'search', { q, type }]`
-  - `['shares', 'owner']`
-  - `['public-share', token, 'info']` & `['public-share', token, 'nodes', { parentId }]`
-- **Optimistic Mutations (`< 16ms` perceived latency):** `rename`, `star`, `move`, and `trash` update the cached `['nodes', 'list', ...]` immediately and roll back with an error toast only on server failure.
+  - `['nodes', 'list', { parentId, sortBy, sortDir, starred, trashed }, 'infinite']`
+  - `['nodes', 'search', q]`
+  - `['shares', 'owner']` & `['shares', 'node', nodeId]`
+  - `['public-share', token, 'info']` & `['public-share', token, 'nodes', parentId | 'root']`
+  - `['admin', 'overview']`, `['admin', 'settings']`, `['admin', 'users', params]`, `['admin', 'invites']`
+- **4-Step Optimistic Mutation Contract (*Implemented*):** Every optimistic mutation follows the TanStack Query lifecycle without exception:
+  1. **`onMutate`:** `cancelQueries` on every affected query key prefix to prevent stale inflight responses from overwriting the optimistic state, capture a complete rollback snapshot, and apply pure immutable cache transforms (`apps/web/src/lib/queries/nodes-cache.ts` for Drive infinite lists & search; dedicated snapshots for Shares, Public Shares, Auth, and Admin).
+  2. **`onError`:** Restore the exact pre-mutation snapshot (reverting cache entries and synchronized store state such as `useAuthStore`) and surface a calm, jargon-free error toast or inline banner.
+  3. **`onSuccess` (where applicable):** Splice server-authoritative payloads directly into cached views for zero-refetch-lag updates.
+  4. **`onSettled`:** Trigger background `invalidateQueries` on affected scopes to reconcile derived server state (breadcrumbs, quota usage, inherited share flags, cursor pagination).
+- **3-Tier Mutation Policy Matrix:**
+  | Tier | Strategy | Covered Mutations |
+  | :--- | :--- | :--- |
+  | **Tier A — Optimistic (`<16ms` + Rollback)** | Instant cache patch in `onMutate`, immediate dialog close & selection clear, automatic snapshot rollback on `onError`, background reconcile on `onSettled`. | Drive `rename`, batch `star`/`unstar` (`useToggleStarNodes`), `move` (picker & DnD), `trash`, `restore`, `permanent delete`, `empty trash`; Owner `updateShare`, `revokeShare`, batch `revokeShares`; Guest `rename` & batch `delete`; Profile `updateProfile`; Admin `updateSettings`, `updateUser`, `deleteInvite`. |
+  | **Tier B — Hybrid (Direct Cache Patch on `onSuccess`)** | Waits for server-generated identifiers/tokens or quota/conflict resolution, then immediately splices the returned DTO into cached lists before background invalidation. | `createFolder`, `createPublicShareFolder`, `createShare` (CSPRNG token), `copyNodes` (server-side blob duplication, quota check, and name disambiguation). |
+  | **Tier C — Strictly Server-Authoritative** | Never optimistic; requires server verification, cookie issuance, or CSPRNG token minting before updating UI state. | Auth (`login`, `register`, `setup`, `logout`, `changePassword`, `resetPassword`), `unlockPublicShare`, chunked upload completion, `createAdminInvite`, `createPasswordResetLink`. |
+- **Rollback-Safe Dialog & Form Discipline:**
+  - Confirmation and rename dialogs backed by Tier A mutations (`RenameNodeDialog`, `GuestRenameDialog`, `FolderPickerDialog` in `move` mode, `ConfirmDeleteDialog` for Trash / Delete / Empty Trash / Revoke) close immediately on confirm so users never wait on network round-trips; failures roll back the list automatically and display an error toast.
+  - Inline settings/share forms (`ShareDialog`, `AdminUsersPanel`, `AdminWorkspacePanel`) keep their rollback error banners intact when `useEffect` re-syncs form inputs from restored server snapshots.
+  - Batch mutations (`useToggleStarNodes`, `useRevokeShares`, `useDeletePublicShareNode`) execute in parallel (`Promise.all`) within a single optimistic lifecycle to avoid `N×` invalidation storms.
 
 ### 2.2 Client UI State (`zustand`)
 - `useSelectionStore`: `selectedIds: Set<string>`, `anchorId: string | null`, supporting single click, `Ctrl/Cmd + Click` toggle, `Shift + Click` contiguous range selection, `Ctrl/Cmd + A` select all, and `Escape` clear.
@@ -79,7 +95,7 @@ The authenticated `/drive` workspace follows a calm, structured **Microsoft OneD
 1. **Three-Tier Vertical Rhythm:**
    - **Directory Header:** Displays the active destination heading (`My Files`, `Starred`, `Trash`) or heading-scale `Breadcrumbs` (`My Files > Documents`) on the left, with Search and the primary `+ New` dropdown on the right.
    - **File-list counts and empty Trash:** Keep the current item count visible for file-list destinations, including `0 items` after an empty result has loaded; do not show a false zero while the result is still loading. Keep `Empty trash` in the Trash header regardless of the item count, disabling it only while the list is unavailable or the request is pending. When Trash is empty, activating the button shows an informational toast and does not open the confirmation dialog or send a delete request. When items exist, require confirmation before permanently deleting them.
-   - **Contextual Selection Action Bar:** Positioned directly **between** the directory header and the file table container. It appears only when one or more items are selected, exposing relevant single/batch actions (`Share` when 1 non-trashed item is selected, `Download`, `Move to`, `Copy to`, `Star`/`Unstar`, `Rename` when 1 item is selected, `Move to Trash` - or `Restore` and `Delete permanently` in Trash) on the left and a dismissible `× N selected` chip on the right.
+   - **Contextual Selection Action Bar:** Positioned directly **between** the directory header and the file table container. It appears only when one or more items are selected, exposing relevant single/batch actions (`Share` when 1 non-trashed item is selected, `Download`, `Move to`, `Copy to`, `Star`/`Unstar`, `Rename` when 1 item is selected, `Move to Trash` - or `Restore` and `Delete permanently` in Trash) on the left and a dismissible `× N selected` chip on the right. When horizontal space is tight, lower-priority actions spill into Astryx `MoreMenu` using `variant: "destructive"` for destructive items.
    - **Share Dialog (`ShareDialog` — *Implemented*):** Selecting `Share` in the selection bar (or clicking `Shared` in the table's `Sharing` column) opens a fixed-width (`580px`) Astryx `Dialog` connected to `/api/shares`. Users can create a shareable link, copy the URL, toggle access level (`Can view` / `Can edit` for folders; single files are view-only), toggle downloads, choose an expiration preset (`Never`, `24 hours`, `7 days`, `30 days`), enable/replace/remove password protection, set a download limit, or stop sharing immediately. Items shared solely via an ancestor folder display a calm inherited-share notice with the option to create a dedicated link.
    - **Public Share Guest Route (`/s/:token` — *Implemented*):** Opening a generated share link renders `PublicSharePage` without requiring a workspace account: handles `404`/`410` expired or download-capped links, password-protected unlock gates (`POST /api/s/:token/unlock`), single-file preview/download cards, and scoped folder browsing with List/Tiles views, in-app previews via `NodeMediaSourceProvider`, ZIP archive downloads (when `allowDownload` is enabled), and `EDITOR` guest actions (create folder, chunked file upload, rename, delete).
    - **Shared Links Tab (`/drive?tab=shared` — *Implemented*):** Renders `SharedLinksView` with a sortable, resizable Astryx table (`Name`, `Access`, `Status`, `Downloads`, `Expires`, `Created`), live target item previews/thumbnails, `Active` / `Expired` / `Download limit reached` / `In Trash` status badges, click-name-to-manage via `ShareDialog`, and a contextual selection action bar (`Copy link`, `Settings`, `Open link`, `Show in files`, and batch `Stop sharing` with confirmation).
@@ -89,7 +105,7 @@ The authenticated `/drive` workspace follows a calm, structured **Microsoft OneD
 3. **Clear Navigation vs. Selection Targets:**
    - Clicking a **folder or file name** opens the folder or downloads/previews the file.
    - Clicking **anywhere else on the row** (or its leading selection checkbox) selects/toggles the row, applying an accent-tinted row highlight and active checkmark indicator.
-   - On hover-capable devices, keep unchecked selection markers quiet until a row is hovered or focused; keep selected markers visible. Keep markers visible on coarse pointers so selection never depends on hover.
+   - On hover-capable devices, keep unchecked selection markers quiet until a row is hovered or receives keyboard `:focus-visible` (`:has(:focus-visible)`); never keep unchecked markers visible after mouse clicks (`:focus-within`). Keep selected markers visible, and keep markers visible on coarse pointers so selection never depends on hover.
    - Support multi-select, `Shift + Click` range selection, `Ctrl/Cmd + A` select all, and `Escape` to clear selection.
 4. **Server-Backed Column Sorting:**
    - Column headers (`Name`, `Modified` / `Deleted`, `File size`) toggle `ASC` / `DESC` sorting via `GET /api/nodes?sortBy=...&sortDir=...` while keeping folders grouped before files.
@@ -118,21 +134,23 @@ Clicking a file name (or pressing `Enter`/`Space` on a single selected file) ope
 
 ### 3.3 Virtualization, Cursor Pagination, Drag & Drop & Upload Engine
 
-1. **Virtualized Canvas & Infinite Cursor Pagination (`@tanstack/react-virtual` + `useInfiniteQuery`) — *Implemented*:**
+1. **Virtualized Canvas & Infinite Cursor Pagination (`useInfiniteQuery`) — *Implemented*:**
    - **Pinned Workspace Command Slot:** `LayoutContent` uses `isScrollable={false}` so the Directory Header and the contextual View/Selection bar (`DriveViewBar` / `DriveSelectionBar`) remain pinned above the scrollable file viewport in both List and Grid modes.
-   - **List View (`DriveFileList.tsx`):** Virtualizes rows through `@tanstack/react-virtual` inside Astryx `Table`'s scroll wrapper (`transformScrollWrapper`) with a sticky `<thead>`, preserving column resizing, sorting, selection checkboxes, and ARIA `aria-rowindex`/`aria-rowcount`.
+   - **List View (`DriveFileList.tsx`):** Uses a passive scroll-and-resize hysteresis-buffered window (`computeStableListWindow` in `virtual-layout.ts`) inside Astryx `Table`'s scroll wrapper (`transformScrollWrapper`, composing prior plugin refs such as `useTableColumnResize`'s scroll gate with a stable cached callback ref) with a sticky `<thead>`, preserving column resizing, sorting, selection checkboxes, and ARIA `aria-rowindex`/`aria-rowcount`. Folders up to `80` items render without scroll-driven React updates; larger lists snap `start` to even step multiples with imperative ref-driven spacers (`topSpacerRef`/`bottomSpacerRef`) so `plugins` stays referentially stable and row `data-parity` never thrashes on scroll. Custom `::-webkit-scrollbar` styling is scoped to `@media (hover: hover) and (pointer: fine)` so coarse pointers and DevTools mobile emulation keep native overlay scrollbars matching Astryx's `scrollEdgeFade`.
    - **Grid View (`DriveTileGrid.tsx`):** Virtualizes responsive tile rows via `@tanstack/react-virtual` with dynamic column counts computed by `ResizeObserver` (`minmax(11.5rem, 1fr)`).
-   - **Cursor Pagination (`useInfiniteNodesList`):** Sends the server `cursor` via `useInfiniteQuery` and automatically prefetches subsequent pages as the virtualizer approaches the bottom of loaded items (displaying `N+ items` while additional pages remain).
+   - **Cursor Pagination (`useInfiniteNodesList`):** Sends the server `cursor` via `useInfiniteQuery` and automatically prefetches subsequent pages as the viewport approaches the bottom of loaded items (displaying `N+ items` while additional pages remain).
    - *Verification note:* The target `10,000+` items at `60 FPS` throughput claim remains a target performance goal until formally benchmarked against a `10,000+` real dataset.
 2. **Desktop-Grade Manipulation:**
    - **OS Drag & Drop (*Implemented*):** Show a dashed accent outline around the AppShell main content only, with no full-screen scrim or centered card. Keep recursive directory support via `DataTransferItem.webkitGetAsEntry()`.
-   - **Internal Drag & Drop (`@dnd-kit`, *Implemented*):** Drag single or multi-selected items from List rows or Tile cards onto target folders or any ancestor segment in the `BreadcrumbBar` (`My Files` or parent folders) with `pointerWithin` collision detection, self-drop/no-op guards, a floating Astryx drag pill, and zero interference with OS drag-and-drop uploads or canvas marquee selection. (Accessible Move & Copy via `FolderPickerDialog` remains available alongside DnD.)
+   - **Internal Drag & Drop (`@dnd-kit`, *Implemented*):** Drag single or multi-selected items from List rows or Tile cards onto target folders, sidebar destinations (`My Files`, `Starred`, `Trash`), or any ancestor segment in the `BreadcrumbBar` (`My Files` or parent folders) with `pointerWithin` collision detection, self-drop/no-op guards, a floating Astryx drag pill, and zero interference with OS drag-and-drop uploads or canvas marquee selection. Uses **`MouseSensor` (`distance: 8`)** only — avoiding `@dnd-kit`'s `TouchSensor`, whose global non-passive `window` `touchmove` listener blocks compositor-thread touch scrolling — so touch devices and DevTools mobile emulation scroll natively while using always-visible coarse-pointer checkboxes and the Selection Command Bar (`Move to`, `Copy to`, `Star`, `Trash`) to organize items. (Accessible Move & Copy via `FolderPickerDialog` remains available alongside DnD.)
    - **Browser-Safe Keyboard Shortcuts (*Implemented*):** Active in Drive views while guarding editable inputs, open dialogs/menus, and focused interactive buttons (never conflicting with browser `Ctrl/Cmd+T/W/N/R/F/S/P` or `Alt+Arrow` defaults):
      | Shortcut | Action |
      | :--- | :--- |
      | `ArrowUp` / `ArrowDown` / `Home` / `End` | Move selection through items (`Shift + Arrow` extends range) |
      | `Enter` / `Space` | Open selected folder or launch `FilePreviewModal` for single selected file |
      | `F2` | Open Rename dialog for single selected item |
+     | `Ctrl/Cmd + C` | Open Copy destination picker for selected item(s) (non-Trash, when no page text is highlighted) |
+     | `Ctrl/Cmd + X` | Open Move destination picker for selected item(s) (non-Trash, when no page text is highlighted) |
      | `Delete` / `Backspace` | Move selected items to Trash (or confirm permanent delete in Trash) |
      | `Ctrl/Cmd + A` | Select all items in active folder |
      | `Escape` | Clear active selection |

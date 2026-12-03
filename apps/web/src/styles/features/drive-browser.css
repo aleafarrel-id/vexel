@@ -138,7 +138,7 @@
 }
 
 [data-vexel-drive-tile]:hover .astryx-checkbox-indicator,
-[data-vexel-drive-tile]:focus-within .astryx-checkbox-indicator,
+[data-vexel-drive-tile]:has(:focus-visible) .astryx-checkbox-indicator,
 [data-vexel-drive-tile][data-selected="selected"] .astryx-checkbox-indicator {
   opacity: 1;
 }
@@ -288,7 +288,7 @@
 }
 
 [data-vexel-drive-table] .astryx-table-row:hover .astryx-checkbox-indicator,
-[data-vexel-drive-table] .astryx-table-row:focus-within .astryx-checkbox-indicator,
+[data-vexel-drive-table] .astryx-table-row:has(:focus-visible) .astryx-checkbox-indicator,
 [data-vexel-drive-table] .astryx-table-row[data-selected="selected"] .astryx-checkbox-indicator,
 [data-vexel-drive-table]
   thead
@@ -298,7 +298,7 @@
 }
 
 [data-vexel-drive-table] thead tr:hover .astryx-checkbox-indicator,
-[data-vexel-drive-table] thead tr:focus-within .astryx-checkbox-indicator {
+[data-vexel-drive-table] thead tr:has(:focus-visible) .astryx-checkbox-indicator {
   opacity: 1;
 }
 
@@ -409,6 +409,11 @@ dialog:has([data-vexel-share-dialog]) {
 }
 
 /* Internal Drag & Drop (@dnd-kit/core) */
+[data-vexel-drive-canvas][data-vexel-drag-active="true"] [data-vexel-table-scroll],
+[data-vexel-drive-canvas][data-vexel-drag-active="true"] [data-vexel-drive-tiles-scroll] {
+  touch-action: none;
+}
+
 [data-vexel-drive-table] tbody tr[data-vexel-dragging="true"],
 [data-vexel-tile-dnd-wrap][data-vexel-dragging="true"] {
   opacity: 0.42;

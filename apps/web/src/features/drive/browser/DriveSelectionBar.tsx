@@ -85,7 +85,7 @@ export function DriveSelectionBar({
     const observer = new ResizeObserver((entries) => {
       const width = entries[0]?.contentRect.width;
       if (typeof width === "number" && width > 0) {
-        setBarWidth(width);
+        setBarWidth(Math.round(width));
       }
     });
     observer.observe(el);
@@ -254,10 +254,11 @@ export function DriveSelectionBar({
   const overflowMenuItems = useMemo<DropdownMenuOption[]>(
     () =>
       overflowActions.map((action) => ({
+        id: action.id,
         label: action.label,
         icon: action.icon,
         isDisabled: action.isDisabled || action.isLoading,
-        isDestructive: action.isDestructive,
+        variant: action.isDestructive ? "destructive" : undefined,
         onClick: action.onClick,
       })),
     [overflowActions],

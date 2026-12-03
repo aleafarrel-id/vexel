@@ -58,13 +58,18 @@ export function FolderPickerDialog({
   useEffect(() => {
     if (mode !== null) {
       setLatchedMode(mode);
-      setLatchedNodes(selectedNodes);
       setBrowseFolderId(initialFolderId);
       setSortBy("name");
       setSortDir("asc");
       setIsCreatingFolder(false);
     }
-  }, [initialFolderId, mode, selectedNodes]);
+  }, [initialFolderId, mode]);
+
+  useEffect(() => {
+    if (mode !== null) {
+      setLatchedNodes(selectedNodes);
+    }
+  }, [mode, selectedNodes]);
 
   const activeMode = mode ?? latchedMode;
   const activeNodes = isOpen ? selectedNodes : latchedNodes;

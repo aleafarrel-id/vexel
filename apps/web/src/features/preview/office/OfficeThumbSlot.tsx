@@ -1,3 +1,4 @@
+import { VStack } from "@astryxdesign/core/Stack";
 import { useEffect, useRef, useState } from "react";
 
 /**
@@ -84,23 +85,18 @@ export function OfficeThumbSlot({
     };
   }, [index, isEnabled, isNearViewport, renderThumb]);
 
+  const roundedWidth = Math.round(width);
+  const roundedHeight = Math.round(height);
+
   return (
-    <div
+    <VStack
       ref={slotRef}
       data-vexel-pdf-slot="thumb"
-      style={{
-        width: `${Math.round(width)}px`,
-        height: `${Math.round(height)}px`,
-      }}
+      gap={0}
+      width={roundedWidth}
+      height={roundedHeight}
     >
-      <canvas
-        ref={canvasRef}
-        data-vexel-pdf-canvas=""
-        style={{
-          width: `${Math.round(width)}px`,
-          height: `${Math.round(height)}px`,
-        }}
-      />
-    </div>
+      <canvas ref={canvasRef} data-vexel-pdf-canvas="thumb" />
+    </VStack>
   );
 }

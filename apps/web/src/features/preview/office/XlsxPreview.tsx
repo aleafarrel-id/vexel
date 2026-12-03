@@ -59,7 +59,7 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const rootRef = useRef<HTMLElement | null>(null);
-  const [sheetHostEl, setSheetHostEl] = useState<HTMLDivElement | null>(null);
+  const [sheetHostEl, setSheetHostEl] = useState<HTMLElement | null>(null);
   const viewerRef = useRef<Omit<XlsxSheetViewer, "load"> | null>(null);
 
   useEffect(() => {
@@ -384,7 +384,7 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
         </HStack>
       </HStack>
 
-      <div ref={setSheetHostEl} data-vexel-office-sheet-host="" />
+      <VStack ref={setSheetHostEl} data-vexel-office-sheet-host="" gap={0} />
 
       {visibleSheets.length > 0 && (
         <HStack

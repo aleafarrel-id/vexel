@@ -62,7 +62,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const rootRef = useRef<HTMLElement | null>(null);
-  const [viewportHostEl, setViewportHostEl] = useState<HTMLDivElement | null>(null);
+  const [viewportHostEl, setViewportHostEl] = useState<HTMLElement | null>(null);
   const [sidebarEl, setSidebarEl] = useState<HTMLElement | null>(null);
   const viewerRef = useRef<Omit<DocxScrollViewer, "load"> | null>(null);
 
@@ -516,7 +516,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
           })}
         </VStack>
 
-        <div ref={setViewportHostEl} data-vexel-office-scroll-host="" />
+        <VStack ref={setViewportHostEl} data-vexel-office-scroll-host="" gap={0} />
       </HStack>
     </VStack>
   );

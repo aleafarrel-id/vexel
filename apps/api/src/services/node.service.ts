@@ -453,9 +453,9 @@ export class NodeService {
       targetParentPath = targetFolder.path;
     }
 
-    // Check duplicate names within batch itself + against active items in destination
+    // Check duplicate names within batch itself, then verify destination conflicts in parallel
     const seenLowerNames = new Set<string>();
-    const moves: SubtreeMoveItem[] = [];
+    const pendingSources: NodeRow[] = [];
 
     for (const source of sourceNodes) {
       if (source.parentId === input.targetParentId) {
@@ -471,14 +471,25 @@ export class NodeService {
         );
       }
       seenLowerNames.add(lower);
+      pendingSources.push(source);
+    }
 
-      const conflict = await this.repos.nodes.hasActiveSiblingConflict({
-        ownerId,
-        parentId: input.targetParentId,
-        name: source.name,
-        excludeNodeId: source.id,
-      });
-      if (conflict) {
+    const conflicts = await Promise.all(
+      pendingSources.map((source) =>
+        this.repos.nodes.hasActiveSiblingConflict({
+          ownerId,
+          parentId: input.targetParentId,
+          name: source.name,
+          excludeNodeId: source.id,
+        }),
+      ),
+    );
+
+    const moves: SubtreeMoveItem[] = [];
+    for (let i = 0; i < pendingSources.length; i += 1) {
+      const source = pendingSources[i];
+      if (!source) continue;
+      if (conflicts[i]) {
         throw new AppError(
           "NAME_CONFLICT",
           409,
@@ -545,18 +556,15 @@ export class NodeService {
     readonly parentId: string | null;
     readonly parentPath: string;
     readonly name: string;
+    readonly workspaceBudget?: { remainingBytes: number } | undefined;
   }): Promise<NodeRow> {
-    const { ownerId, source, parentId, parentPath, name } = params;
-    const planBytes = await this.repos.settings.get("storage_plan_bytes");
-    if (planBytes > 0) {
-      const stats = await this.repos.users.getAdminStats();
-      if (stats.totalStorageUsed + source.size > planBytes) {
-        throw new AppError(
-          "QUOTA_EXCEEDED",
-          413,
-          "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
-        );
-      }
+    const { ownerId, source, parentId, parentPath, name, workspaceBudget } = params;
+    if (workspaceBudget && source.size > workspaceBudget.remainingBytes) {
+      throw new AppError(
+        "QUOTA_EXCEEDED",
+        413,
+        "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
+      );
     }
 
     const newFileId = Bun.randomUUIDv7();
@@ -612,6 +620,10 @@ export class NodeService {
         409,
         `An item named "${name}" already exists in the destination folder.`,
       );
+    }
+
+    if (workspaceBudget) {
+      workspaceBudget.remainingBytes = Math.max(0, workspaceBudget.remainingBytes - source.size);
     }
 
     if (source.thumbnailStatus === "READY" && source.thumbnailKey) {
@@ -703,6 +715,14 @@ export class NodeService {
       }
     }
 
+    // Check workspace storage plan capacity once per batch instead of per copied file.
+    const planBytes = await this.repos.settings.get("storage_plan_bytes");
+    let workspaceBudget: { remainingBytes: number } | undefined;
+    if (planBytes > 0) {
+      const stats = await this.repos.users.getAdminStats();
+      workspaceBudget = { remainingBytes: Math.max(0, planBytes - stats.totalStorageUsed) };
+    }
+
     const copiedNodes: NodeDto[] = [];
 
     for (const source of rootSources) {
@@ -719,6 +739,7 @@ export class NodeService {
           parentId: input.targetParentId,
           parentPath: targetParentPath,
           name: copyName,
+          workspaceBudget,
         });
         copiedNodes.push(toNodeDto(copiedFile));
         continue;
@@ -730,6 +751,20 @@ export class NodeService {
         ownerId,
         rootPaths: [source.path],
       });
+
+      if (workspaceBudget) {
+        const subtreeBytes = subtree.reduce(
+          (sum, item) => (item.type === "FILE" ? sum + item.size : sum),
+          0,
+        );
+        if (subtreeBytes > workspaceBudget.remainingBytes) {
+          throw new AppError(
+            "QUOTA_EXCEEDED",
+            413,
+            "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
+          );
+        }
+      }
 
       const copyName = await this.resolveCopyName(ownerId, input.targetParentId, source.name, true);
       const newRootFolderId = Bun.randomUUIDv7();
@@ -772,6 +807,7 @@ export class NodeService {
             parentId: mappedParent.id,
             parentPath: mappedParent.path,
             name: descendant.name,
+            workspaceBudget,
           });
         }
       }
