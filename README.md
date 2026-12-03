@@ -29,7 +29,7 @@
 
 ## Overview
 
-**Vexel** pairs rigorous backend engineering — atomic SQL storage quotas, dual-dialect persistence (**SQLite WAL + Sharded Local Disk** or **PostgreSQL + S3/R2 Direct Transfer**), resumable chunked uploads, and strict security boundaries — with a calm, consumer-simple client built on the **Astryx Design System** (`@astryxdesign/core@0.7.17`).
+**Vexel** pairs rigorous backend engineering - atomic SQL storage quotas, dual-dialect persistence (**SQLite WAL + Sharded Local Disk** or **PostgreSQL + S3/R2 Direct Transfer**), resumable chunked uploads, and strict security boundaries - with a calm, consumer-simple client built on the **Astryx Design System** (`@astryxdesign/core@0.7.17`).
 
 > [!NOTE]
 > **Delivery Status:** Core Phases 1–4 and Phase 4.5 (Code & Architecture Optimization) are implemented and covered by unit/integration tests (`104` passing tests across `packages/shared`, `apps/api`, and `apps/web`). Formal 5,000+ node browser benchmarks, E2E test suites, and live Docker Compose smoke tests remain tracked in [`Vexel-Docs/04-Explanation/Implementation-Roadmap.md`](Vexel-Docs/04-Explanation/Implementation-Roadmap.md).
@@ -80,7 +80,7 @@ bun run dev:api
 bun run dev:web
 ```
 
-### Docker Compose (Configuration Provided — Phase 5 Verification Pending)
+### Docker Compose (Configuration Provided - Phase 5 Verification Pending)
 
 - **Homelab / Single-Container (`SQLite + Local Disk`):** [`compose.yaml`](compose.yaml)
 - **Cloud Stack (`PostgreSQL + MinIO / S3`):** [`docker/compose.cloud.yaml`](docker/compose.cloud.yaml)

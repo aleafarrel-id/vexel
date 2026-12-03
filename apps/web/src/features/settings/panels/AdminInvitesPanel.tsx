@@ -201,7 +201,7 @@ export function AdminInvitesPanel({ onOpenWorkspaceSettings }: AdminInvitesPanel
             <HStack vAlign="center" gap={2}>
               <Token label="New invite" size="sm" color="green" />
               <Text type="supporting" size="xsm">
-                Copy and share this link now — for security, the full link is shown only once.
+                Copy and share this link now - for security, the full link is shown only once.
               </Text>
             </HStack>
             <HStack vAlign="center" gap={2} width="100%">

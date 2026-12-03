@@ -13,10 +13,10 @@ export type DriveShortcutAction =
   | { readonly type: "focus-search" }
   | { readonly type: "new-folder" }
   | {
-      readonly type: "navigate";
-      readonly targetIndex: number;
-      readonly extend: boolean;
-    };
+    readonly type: "navigate";
+    readonly targetIndex: number;
+    readonly extend: boolean;
+  };
 
 export interface ShortcutKeyInput {
   readonly key: string;
@@ -225,7 +225,7 @@ export function resolveDriveShortcutAction(
   const selectedCount = selectedNodes.length;
   const singleSelected = selectedCount === 1 ? (selectedNodes[0] ?? null) : null;
 
-  // Browser-safe Ctrl/Cmd+C (Copy to) and Ctrl/Cmd+X (Move to) — never intercept
+  // Browser-safe Ctrl/Cmd+C (Copy to) and Ctrl/Cmd+X (Move to) - never intercept
   // DevTools (Ctrl+Shift+C), Alt combos, or native copying of highlighted page text.
   const isAccelOnly = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
   if (isAccelOnly) {
@@ -295,7 +295,7 @@ export function resolveDriveShortcutAction(
     return { type: "toggle-star" };
   }
 
-  // Create new folder (`Shift+N`) — browser-safe alternative to Ctrl+N
+  // Create new folder (`Shift+N`) - browser-safe alternative to Ctrl+N
   if (event.key.toLowerCase() === "n" && event.shiftKey) {
     if (!canCreateFolder) return null;
     return { type: "new-folder" };
