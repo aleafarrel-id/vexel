@@ -387,16 +387,37 @@ export class UploadService {
       throw new AppError("INTERNAL_ERROR", 500, "Upload session is missing providerUploadId.");
     }
 
+    // Atomically claim the ACTIVE session before finalizing storage so concurrent
+    // complete requests can never double-complete or delete a live blob on retry.
+    const claimed = await this.repos.uploadSessions.markCompleted(session.id);
+    if (!claimed) {
+      throw new AppError(
+        "UPLOAD_SESSION_NOT_FOUND",
+        404,
+        "Upload session has already been completed or aborted.",
+      );
+    }
+
     const partsForCompletion: UploadedPartInfo[] = params.input.parts.map((p) => ({
       partNumber: p.partNumber,
       etag: p.etag,
     }));
 
-    const { size: actualSize, checksumSha256 } = await this.storage.completeMultipartUpload({
-      key: session.storageKey,
-      providerUploadId: session.providerUploadId,
-      parts: partsForCompletion,
-    });
+    let actualSize: number;
+    let checksumSha256: string | undefined;
+    try {
+      const completed = await this.storage.completeMultipartUpload({
+        key: session.storageKey,
+        providerUploadId: session.providerUploadId,
+        parts: partsForCompletion,
+      });
+      actualSize = completed.size;
+      checksumSha256 = completed.checksumSha256;
+    } catch (err) {
+      // Assembly did not finalize a live object; restore ACTIVE so the client can retry/upload missing parts.
+      await this.repos.uploadSessions.reopenClaimed(session.id).catch(() => undefined);
+      throw err;
+    }
 
     const cleanupOrphanedBlob = async () => {
       await this.storage.delete(session.storageKey).catch(() => undefined);
@@ -477,8 +498,6 @@ export class UploadService {
         `An item named "${session.fileName}" already exists in this folder.`,
       );
     }
-
-    await this.repos.uploadSessions.markCompleted(session.id);
 
     if (shouldGenerateThumb && this.thumbnailService) {
       const enqueued = this.thumbnailService.enqueue({

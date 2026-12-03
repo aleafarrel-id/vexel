@@ -1,6 +1,14 @@
 import type { Context, MiddlewareHandler } from "hono";
+import { getConnInfo } from "hono/bun";
 import type { AppEnv } from "../config/env";
 import { AppError } from "../errors/app-error";
+
+const MAX_RATE_LIMIT_BUCKETS = 10_000;
+
+interface RateLimitBucket {
+  timestamps: number[];
+  windowMs: number;
+}
 
 export function resolveClientIp(c: Context, env: AppEnv): string {
   if (env.TRUST_PROXY) {
@@ -13,12 +21,27 @@ export function resolveClientIp(c: Context, env: AppEnv): string {
       if (firstIp) return firstIp;
     }
   }
+  try {
+    const remoteAddress = getConnInfo(c).remote.address?.trim();
+    if (remoteAddress) return remoteAddress;
+  } catch {
+    // Fallback when invoked outside Bun.serve (e.g. unit tests calling app.request)
+  }
   return "direct-local";
 }
 
 export class SlidingWindowRateLimiter {
-  private readonly buckets = new Map<string, number[]>();
+  private readonly buckets = new Map<string, RateLimitBucket>();
+  private readonly maxBuckets: number;
   private opsSinceCleanup = 0;
+
+  constructor(maxBuckets = MAX_RATE_LIMIT_BUCKETS) {
+    this.maxBuckets = Math.max(16, maxBuckets);
+  }
+
+  public get size(): number {
+    return this.buckets.size;
+  }
 
   public consume(params: {
     key: string;
@@ -32,32 +55,43 @@ export class SlidingWindowRateLimiter {
     this.opsSinceCleanup += 1;
     if (this.opsSinceCleanup >= 500) {
       this.opsSinceCleanup = 0;
-      this.prune(now, params.windowMs);
+      this.prune(now);
     }
 
-    const existing = this.buckets.get(params.key) ?? [];
-    const active = existing.filter((ts) => ts > cutoff);
+    const existing = this.buckets.get(params.key);
+    const active = existing ? existing.timestamps.filter((ts) => ts > cutoff) : [];
 
     if (active.length >= params.maxRequests) {
-      this.buckets.set(params.key, active);
+      this.buckets.delete(params.key);
+      this.buckets.set(params.key, { timestamps: active, windowMs: params.windowMs });
       const oldest = active[0] ?? now;
       const retryAfterSec = Math.max(1, Math.ceil((oldest + params.windowMs - now) / 1000));
       return { allowed: false, retryAfterSec };
     }
 
+    if (!existing && this.buckets.size >= this.maxBuckets) {
+      this.prune(now);
+      while (this.buckets.size >= this.maxBuckets) {
+        const oldestKey = this.buckets.keys().next().value;
+        if (oldestKey === undefined) break;
+        this.buckets.delete(oldestKey);
+      }
+    }
+
     active.push(now);
-    this.buckets.set(params.key, active);
+    this.buckets.delete(params.key);
+    this.buckets.set(params.key, { timestamps: active, windowMs: params.windowMs });
     return { allowed: true, retryAfterSec: 0 };
   }
 
-  private prune(now: number, maxWindowMs: number): void {
-    const cutoff = now - maxWindowMs;
-    for (const [key, timestamps] of this.buckets.entries()) {
-      const filtered = timestamps.filter((ts) => ts > cutoff);
+  private prune(now: number): void {
+    for (const [key, bucket] of this.buckets.entries()) {
+      const cutoff = now - bucket.windowMs;
+      const filtered = bucket.timestamps.filter((ts) => ts > cutoff);
       if (filtered.length === 0) {
         this.buckets.delete(key);
       } else {
-        this.buckets.set(key, filtered);
+        bucket.timestamps = filtered;
       }
     }
   }

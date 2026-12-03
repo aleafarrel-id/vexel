@@ -26,6 +26,12 @@ const candidateStaticDirs = [
 const publicDir = candidateStaticDirs.find((dir) => existsSync(resolve(dir, "index.html")));
 
 if (publicDir) {
+  app.use("/assets/*", async (c, next) => {
+    await next();
+    if (c.res.status === 200 && !c.res.headers.has("Cache-Control")) {
+      c.res.headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    }
+  });
   app.use("/*", serveStatic({ root: publicDir }));
   app.get("*", async (c, next) => {
     if (c.req.path.startsWith("/api/") || c.req.path === "/api") {
@@ -34,7 +40,10 @@ if (publicDir) {
     const indexFile = Bun.file(resolve(publicDir, "index.html"));
     if (await indexFile.exists()) {
       return new Response(indexFile, {
-        headers: { "Content-Type": "text/html; charset=utf-8" },
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-cache",
+        },
       });
     }
     return next();
@@ -44,6 +53,8 @@ if (publicDir) {
 const server = Bun.serve({
   hostname: env.HOST,
   port: env.PORT,
+  // Prevent premature connection drops during slow chunked uploads, ZIP streaming, or Range seeks
+  idleTimeout: 120,
   fetch: app.fetch,
 });
 

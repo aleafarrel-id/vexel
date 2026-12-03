@@ -150,10 +150,25 @@ export function buildArchiveZipStream(params: {
       ? `${selectedRoots[0].name}.zip`
       : "vexel-archive.zip";
 
+  let streamAborted = false;
+  let activeReader: { cancel(reason?: unknown): Promise<void> } | null = null;
+  let resumePull: (() => void) | null = null;
+
+  const waitForBackpressure = (controller: ReadableStreamDefaultController<Uint8Array>) => {
+    if (streamAborted || (controller.desiredSize !== null && controller.desiredSize > 0)) {
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      resumePull = resolve;
+    });
+  };
+
   const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let streamAborted = false;
+    start(controller) {
+      // Run producer asynchronously so `start()` returns immediately and Web Streams
+      // invokes `pull()` whenever the consumer drains queued chunks (prevents deadlock).
       const zip = new Zip((err, chunk, final) => {
+        if (streamAborted) return;
         if (err) {
           streamAborted = true;
           controller.error(err);
@@ -167,47 +182,83 @@ export function buildArchiveZipStream(params: {
         }
       });
 
-      try {
-        const usedEntryNames = new Set<string>();
+      void (async () => {
+        try {
+          const usedEntryNames = new Set<string>();
 
-        for (const fileNode of fileEntries) {
-          if (streamAborted) break;
+          for (const fileNode of fileEntries) {
+            if (streamAborted) break;
 
-          let entryPath = resolveArchiveEntryPath(fileNode);
-          if (usedEntryNames.has(entryPath)) {
-            entryPath = `${fileNode.id.slice(-6)}_${entryPath}`;
-          }
-          usedEntryNames.add(entryPath);
-
-          const zipEntry = isCompressibleMime(fileNode.mimeType)
-            ? new ZipDeflate(entryPath, { level: 6 })
-            : new ZipPassThrough(entryPath);
-
-          zip.add(zipEntry);
-
-          const { stream: fileStream } = await storage.getStream({
-            key: fileNode.storageKey,
-          });
-          const reader = fileStream.getReader();
-          try {
-            while (true) {
-              const { done, value } = await reader.read();
-              if (done) {
-                zipEntry.push(new Uint8Array(0), true);
-                break;
-              }
-              if (value && value.byteLength > 0) {
-                zipEntry.push(value, false);
-              }
+            let entryPath = resolveArchiveEntryPath(fileNode);
+            if (usedEntryNames.has(entryPath)) {
+              entryPath = `${fileNode.id.slice(-6)}_${entryPath}`;
             }
-          } finally {
-            reader.releaseLock();
+            usedEntryNames.add(entryPath);
+
+            const zipEntry = isCompressibleMime(fileNode.mimeType)
+              ? new ZipDeflate(entryPath, { level: 6 })
+              : new ZipPassThrough(entryPath);
+
+            zip.add(zipEntry);
+
+            const { stream: fileStream } = await storage.getStream({
+              key: fileNode.storageKey,
+              knownSize: fileNode.size,
+            });
+            if (streamAborted) {
+              await fileStream.cancel().catch(() => undefined);
+              break;
+            }
+
+            const reader = fileStream.getReader();
+            activeReader = reader;
+            try {
+              while (!streamAborted) {
+                await waitForBackpressure(controller);
+                if (streamAborted) break;
+                const { done, value } = await reader.read();
+                if (streamAborted) break;
+                if (done) {
+                  zipEntry.push(new Uint8Array(0), true);
+                  break;
+                }
+                if (value && value.byteLength > 0) {
+                  zipEntry.push(value, false);
+                }
+              }
+            } finally {
+              activeReader = null;
+              reader.releaseLock();
+            }
+          }
+
+          if (!streamAborted) {
+            zip.end();
+          }
+        } catch (err) {
+          if (!streamAborted) {
+            streamAborted = true;
+            controller.error(err);
           }
         }
-
-        zip.end();
-      } catch (err) {
-        controller.error(err);
+      })();
+    },
+    pull() {
+      if (resumePull) {
+        const wake = resumePull;
+        resumePull = null;
+        wake();
+      }
+    },
+    async cancel() {
+      streamAborted = true;
+      if (resumePull) {
+        const wake = resumePull;
+        resumePull = null;
+        wake();
+      }
+      if (activeReader) {
+        await activeReader.cancel().catch(() => undefined);
       }
     },
   });
@@ -275,27 +326,32 @@ export class NodeService {
     breadcrumbs: BreadcrumbItem[];
     nextCursor: string | null;
   }> {
-    let breadcrumbs: BreadcrumbItem[] = [];
     const parentId = query.parentId ?? null;
+    let folderPathForBreadcrumbs: string | null = null;
 
     if (parentId !== null && !query.trashed && !query.starred) {
       const folder = await this.repos.nodes.findByIdForOwner(ownerId, parentId);
       if (!folder || folder.deletedAt !== null || folder.type !== "FOLDER") {
         throw new AppError("NODE_NOT_FOUND", 404, "Folder not found.");
       }
-      breadcrumbs = await this.repos.nodes.getBreadcrumbs(ownerId, folder.path);
+      folderPathForBreadcrumbs = folder.path;
     }
 
-    const result = await this.repos.nodes.listNodes({
-      ownerId,
-      parentId,
-      sortBy: query.sortBy,
-      sortDir: query.sortDir,
-      starred: query.starred,
-      trashed: query.trashed,
-      cursor: query.cursor,
-      limit: query.limit,
-    });
+    const [breadcrumbs, result] = await Promise.all([
+      folderPathForBreadcrumbs
+        ? this.repos.nodes.getBreadcrumbs(ownerId, folderPathForBreadcrumbs)
+        : Promise.resolve<BreadcrumbItem[]>([]),
+      this.repos.nodes.listNodes({
+        ownerId,
+        parentId,
+        sortBy: query.sortBy,
+        sortDir: query.sortDir,
+        starred: query.starred,
+        trashed: query.trashed,
+        cursor: query.cursor,
+        limit: query.limit,
+      }),
+    ]);
 
     const items = query.trashed
       ? result.items.map((row) => toNodeDto(row, { isShared: false }))
@@ -356,7 +412,8 @@ export class NodeService {
       path: `${parentPath}${folderId}/`,
     });
 
-    return toNodeDto(created);
+    const [dto] = await this.mapActiveNodesWithShareState(ownerId, [created]);
+    return dto ?? toNodeDto(created);
   }
 
   public async renameNode(ownerId: string, nodeId: string, rawName: string): Promise<NodeDto> {
@@ -395,7 +452,8 @@ export class NodeService {
       throw new AppError("NODE_NOT_FOUND", 404, "Item not found.");
     }
 
-    return toNodeDto(updated);
+    const [dto] = await this.mapActiveNodesWithShareState(ownerId, [updated]);
+    return dto ?? toNodeDto(updated);
   }
 
   public async setStarred(ownerId: string, nodeId: string, isStarred: boolean): Promise<NodeDto> {
@@ -407,7 +465,8 @@ export class NodeService {
     if (!updated) {
       throw new AppError("NODE_NOT_FOUND", 404, "Item not found.");
     }
-    return toNodeDto(updated);
+    const [dto] = await this.mapActiveNodesWithShareState(ownerId, [updated]);
+    return dto ?? toNodeDto(updated);
   }
 
   public async moveNodes(
@@ -572,7 +631,10 @@ export class NodeService {
     const mimeType = source.mimeType ?? "application/octet-stream";
 
     if (source.storageKey) {
-      const { stream: sourceStream } = await this.storage.getStream({ key: source.storageKey });
+      const { stream: sourceStream } = await this.storage.getStream({
+        key: source.storageKey,
+        knownSize: source.size,
+      });
       await this.storage.putStream({
         key: newBlobKey,
         stream: sourceStream,
@@ -633,6 +695,7 @@ export class NodeService {
         if (thumbStat) {
           const { stream: thumbStream } = await this.storage.getStream({
             key: source.thumbnailKey,
+            knownSize: thumbStat.size,
           });
           await this.storage.putStream({
             key: newThumbKey,
@@ -931,6 +994,7 @@ export class NodeService {
     const streamResult = await this.storage.getStream({
       key: node.storageKey,
       range: parsedRange ?? undefined,
+      knownSize: stat.size,
     });
 
     const disposition = resolveContentDisposition({
@@ -1085,7 +1149,10 @@ export class NodeService {
       throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
     }
 
-    const streamResult = await this.storage.getStream({ key: node.thumbnailKey });
+    const streamResult = await this.storage.getStream({
+      key: node.thumbnailKey,
+      knownSize: stat.size,
+    });
     return {
       kind: "stream",
       status: 200,

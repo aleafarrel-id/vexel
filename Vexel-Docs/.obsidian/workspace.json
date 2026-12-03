@@ -4,11 +4,11 @@
     "type": "split",
     "children": [
       {
-        "id": "df2c8e719996c13a",
+        "id": "a9bcd3ff92c68428",
         "type": "tabs",
         "children": [
           {
-            "id": "defe9c550e24a38d",
+            "id": "e2cd1dd287c4cfaf",
             "type": "leaf",
             "state": {
               "type": "empty",
@@ -182,8 +182,9 @@
       "bases:Create new base": false
     }
   },
-  "active": "defe9c550e24a38d",
+  "active": "e2cd1dd287c4cfaf",
   "lastOpenFiles": [
+    "03-Reference/Monorepo-and-Tech-Stack.md",
     "00-Home.md",
     "05-ADR/ADR-0004-Capability-Share-Links-and-Session-Auth.md",
     "05-ADR/ADR-0003-Single-Container-Bun-Hono-RPC.md",
@@ -201,7 +202,6 @@
     "03-Reference/REST-API-and-RPC-Contract.md",
     "03-Reference/Storage-Adapter-Specification.md",
     "03-Reference/Database-Schema-and-Repositories.md",
-    "03-Reference/Monorepo-and-Tech-Stack.md",
     "03-Reference",
     "05-ADR/ADR-0005-Astryx-Design-System-and-Fluid-UI.md",
     "05-ADR",

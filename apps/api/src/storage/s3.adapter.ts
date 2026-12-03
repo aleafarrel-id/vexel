@@ -334,18 +334,29 @@ export class S3CompatibleAdapter implements StorageAdapter {
   public async getStream(params: {
     key: string;
     range?: ByteRange | undefined;
+    knownSize?: number | undefined;
   }): Promise<StorageStreamResult> {
     const objectKey = this.resolveObjectKey(params.key);
-    const stats = await this.stat(params.key);
-    if (!stats) {
-      throw new AppError("NODE_NOT_FOUND", 404, "Stored file content was not found.");
+    let size: number;
+    if (
+      params.knownSize !== undefined &&
+      Number.isFinite(params.knownSize) &&
+      params.knownSize >= 0
+    ) {
+      size = params.knownSize;
+    } else {
+      const stats = await this.stat(params.key);
+      if (!stats) {
+        throw new AppError("NODE_NOT_FOUND", 404, "Stored file content was not found.");
+      }
+      size = stats.size;
     }
 
     if (params.range) {
       const { start, end } = params.range;
-      if (start < 0 || end < start || end >= stats.size) {
+      if (start < 0 || end < start || end >= size) {
         throw new AppError("RANGE_NOT_SATISFIABLE", 416, "Requested byte range is out of bounds.", {
-          totalSize: stats.size,
+          totalSize: size,
         });
       }
     }
@@ -361,11 +372,11 @@ export class S3CompatibleAdapter implements StorageAdapter {
 
       const contentLength = params.range
         ? params.range.end - params.range.start + 1
-        : (response.ContentLength ?? stats.size);
+        : (response.ContentLength ?? size);
 
       return {
         stream: toWebReadableStream(response.Body),
-        size: stats.size,
+        size,
         contentLength,
       };
     } catch (err) {

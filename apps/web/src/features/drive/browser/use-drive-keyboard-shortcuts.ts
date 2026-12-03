@@ -13,10 +13,10 @@ export type DriveShortcutAction =
   | { readonly type: "focus-search" }
   | { readonly type: "new-folder" }
   | {
-    readonly type: "navigate";
-    readonly targetIndex: number;
-    readonly extend: boolean;
-  };
+      readonly type: "navigate";
+      readonly targetIndex: number;
+      readonly extend: boolean;
+    };
 
 export interface ShortcutKeyInput {
   readonly key: string;

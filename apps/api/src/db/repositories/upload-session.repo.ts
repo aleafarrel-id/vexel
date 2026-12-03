@@ -41,6 +41,8 @@ export interface UploadSessionRepository {
   create(input: CreateUploadSessionInput): Promise<UploadSessionRow>;
   appendPart(id: string, partJson: string): Promise<void>;
   markCompleted(id: string): Promise<boolean>;
+  /** Reverts a claimed session back to ACTIVE if assembly failed before consuming parts. */
+  reopenClaimed(id: string): Promise<void>;
   markAborted(id: string): Promise<void>;
   purgeExpired(now?: number): Promise<UploadSessionRow[]>;
 }
@@ -154,6 +156,14 @@ export function createSqliteUploadSessionRepository(
       return rows.length > 0;
     },
 
+    async reopenClaimed(id) {
+      const status: UploadSessionStatus = "ACTIVE";
+      await db
+        .update(uploadSessionsSqlite)
+        .set({ status })
+        .where(and(eq(uploadSessionsSqlite.id, id), eq(uploadSessionsSqlite.status, "COMPLETED")));
+    },
+
     async markAborted(id) {
       const status: UploadSessionStatus = "ABORTED";
       await db.update(uploadSessionsSqlite).set({ status }).where(eq(uploadSessionsSqlite.id, id));
@@ -161,15 +171,12 @@ export function createSqliteUploadSessionRepository(
 
     async purgeExpired(nowMs) {
       const cutoff = nowMs ?? now();
-      return db
+      const deleted = await db
         .delete(uploadSessionsSqlite)
-        .where(
-          and(
-            eq(uploadSessionsSqlite.status, "ACTIVE"),
-            lt(uploadSessionsSqlite.expiresAt, cutoff),
-          ),
-        )
+        .where(lt(uploadSessionsSqlite.expiresAt, cutoff))
         .returning();
+      // Only return previously ACTIVE sessions so callers abort only live multipart uploads.
+      return deleted.filter((row) => row.status === "ACTIVE");
     },
   };
 }
@@ -280,6 +287,14 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
       return rows.length > 0;
     },
 
+    async reopenClaimed(id) {
+      const status: UploadSessionStatus = "ACTIVE";
+      await db
+        .update(uploadSessionsPg)
+        .set({ status })
+        .where(and(eq(uploadSessionsPg.id, id), eq(uploadSessionsPg.status, "COMPLETED")));
+    },
+
     async markAborted(id) {
       const status: UploadSessionStatus = "ABORTED";
       await db.update(uploadSessionsPg).set({ status }).where(eq(uploadSessionsPg.id, id));
@@ -289,9 +304,9 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
       const cutoff = toPgDate(nowMs ?? Date.now());
       const rows = await db
         .delete(uploadSessionsPg)
-        .where(and(eq(uploadSessionsPg.status, "ACTIVE"), lt(uploadSessionsPg.expiresAt, cutoff)))
+        .where(lt(uploadSessionsPg.expiresAt, cutoff))
         .returning();
-      return rows.map(mapPgUploadSessionRow);
+      return rows.filter((row) => row.status === "ACTIVE").map(mapPgUploadSessionRow);
     },
   };
 }

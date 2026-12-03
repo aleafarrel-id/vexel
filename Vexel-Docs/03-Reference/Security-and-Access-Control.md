@@ -4,7 +4,7 @@ description: Mandatory security controls covering authentication, CSRF Origin en
 type: reference
 quadrant: reference
 status: active
-updated: 2026-11-28
+updated: 2026-12-03
 tags:
   - vexel/reference
   - vexel/security
@@ -49,7 +49,10 @@ export function resolveCookieSecure(params: {
   if (params.cookieSecureEnv === "true") return true;
   if (params.cookieSecureEnv === "false") return false;
   if (params.appUrl.startsWith("https://")) return true;
-  if (params.trustProxy && params.forwardedProtoHeader === "https") return true;
+  if (params.trustProxy) {
+    const primaryProto = params.forwardedProtoHeader?.split(",")[0]?.trim().toLowerCase();
+    if (primaryProto === "https") return true;
+  }
   return false;
 }
 ```
@@ -121,7 +124,7 @@ Reject (with `400 VALIDATION_ERROR`) any file or folder name that:
 
 To prevent parallel upload completions from exceeding a user's `storage_quota`:
 1. At `POST /api/uploads/init`, reject early if `user.storageQuota !== -1 && user.storageUsed + declaredTotalSize > user.storageQuota`.
-2. At `POST /api/uploads/:uploadId/complete`, measure **actual** stored byte size (`actualSize` from `LocalDiskAdapter` stream counter or `S3CompatibleAdapter` `HeadObject`).
+2. At `POST /api/uploads/:uploadId/complete`, atomically claim the `ACTIVE` upload session (`UPDATE upload_sessions SET status = 'COMPLETED' WHERE id = :id AND status = 'ACTIVE'`) before finalizing storage so concurrent retries cannot double-complete or delete a live blob, then measure **actual** stored byte size (`actualSize` from `LocalDiskAdapter` stream counter or `S3CompatibleAdapter` `HeadObject`).
 3. Execute an **atomic conditional SQL update**:
    ```sql
    UPDATE users

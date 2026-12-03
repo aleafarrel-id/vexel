@@ -599,6 +599,7 @@ export class ShareService {
     const streamResult = await this.storage.getStream({
       key: node.storageKey,
       range: parsedRange ?? undefined,
+      knownSize: stat.size,
     });
     const headers: Record<string, string> = {
       "Content-Type": disposition.safeContentType,
@@ -645,7 +646,10 @@ export class ShareService {
     const stat = await this.storage.stat(node.thumbnailKey);
     if (!stat) throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
 
-    const streamResult = await this.storage.getStream({ key: node.thumbnailKey });
+    const streamResult = await this.storage.getStream({
+      key: node.thumbnailKey,
+      knownSize: stat.size,
+    });
     return {
       kind: "stream",
       status: 200,

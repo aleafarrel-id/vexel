@@ -104,6 +104,9 @@ export function resolveCookieSecure(params: {
   if (params.cookieSecureEnv === "true") return true;
   if (params.cookieSecureEnv === "false") return false;
   if (params.appUrl.startsWith("https://")) return true;
-  if (params.trustProxy && params.forwardedProtoHeader === "https") return true;
+  if (params.trustProxy) {
+    const primaryProto = params.forwardedProtoHeader?.split(",")[0]?.trim().toLowerCase();
+    if (primaryProto === "https") return true;
+  }
   return false;
 }

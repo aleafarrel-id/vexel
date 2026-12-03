@@ -149,24 +149,35 @@ export class LocalDiskAdapter implements StorageAdapter {
   public async getStream(params: {
     key: string;
     range?: { readonly start: number; readonly end: number } | undefined;
+    knownSize?: number | undefined;
   }): Promise<StorageStreamResult> {
     const finalPath = this.resolveShardedPath(params.key);
-    const stats = await this.stat(params.key);
-    if (!stats) {
-      throw new AppError("NODE_NOT_FOUND", 404, "Stored file content was not found.");
+    let size: number;
+    if (
+      params.knownSize !== undefined &&
+      Number.isFinite(params.knownSize) &&
+      params.knownSize >= 0
+    ) {
+      size = params.knownSize;
+    } else {
+      const stats = await this.stat(params.key);
+      if (!stats) {
+        throw new AppError("NODE_NOT_FOUND", 404, "Stored file content was not found.");
+      }
+      size = stats.size;
     }
 
     const bunFile = Bun.file(finalPath);
     if (!params.range) {
       return {
         stream: bunFile.stream(),
-        size: stats.size,
-        contentLength: stats.size,
+        size,
+        contentLength: size,
       };
     }
 
     const { start, end } = params.range;
-    if (start < 0 || end < start || end >= stats.size) {
+    if (start < 0 || end < start || end >= size) {
       throw new AppError("RANGE_NOT_SATISFIABLE", 416, "Requested byte range is out of bounds.");
     }
 
@@ -174,7 +185,7 @@ export class LocalDiskAdapter implements StorageAdapter {
     const sliced = bunFile.slice(start, end + 1);
     return {
       stream: sliced.stream(),
-      size: stats.size,
+      size,
       contentLength,
     };
   }
@@ -208,7 +219,11 @@ export class LocalDiskAdapter implements StorageAdapter {
   }
 
   public async deleteMany(keys: readonly string[]): Promise<void> {
-    await Promise.all(keys.map((key) => this.delete(key)));
+    const BATCH_SIZE = 64;
+    for (let i = 0; i < keys.length; i += BATCH_SIZE) {
+      const batch = keys.slice(i, i + BATCH_SIZE);
+      await Promise.all(batch.map((key) => this.delete(key)));
+    }
   }
 
   public async initMultipartUpload(_params: {

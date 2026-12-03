@@ -41,10 +41,13 @@ function summarizePermanentDeletion(
   };
 }
 
+const UUID_ANY_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_SAFE_DATE_MS = 8_640_000_000_000_000;
+
 const CursorPayloadSchema = z.object({
   r: z.union([z.literal(0), z.literal(1)]),
   v: z.union([z.string(), z.number()]),
-  i: z.string().min(1),
+  i: z.string().regex(UUID_ANY_REGEX),
 });
 type CursorPayload = z.infer<typeof CursorPayloadSchema>;
 
@@ -52,12 +55,23 @@ function encodeCursor(payload: CursorPayload): string {
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
 }
 
-function decodeCursor(raw: string | undefined): CursorPayload | null {
+function decodeCursor(raw: string | undefined, sortBy: NodeSortField): CursorPayload | null {
   if (!raw) return null;
   try {
     const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
     const validated = CursorPayloadSchema.safeParse(parsed);
-    return validated.success ? validated.data : null;
+    if (!validated.success) return null;
+    const { v } = validated.data;
+    if (sortBy === "name") {
+      if (typeof v !== "string") return null;
+    } else if (sortBy === "size") {
+      if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) return null;
+    } else {
+      if (typeof v !== "number" || !Number.isSafeInteger(v) || Math.abs(v) > MAX_SAFE_DATE_MS) {
+        return null;
+      }
+    }
+    return validated.data;
   } catch {
     return null;
   }
@@ -295,7 +309,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
             ? sql`${nodesSqlite.size}`
             : sql`${nodesSqlite.updatedAt}`;
 
-      const cursor = decodeCursor(params.cursor);
+      const cursor = decodeCursor(params.cursor, params.sortBy);
       if (cursor) {
         const cmpOp = params.sortDir === "asc" ? sql`>` : sql`<`;
         conditions.push(
@@ -875,7 +889,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
             ? sql`${nodesPg.size}`
             : sql`${nodesPg.updatedAt}`;
 
-      const cursor = decodeCursor(params.cursor);
+      const cursor = decodeCursor(params.cursor, params.sortBy);
       if (cursor) {
         const cmpOp = params.sortDir === "asc" ? sql`>` : sql`<`;
         const numericVal = Number(cursor.v);

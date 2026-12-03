@@ -4,7 +4,7 @@ description: Stream-based StorageAdapter interface, LocalDisk 2-level sharding, 
 type: reference
 quadrant: reference
 status: active
-updated: 2026-12-01
+updated: 2026-12-03
 tags:
   - vexel/reference
   - vexel/storage
@@ -84,6 +84,7 @@ export interface StorageAdapter {
   getStream(params: {
     key: string;
     range?: ByteRange;
+    knownSize?: number;
   }): Promise<StorageStreamResult>;
 
   stat(key: string): Promise<StorageStat | null>;

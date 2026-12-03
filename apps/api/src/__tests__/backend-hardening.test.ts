@@ -1,0 +1,581 @@
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
+import { NodeDtoSchema, UploadSessionDtoSchema, UploadedPartDtoSchema } from "@vexel/shared";
+import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
+import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
+import { z } from "zod";
+import { createApp } from "../app";
+import { parseEnv, resolveCookieSecure } from "../config/env";
+import {
+  type DatabaseContext,
+  PG_MIGRATIONS_FOLDER,
+  createPgRepositories,
+  initializeDatabase,
+} from "../db";
+import type { NodeRow } from "../db/schema/types";
+import { SlidingWindowRateLimiter } from "../middleware/rate-limit.middleware";
+import { buildArchiveZipStream } from "../services/node.service";
+import type { StorageAdapter } from "../storage/adapter";
+import { LocalDiskAdapter } from "../storage/local.adapter";
+
+const APP_ORIGIN = "http://localhost:8080";
+const NodeEnvelopeSchema = z.object({ node: NodeDtoSchema });
+
+async function removeWithRetry(path: string, attempts = 10, delayMs = 150): Promise<void> {
+  for (let i = 0; i < attempts; i += 1) {
+    try {
+      for (const ext of ["-wal", "-shm"]) {
+        try {
+          rmSync(`${path}/db/vexel.sqlite${ext}`, { force: true });
+        } catch {
+          // ignore
+        }
+      }
+      rmSync(path, { recursive: true, force: true });
+      return;
+    } catch {
+      if (i === attempts - 1) return;
+      await Bun.sleep(delayMs);
+    }
+  }
+}
+
+function extractCookiePair(setCookieHeader: string | null): string {
+  if (!setCookieHeader) throw new Error("Missing Set-Cookie header");
+  const pair = setCookieHeader.split(";")[0];
+  if (!pair) throw new Error("Malformed Set-Cookie header");
+  return pair;
+}
+
+describe("Backend Hardening: Rate Limiter & Chained Proxy Cookies", () => {
+  it("preserves long-window buckets when short-window traffic triggers periodic pruning", () => {
+    const limiter = new SlidingWindowRateLimiter(1000);
+    const t0 = 1_700_000_000_000;
+
+    // Fill a 5-minute login bucket to its limit (3 requests)
+    for (let i = 0; i < 3; i += 1) {
+      const res = limiter.consume({
+        key: "auth:1.2.3.4",
+        maxRequests: 3,
+        windowMs: 5 * 60_000,
+        now: t0 + i * 1000,
+      });
+      expect(res.allowed).toBe(true);
+    }
+
+    // 2 minutes later, 505 ops arrive on a 10-second bucket triggering prune()
+    const t2Min = t0 + 2 * 60_000;
+    for (let i = 0; i < 505; i += 1) {
+      limiter.consume({
+        key: `fast:${i % 20}`,
+        maxRequests: 1000,
+        windowMs: 10_000,
+        now: t2Min + i,
+      });
+    }
+
+    // The 5-minute login bucket must STILL be rate-limited (not wiped by the 10s prune!)
+    const blocked = limiter.consume({
+      key: "auth:1.2.3.4",
+      maxRequests: 3,
+      windowMs: 5 * 60_000,
+      now: t2Min + 1000,
+    });
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.retryAfterSec).toBeGreaterThan(100);
+  });
+
+  it("caps rate limiter bucket count strictly under spoofed-IP floods", () => {
+    const limiter = new SlidingWindowRateLimiter(32);
+    const now = 1_700_000_000_000;
+    for (let i = 0; i < 200; i += 1) {
+      limiter.consume({
+        key: `flood:10.0.${Math.floor(i / 256)}.${i % 256}`,
+        maxRequests: 5,
+        windowMs: 60_000,
+        now,
+      });
+    }
+    expect(limiter.size).toBeLessThanOrEqual(32);
+  });
+
+  it("parses chained X-Forwarded-Proto headers accurately when TRUST_PROXY=true", () => {
+    expect(
+      resolveCookieSecure({
+        cookieSecureEnv: "auto",
+        appUrl: "http://localhost:8080",
+        trustProxy: true,
+        forwardedProtoHeader: "https, http",
+      }),
+    ).toBe(true);
+
+    expect(
+      resolveCookieSecure({
+        cookieSecureEnv: "auto",
+        appUrl: "http://localhost:8080",
+        trustProxy: true,
+        forwardedProtoHeader: "HTTPS",
+      }),
+    ).toBe(true);
+
+    expect(
+      resolveCookieSecure({
+        cookieSecureEnv: "auto",
+        appUrl: "http://localhost:8080",
+        trustProxy: false,
+        forwardedProtoHeader: "https, http",
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("Backend Hardening: Dual-Dialect Cursor Safety & Upload Session Purge", () => {
+  it.each(["sqlite", "postgres"] as const)(
+    "safely ignores crafted/malformed cursors and purges terminal upload_sessions (%s)",
+    async (dialect) => {
+      const tempDir = mkdtempSync(join(tmpdir(), `vexel-cursor-${dialect}-`));
+      let db: DatabaseContext;
+      if (dialect === "sqlite") {
+        const env = parseEnv({
+          NODE_ENV: "test",
+          DB_DRIVER: "sqlite",
+          SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+          DATA_DIR: tempDir,
+        });
+        db = await initializeDatabase(env);
+      } else {
+        const pglite = new PGlite();
+        const pgDb = drizzlePglite(pglite);
+        await migratePglite(pgDb, { migrationsFolder: PG_MIGRATIONS_FOLDER });
+        const repos = createPgRepositories(pgDb);
+        await repos.settings.seedDefaults();
+        db = {
+          driver: "postgres",
+          repos,
+          ping: async () => true,
+          close: async () => {
+            await pglite.close();
+          },
+        };
+      }
+
+      try {
+        const adminSetup = await db.repos.users.createFirstAdminWithSession({
+          user: {
+            email: "admin@vexel.local",
+            name: "Admin",
+            passwordHash: "hash",
+            role: "ADMIN",
+            storageQuota: -1,
+          },
+          session: {
+            tokenHash: "tok-hash",
+            expiresAt: Date.now() + 60_000,
+          },
+        });
+        expect(adminSetup.ok).toBe(true);
+        if (!adminSetup.ok) return;
+        const ownerId = adminSetup.user.id;
+
+        const folderId = Bun.randomUUIDv7();
+        await db.repos.nodes.createFolderNode({
+          id: folderId,
+          ownerId,
+          parentId: null,
+          type: "FOLDER",
+          name: "Alpha",
+          path: `/${folderId}/`,
+        });
+
+        const encode = (obj: unknown) => Buffer.from(JSON.stringify(obj)).toString("base64url");
+        const maliciousCursorsBySort: Record<"name" | "size" | "updatedAt", string[]> = {
+          name: [
+            encode({ r: 0, v: "alpha", i: "not-a-valid-uuid" }),
+            encode({ r: 0, v: 12345, i: Bun.randomUUIDv7() }),
+            "!!!corrupt-base64!!!",
+          ],
+          size: [
+            encode({ r: 0, v: 10, i: "not-a-valid-uuid" }),
+            encode({ r: 0, v: -99, i: Bun.randomUUIDv7() }),
+            encode({ r: 0, v: 1e20, i: Bun.randomUUIDv7() }),
+            encode({ r: 0, v: "string-for-numeric-sort", i: Bun.randomUUIDv7() }),
+            "!!!corrupt-base64!!!",
+          ],
+          updatedAt: [
+            encode({ r: 0, v: Date.now(), i: "not-a-valid-uuid" }),
+            encode({ r: 0, v: 1e20, i: Bun.randomUUIDv7() }),
+            encode({ r: 0, v: "string-for-date-sort", i: Bun.randomUUIDv7() }),
+            "!!!corrupt-base64!!!",
+          ],
+        };
+
+        for (const sortBy of ["name", "size", "updatedAt"] as const) {
+          for (const cursor of maliciousCursorsBySort[sortBy]) {
+            const page = await db.repos.nodes.listNodes({
+              ownerId,
+              parentId: null,
+              sortBy,
+              sortDir: "asc",
+              cursor,
+              limit: 20,
+            });
+            expect(page.items.length).toBe(1);
+            expect(page.items[0]?.id).toBe(folderId);
+          }
+        }
+
+        // Upload sessions: expired ACTIVE, COMPLETED, and ABORTED rows are all purged from DB,
+        // while purgeExpired() returns ONLY previously ACTIVE sessions for storage abort cleanup.
+        const past = Date.now() - 10_000;
+        const activeExpired = await db.repos.uploadSessions.create({
+          ownerId,
+          parentId: null,
+          shareId: null,
+          fileName: "a.bin",
+          mimeType: "application/octet-stream",
+          totalSize: 10,
+          chunkSize: 10,
+          totalParts: 1,
+          storageKey: `blobs/${Bun.randomUUIDv7()}`,
+          providerUploadId: Bun.randomUUIDv7(),
+          expiresAt: past,
+        });
+        const completedExpired = await db.repos.uploadSessions.create({
+          ownerId,
+          parentId: null,
+          shareId: null,
+          fileName: "b.bin",
+          mimeType: "application/octet-stream",
+          totalSize: 10,
+          chunkSize: 10,
+          totalParts: 1,
+          storageKey: `blobs/${Bun.randomUUIDv7()}`,
+          providerUploadId: Bun.randomUUIDv7(),
+          expiresAt: past,
+        });
+        await db.repos.uploadSessions.markCompleted(completedExpired.id);
+
+        const abortedExpired = await db.repos.uploadSessions.create({
+          ownerId,
+          parentId: null,
+          shareId: null,
+          fileName: "c.bin",
+          mimeType: "application/octet-stream",
+          totalSize: 10,
+          chunkSize: 10,
+          totalParts: 1,
+          storageKey: `blobs/${Bun.randomUUIDv7()}`,
+          providerUploadId: Bun.randomUUIDv7(),
+          expiresAt: past,
+        });
+        await db.repos.uploadSessions.markAborted(abortedExpired.id);
+
+        const purgedActive = await db.repos.uploadSessions.purgeExpired(Date.now());
+        expect(purgedActive.map((s) => s.id)).toEqual([activeExpired.id]);
+
+        // Verify terminal rows were actually deleted from DB (not leaked forever)
+        expect(
+          await db.repos.uploadSessions.findByIdScoped({ id: completedExpired.id, ownerId }),
+        ).toBeNull();
+        expect(
+          await db.repos.uploadSessions.findByIdScoped({ id: abortedExpired.id, ownerId }),
+        ).toBeNull();
+      } finally {
+        await db.close();
+        Bun.gc(true);
+        await removeWithRetry(tempDir);
+      }
+    },
+  );
+});
+
+describe("Backend Hardening: Upload Race, ZIP Cancel, Single-Stat Stream & Share State", () => {
+  let tempDir: string;
+  let db: DatabaseContext;
+  let storage: LocalDiskAdapter;
+  let app: ReturnType<typeof createApp>["app"];
+  let statCallCount = 0;
+
+  beforeEach(async () => {
+    tempDir = mkdtempSync(join(tmpdir(), "vexel-hardening-api-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      COOKIE_SECURE: "auto",
+      TRUST_PROXY: "false",
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      STORAGE_DRIVER: "local",
+      DATA_DIR: tempDir,
+      UPLOAD_CHUNK_SIZE_BYTES: String(5 * 1024 * 1024),
+    });
+    db = await initializeDatabase(env);
+    storage = new LocalDiskAdapter(tempDir);
+    statCallCount = 0;
+
+    // Spy on storage.stat() to assert single-RTT streaming when knownSize is forwarded
+    const originalStat = storage.stat.bind(storage);
+    storage.stat = async (key: string) => {
+      statCallCount += 1;
+      return originalStat(key);
+    };
+
+    app = createApp({ env, db, storage }).app;
+  });
+
+  afterEach(async () => {
+    await db.close();
+    Bun.gc(true);
+    await removeWithRetry(tempDir);
+  });
+
+  async function setupAdmin(): Promise<string> {
+    const res = await app.request(`${APP_ORIGIN}/api/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        name: "Alice",
+        email: "alice@vexel.local",
+        password: "alice-strong-password",
+      }),
+    });
+    expect(res.status).toBe(201);
+    return extractCookiePair(res.headers.get("set-cookie"));
+  }
+
+  it("prevents concurrent double-complete from deleting the winning blob or double-charging quota", async () => {
+    const cookie = await setupAdmin();
+    const payload = new TextEncoder().encode("immutable-file-payload-for-race-test");
+
+    const initRes = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+      body: JSON.stringify({
+        parentId: null,
+        fileName: "race.txt",
+        mimeType: "text/plain",
+        totalSize: payload.byteLength,
+      }),
+    });
+    expect(initRes.status).toBe(201);
+    const { uploadId } = UploadSessionDtoSchema.parse(await initRes.json());
+
+    // Attempting to complete BEFORE uploading part 1 fails with 400 and reopens session
+    const prematureRes = await app.request(`${APP_ORIGIN}/api/uploads/${uploadId}/complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+      body: JSON.stringify({ parts: [{ partNumber: 1, etag: '"missing"' }] }),
+    });
+    expect(prematureRes.status).toBe(400);
+
+    // Upload part 1 now (succeeds because premature complete reopened ACTIVE status)
+    const partRes = await app.request(`${APP_ORIGIN}/api/uploads/${uploadId}/part/1`, {
+      method: "PUT",
+      headers: {
+        Origin: APP_ORIGIN,
+        Cookie: cookie,
+        "Content-Length": String(payload.byteLength),
+      },
+      body: payload,
+    });
+    expect(partRes.status).toBe(200);
+    const part = UploadedPartDtoSchema.parse(await partRes.json());
+
+    // Fire 2 concurrent complete requests for the same uploadId
+    const [r1, r2] = await Promise.all([
+      app.request(`${APP_ORIGIN}/api/uploads/${uploadId}/complete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ parts: [{ partNumber: 1, etag: part.etag }] }),
+      }),
+      app.request(`${APP_ORIGIN}/api/uploads/${uploadId}/complete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ parts: [{ partNumber: 1, etag: part.etag }] }),
+      }),
+    ]);
+
+    const statuses = [r1.status, r2.status].sort();
+    expect(statuses).toEqual([201, 404]);
+
+    const winningRes = r1.status === 201 ? r1 : r2;
+    const { node } = NodeEnvelopeSchema.parse(await winningRes.json());
+
+    // Verify blob is intact and streaming calls storage.stat() ONLY once (knownSize forwarded!)
+    statCallCount = 0;
+    const contentRes = await app.request(`${APP_ORIGIN}/api/nodes/${node.id}/content`, {
+      headers: { Cookie: cookie },
+    });
+    expect(contentRes.status).toBe(200);
+    expect(await contentRes.text()).toBe("immutable-file-payload-for-race-test");
+    expect(statCallCount).toBe(1);
+
+    // Verify storageUsed was incremented exactly once
+    const meRes = await app.request(`${APP_ORIGIN}/api/auth/me`, {
+      headers: { Cookie: cookie },
+    });
+    const meJson = (await meRes.json()) as { user: { storageUsed: number } };
+    expect(meJson.user.storageUsed).toBe(payload.byteLength);
+  });
+
+  it("preserves isShared=true on rename, star, and subfolder creation inside shared folders", async () => {
+    const cookie = await setupAdmin();
+
+    const folderRes = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+      body: JSON.stringify({ parentId: null, name: "SharedRoot" }),
+    });
+    expect(folderRes.status).toBe(201);
+    const { node: rootFolder } = NodeEnvelopeSchema.parse(await folderRes.json());
+    expect(rootFolder.isShared).toBe(false);
+
+    // Share the root folder
+    const shareRes = await app.request(`${APP_ORIGIN}/api/shares`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+      body: JSON.stringify({ nodeId: rootFolder.id, permission: "VIEWER" }),
+    });
+    expect(shareRes.status).toBe(201);
+
+    // Rename shared folder -> response must retain isShared: true
+    const renameRes = await app.request(`${APP_ORIGIN}/api/nodes/${rootFolder.id}/rename`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+      body: JSON.stringify({ name: "SharedRootRenamed" }),
+    });
+    expect(renameRes.status).toBe(200);
+    expect(NodeEnvelopeSchema.parse(await renameRes.json()).node.isShared).toBe(true);
+
+    // Star shared folder -> response must retain isShared: true
+    const starRes = await app.request(`${APP_ORIGIN}/api/nodes/${rootFolder.id}/star`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+      body: JSON.stringify({ isStarred: true }),
+    });
+    expect(starRes.status).toBe(200);
+    const starred = NodeEnvelopeSchema.parse(await starRes.json()).node;
+    expect(starred.isStarred).toBe(true);
+    expect(starred.isShared).toBe(true);
+
+    // Create child folder inside shared root -> inherits isShared: true immediately
+    const childRes = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+      body: JSON.stringify({ parentId: rootFolder.id, name: "ChildInsideShared" }),
+    });
+    expect(childRes.status).toBe(201);
+    expect(NodeEnvelopeSchema.parse(await childRes.json()).node.isShared).toBe(true);
+  });
+
+  it("aborts underlying storage reads immediately when a ZIP archive consumer cancels mid-stream", async () => {
+    let openedFiles = 0;
+    let firstStreamCancelled = false;
+
+    const fakeStorage = {
+      driverName: "local",
+      supportsPresignedUrls: false,
+      getStream: async () => {
+        openedFiles += 1;
+        let emitted = 0;
+        const stream = new ReadableStream<Uint8Array>({
+          pull(controller) {
+            if (emitted < 10) {
+              emitted += 1;
+              controller.enqueue(new Uint8Array(64 * 1024));
+            } else {
+              controller.close();
+            }
+          },
+          cancel() {
+            firstStreamCancelled = true;
+          },
+        });
+        return { stream, size: 640 * 1024, contentLength: 640 * 1024 };
+      },
+    } as unknown as StorageAdapter;
+
+    const now = Date.now();
+    const id1 = Bun.randomUUIDv7();
+    const id2 = Bun.randomUUIDv7();
+    const nodes: NodeRow[] = [
+      {
+        id: id1,
+        ownerId: Bun.randomUUIDv7(),
+        parentId: null,
+        type: "FILE",
+        name: "first.bin",
+        path: `/${id1}/`,
+        size: 640 * 1024,
+        mimeType: "application/octet-stream",
+        storageKey: `blobs/${id1}`,
+        thumbnailKey: null,
+        thumbnailStatus: "NONE",
+        checksumSha256: null,
+        isStarred: false,
+        deletedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        id: id2,
+        ownerId: Bun.randomUUIDv7(),
+        parentId: null,
+        type: "FILE",
+        name: "second.bin",
+        path: `/${id2}/`,
+        size: 640 * 1024,
+        mimeType: "application/octet-stream",
+        storageKey: `blobs/${id2}`,
+        thumbnailKey: null,
+        thumbnailStatus: "NONE",
+        checksumSha256: null,
+        isStarred: false,
+        deletedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ];
+
+    const { stream } = buildArchiveZipStream({
+      storage: fakeStorage,
+      selectedRoots: nodes,
+      allSubtreeNodes: nodes,
+    });
+
+    const reader = stream.getReader();
+    const firstChunk = await reader.read();
+    expect(firstChunk.done).toBe(false);
+    await reader.cancel("client disconnected");
+    await Bun.sleep(20);
+
+    expect(firstStreamCancelled).toBe(true);
+    expect(openedFiles).toBe(1);
+  });
+
+  it("deletes >64 blobs cleanly in bounded batches via LocalDiskAdapter.deleteMany", async () => {
+    const keys: string[] = [];
+    for (let i = 0; i < 80; i += 1) {
+      const key = `blobs/${Bun.randomUUIDv7()}`;
+      keys.push(key);
+      const data = new TextEncoder().encode(`item-${i}`);
+      await storage.putStream({
+        key,
+        contentLength: data.byteLength,
+        stream: new ReadableStream({
+          start(controller) {
+            controller.enqueue(data);
+            controller.close();
+          },
+        }),
+      });
+    }
+
+    await storage.deleteMany(keys);
+    const remaining = await Promise.all(keys.map((k) => storage.stat(k)));
+    expect(remaining.every((s) => s === null)).toBe(true);
+  });
+});

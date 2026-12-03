@@ -49,6 +49,8 @@ export interface StorageAdapter {
   getStream(params: {
     key: string;
     range?: ByteRange | undefined;
+    /** Optional pre-verified byte size from a prior `stat()` call to avoid a duplicate stat/HeadObject RTT. */
+    knownSize?: number | undefined;
   }): Promise<StorageStreamResult>;
 
   stat(key: string): Promise<StorageStat | null>;

@@ -203,7 +203,10 @@ export class ThumbnailService {
         return;
       }
 
-      const { stream } = await this.storage.getStream({ key: job.storageKey });
+      const { stream } = await this.storage.getStream({
+        key: job.storageKey,
+        knownSize: stat.size,
+      });
       const sourceBytes = await readBoundedStream(stream, MAX_THUMBNAIL_SOURCE_BYTES);
 
       const webpBuffer = await sharp(sourceBytes, {
