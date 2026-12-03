@@ -13,6 +13,12 @@ import {
   SettingsIcon,
   StorageIcon,
 } from "../../../lib/icons";
+import { DroppableSidebarTarget } from "../browser/DriveDndPrimitives";
+import {
+  DROP_SIDEBAR_MY_FILES,
+  DROP_SIDEBAR_STARRED,
+  DROP_SIDEBAR_TRASH,
+} from "../browser/drive-dnd";
 import { DRIVE_DESTINATIONS, type DriveDestinationId } from "./drive-destinations";
 import type { StorageMeterState } from "./storage-meter";
 
@@ -85,6 +91,8 @@ export interface DriveSidebarProps {
   readonly isLoggingOut: boolean;
   readonly onOpenSettings: () => void;
   readonly onSignOut: () => void;
+  readonly isDndEnabled?: boolean | undefined;
+  readonly canDropOnMyFiles?: boolean | undefined;
 }
 
 export function DriveSidebar({
@@ -97,6 +105,8 @@ export function DriveSidebar({
   isLoggingOut,
   onOpenSettings,
   onSignOut,
+  isDndEnabled = false,
+  canDropOnMyFiles = false,
 }: DriveSidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(readStoredSidebarCollapsed);
   const [hasSidebarToggled, setHasSidebarToggled] = useState(false);
@@ -192,7 +202,7 @@ export function DriveSidebar({
         <VStack gap={2}>
           {DRIVE_DESTINATIONS.map((destination) => {
             const isSelected = destination.id === selectedId;
-            return (
+            const navItem = (
               <SideNavItem
                 key={destination.id}
                 label={destination.label}
@@ -201,6 +211,44 @@ export function DriveSidebar({
                 onClick={() => onSelectDestination(destination.id)}
               />
             );
+
+            if (destination.id === "my-files") {
+              return (
+                <DroppableSidebarTarget
+                  key={destination.id}
+                  dropId={DROP_SIDEBAR_MY_FILES}
+                  isDisabled={!isDndEnabled || !canDropOnMyFiles}
+                >
+                  {navItem}
+                </DroppableSidebarTarget>
+              );
+            }
+
+            if (destination.id === "starred") {
+              return (
+                <DroppableSidebarTarget
+                  key={destination.id}
+                  dropId={DROP_SIDEBAR_STARRED}
+                  isDisabled={!isDndEnabled || selectedId === "trash" || selectedId === "starred"}
+                >
+                  {navItem}
+                </DroppableSidebarTarget>
+              );
+            }
+
+            if (destination.id === "trash") {
+              return (
+                <DroppableSidebarTarget
+                  key={destination.id}
+                  dropId={DROP_SIDEBAR_TRASH}
+                  isDisabled={!isDndEnabled || selectedId === "trash"}
+                >
+                  {navItem}
+                </DroppableSidebarTarget>
+              );
+            }
+
+            return navItem;
           })}
         </VStack>
       </SideNavSection>

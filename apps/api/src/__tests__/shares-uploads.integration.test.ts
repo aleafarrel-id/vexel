@@ -201,12 +201,18 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
     const share = ShareEnvelopeSchema.parse(await createRes.json()).share;
     expect(share.requiresPassword).toBe(true);
     expect(share.permission).toBe("VIEWER");
+    expect(share.node?.name).toBe("ClientDeliverables");
+    expect(share.node?.type).toBe("FOLDER");
+    expect(share.node?.deletedAt).toBeNull();
 
-    // List shares returns Alice's share only
+    // List shares returns Alice's share only, enriched with target node metadata
     const listRes = await app.request(`${APP_ORIGIN}/api/shares`, {
       headers: { Cookie: aliceCookie },
     });
-    expect(ShareListEnvelopeSchema.parse(await listRes.json()).shares).toHaveLength(1);
+    const listedShares = ShareListEnvelopeSchema.parse(await listRes.json()).shares;
+    expect(listedShares).toHaveLength(1);
+    expect(listedShares[0]?.node?.id).toBe(sharedFolder.id);
+    expect(listedShares[0]?.node?.name).toBe("ClientDeliverables");
 
     // Public info without auth or Origin works and shows isUnlocked: false
     const infoLockedRes = await app.request(`${APP_ORIGIN}/api/s/${share.token}/info`);
@@ -310,6 +316,69 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
     });
     expect(aliceRevoke.status).toBe(200);
     expect((await app.request(`${APP_ORIGIN}/api/s/${share.token}/info`)).status).toBe(404);
+
+    // Hardening checks: single-file EDITOR rejected, past expiresAt rejected, and isShared reflects direct + inherited shares
+    const singleFileEditor = await app.request(`${APP_ORIGIN}/api/shares`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: aliceCookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ nodeId: doc.id, permission: "EDITOR" }),
+    });
+    expect(singleFileEditor.status).toBe(400);
+
+    const pastExpiry = await app.request(`${APP_ORIGIN}/api/shares`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: aliceCookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ nodeId: sharedFolder.id, permission: "VIEWER", expiresAt: 1000 }),
+    });
+    expect(pastExpiry.status).toBe(400);
+
+    // Before creating a share, root folder and child file both report isShared: false
+    const rootBefore = (await (
+      await app.request(`${APP_ORIGIN}/api/nodes`, { headers: { Cookie: aliceCookie } })
+    ).json()) as { items: Array<{ id: string; isShared: boolean }> };
+    expect(rootBefore.items.find((n) => n.id === sharedFolder.id)?.isShared).toBe(false);
+
+    // Create folder share -> folder AND nested child file both report isShared: true, and ?nodeId filters cleanly
+    const folderShare = ShareEnvelopeSchema.parse(
+      await (
+        await app.request(`${APP_ORIGIN}/api/shares`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Cookie: aliceCookie, Origin: APP_ORIGIN },
+          body: JSON.stringify({ nodeId: sharedFolder.id, permission: "VIEWER" }),
+        })
+      ).json(),
+    ).share;
+
+    const filteredShares = (await (
+      await app.request(`${APP_ORIGIN}/api/shares?nodeId=${sharedFolder.id}`, {
+        headers: { Cookie: aliceCookie },
+      })
+    ).json()) as { shares: Array<{ id: string }> };
+    expect(filteredShares.shares.map((s) => s.id)).toEqual([folderShare.id]);
+
+    const rootShared = (await (
+      await app.request(`${APP_ORIGIN}/api/nodes`, { headers: { Cookie: aliceCookie } })
+    ).json()) as { items: Array<{ id: string; isShared: boolean }> };
+    expect(rootShared.items.find((n) => n.id === sharedFolder.id)?.isShared).toBe(true);
+
+    const childrenShared = (await (
+      await app.request(`${APP_ORIGIN}/api/nodes?parentId=${sharedFolder.id}`, {
+        headers: { Cookie: aliceCookie },
+      })
+    ).json()) as { items: Array<{ id: string; isShared: boolean }> };
+    expect(childrenShared.items.find((n) => n.id === doc.id)?.isShared).toBe(true);
+
+    // Revoking the folder share reverts isShared back to false
+    await app.request(`${APP_ORIGIN}/api/shares/${folderShare.id}`, {
+      method: "DELETE",
+      headers: { Cookie: aliceCookie, Origin: APP_ORIGIN },
+    });
+    const childrenAfterRevoke = (await (
+      await app.request(`${APP_ORIGIN}/api/nodes?parentId=${sharedFolder.id}`, {
+        headers: { Cookie: aliceCookie },
+      })
+    ).json()) as { items: Array<{ id: string; isShared: boolean }> };
+    expect(childrenAfterRevoke.items.find((n) => n.id === doc.id)?.isShared).toBe(false);
   });
 
   it("blocks ShareScope IDOR escape, root immutability, SVG XSS, allowDownload=false bypass, and maxDownloads overflow", async () => {

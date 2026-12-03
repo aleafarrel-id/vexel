@@ -123,13 +123,15 @@ function SlidingToastContent({
       onPointerUp={finishDrag}
       onPointerCancel={finishDrag}
     >
-      <HStack vAlign="center" gap={3} width="100%">
-        <Icon
-          icon={type === "error" ? ErrorCircleIcon : CheckCircleIcon}
-          size="md"
-          color={type === "error" ? "error" : "accent"}
-        />
-        <VStack gap={0.5} width="100%">
+      <HStack data-vexel-toast-body="" vAlign="center" gap={3}>
+        <VStack data-vexel-toast-icon="" gap={0} vAlign="center" hAlign="center">
+          <Icon
+            icon={type === "error" ? ErrorCircleIcon : CheckCircleIcon}
+            size="md"
+            color={type === "error" ? "error" : "accent"}
+          />
+        </VStack>
+        <VStack data-vexel-toast-text="" gap={0.5}>
           <Text type="label" color="primary" weight="semibold">
             {title}
           </Text>
@@ -141,14 +143,16 @@ function SlidingToastContent({
         </VStack>
       </HStack>
 
-      <Button
-        variant="ghost"
-        size="sm"
-        isIconOnly
-        label="Dismiss notification"
-        icon={<Icon icon={CloseIcon} size="sm" color="secondary" />}
-        onClick={toast.dismiss}
-      />
+      <VStack data-vexel-toast-close="" gap={0}>
+        <Button
+          variant="ghost"
+          size="sm"
+          isIconOnly
+          label="Dismiss notification"
+          icon={<Icon icon={CloseIcon} size="sm" color="secondary" />}
+          onClick={toast.dismiss}
+        />
+      </VStack>
     </HStack>
   );
 }

@@ -1,0 +1,208 @@
+/* ==========================================================================
+   Workspace Settings Dialog (Two-Pane Astryx Shell, Container-Query Rows)
+   ========================================================================== */
+dialog:has([data-vexel-settings-shell]) {
+  width: min(1060px, calc(100vw - 2rem)) !important;
+  max-width: min(1060px, calc(100vw - 2rem)) !important;
+}
+
+[data-vexel-settings-shell] {
+  height: min(760px, calc(100dvh - 2rem));
+  width: 100%;
+  overflow: hidden;
+}
+
+[data-vexel-settings-nav] {
+  flex-shrink: 0;
+  width: 15.5rem;
+  height: 100%;
+  border-inline-end: 1px solid var(--color-border);
+  background-color: color-mix(in srgb, var(--color-background-card) 55%, transparent);
+}
+
+[data-vexel-settings-nav-section] {
+  padding-block: var(--spacing-1-5);
+}
+
+[data-vexel-settings-pane] {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  container-type: inline-size;
+  container-name: settings-panel;
+  position: relative;
+}
+
+[data-vexel-settings-close-anchor] {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  height: 0;
+  margin-block-end: calc(-1 * var(--spacing-5));
+  overflow: visible;
+  width: 100%;
+  pointer-events: none;
+}
+
+[data-vexel-settings-close-backing] {
+  pointer-events: auto;
+  display: flex;
+  background-color: var(--color-background-surface);
+  border-radius: var(--radius-element);
+}
+
+[data-vexel-settings-heading-spacer] {
+  padding-inline-end: var(--spacing-10);
+}
+
+[data-vexel-settings-row-line] {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-3);
+  width: 100%;
+}
+
+[data-vexel-settings-row-text] {
+  flex: 1;
+  min-width: 0;
+  max-width: 28rem;
+}
+
+[data-vexel-settings-row-control] {
+  flex-shrink: 0;
+}
+
+@container settings-panel (max-width: 480px) {
+  [data-vexel-settings-row-line] {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--spacing-2);
+  }
+
+  [data-vexel-settings-row-text] {
+    max-width: none;
+  }
+}
+
+/* Theme Preview Swatch inside Appearance Panel */
+[data-vexel-theme-swatch-clip] {
+  overflow: hidden;
+  border-radius: var(--radius-inner);
+  pointer-events: none;
+  user-select: none;
+}
+
+[data-vexel-theme-swatch-muted] {
+  background-color: var(--color-background-body);
+}
+
+[data-vexel-theme-swatch-surface] {
+  background-color: var(--color-background-card);
+  border-radius: var(--radius-inner);
+}
+
+[data-vexel-theme-swatch-bar] {
+  height: 4px;
+  width: 52%;
+  border-radius: var(--radius-full);
+  background-color: var(--color-border-emphasized, var(--color-border));
+}
+
+[data-vexel-theme-swatch-bar="wide"] {
+  width: 72%;
+  background-color: var(--color-accent);
+}
+
+/* Narrow-viewport horizontal tab strip */
+[data-vexel-settings-mobile-tabs] {
+  overflow-x: auto;
+  overflow-y: hidden;
+  flex-shrink: 0;
+  scrollbar-width: none;
+}
+
+[data-vexel-settings-mobile-tabs]::-webkit-scrollbar {
+  display: none;
+}
+
+/* Admin inline panels & copyable token boxes */
+[data-vexel-settings-flex-input] {
+  flex: 1;
+  min-width: 0;
+}
+
+[data-vexel-settings-user-expand] {
+  border-top: 1px solid var(--color-border);
+  background-color: color-mix(in srgb, var(--color-background-surface) 65%, transparent);
+}
+
+/* Overview Time-Series Activity Chart */
+[data-vexel-activity-chart] svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+  touch-action: pan-y;
+}
+
+[data-vexel-chart-gridline] {
+  stroke: var(--color-border);
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+
+[data-vexel-chart-axis] {
+  fill: var(--color-text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+
+[data-vexel-chart-line] {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+[data-vexel-chart-guide] {
+  stroke: var(--color-border-emphasized, var(--color-border));
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+
+[data-vexel-chart-dot-halo] {
+  fill: var(--color-background-card);
+}
+
+[data-vexel-chart-dot] {
+  fill: var(--color-accent);
+}
+
+/* Read-only Keyboard Shortcuts keycaps */
+[data-vexel-kbd] {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.625rem;
+  height: 1.625rem;
+  padding-inline: var(--spacing-1-5);
+  border-radius: var(--radius-inner);
+  border: 1px solid var(--color-border-emphasized, var(--color-border));
+  background-color: var(--color-background-surface);
+  color: var(--color-text-primary);
+  font-family: inherit;
+  font-size: var(--font-size-xs, 0.75rem);
+  font-weight: var(--font-weight-medium, 500);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 -1px 0 var(--color-border);
+  white-space: nowrap;
+  user-select: none;
+}

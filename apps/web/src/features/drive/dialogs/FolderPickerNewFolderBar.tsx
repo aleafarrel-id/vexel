@@ -1,11 +1,10 @@
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
-import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import type { NodeDto } from "@vexel/shared";
 import { useState } from "react";
-import { FolderSolidIcon } from "../../../lib/icons";
+import { FolderGlyph } from "../../../components/FolderGlyph";
 import { useCreateFolder } from "../../../lib/queries/nodes.queries";
 import { useAppToast } from "../../../lib/toast";
 
@@ -54,7 +53,7 @@ export function FolderPickerNewFolderBar({
     <Card data-vexel-picker-new-folder="" variant="default" padding={3} width="100%">
       <HStack vAlign="start" gap={2} width="100%">
         <VStack paddingBlockStart={1.5}>
-          <Icon icon={FolderSolidIcon} color="yellow" size="md" />
+          <FolderGlyph size="md" />
         </VStack>
         <VStack data-vexel-picker-new-folder-input="" gap={0}>
           <TextInput

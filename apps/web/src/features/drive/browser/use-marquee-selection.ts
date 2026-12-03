@@ -18,7 +18,7 @@ interface CachedRowBounds {
 
 const DRAG_THRESHOLD_PX = 6;
 const IGNORE_START_SELECTOR =
-  'button, a, input, textarea, label, [role="checkbox"], [role="separator"], [data-resize-handle], [data-vexel-selection-bar], [data-vexel-view-bar], [data-vexel-upload-tray], [data-vexel-node-open]';
+  'button, a, input, textarea, label, [role="checkbox"], [role="separator"], [data-resize-handle], [data-vexel-selection-bar], [data-vexel-view-bar], [data-vexel-upload-tray], [data-vexel-node-open], [data-vexel-draggable="true"]';
 
 function setsEqual(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
   if (a.size !== b.size) return false;

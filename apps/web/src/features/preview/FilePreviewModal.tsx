@@ -9,7 +9,7 @@ import { type NodeDto, formatBytes } from "@vexel/shared";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { FileTypeIcon } from "../../components/FileTypeIcon";
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, DownloadIcon } from "../../lib/icons";
-import { getNodeDownloadUrl } from "../../lib/queries/nodes.queries";
+import { useNodeMediaSource } from "../../lib/media-source";
 import { formatNodeDate } from "../drive/layout/drive-destinations";
 import { PreviewLoadingBar } from "./PreviewLoadingBar";
 import { ImagePreview } from "./image/ImagePreview";
@@ -52,6 +52,7 @@ export function FilePreviewModal({
   onSelectNode,
   onClose,
 }: FilePreviewModalProps) {
+  const mediaSource = useNodeMediaSource();
   const [latchedNode, setLatchedNode] = useState<NodeDto | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
 
@@ -180,13 +181,15 @@ export function FilePreviewModal({
                 </HStack>
               )}
 
-              <Button
-                variant="secondary"
-                size="sm"
-                label="Download"
-                icon={<Icon icon={DownloadIcon} size="sm" />}
-                href={getNodeDownloadUrl(activeNode.id)}
-              />
+              {mediaSource.allowDownload && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  label="Download"
+                  icon={<Icon icon={DownloadIcon} size="sm" />}
+                  href={mediaSource.getDownloadUrl(activeNode.id)}
+                />
+              )}
               <Button
                 variant="ghost"
                 size="sm"
@@ -261,12 +264,14 @@ export function FilePreviewModal({
                         Preview isn&apos;t available for this file type.
                       </Text>
                     </VStack>
-                    <Button
-                      variant="primary"
-                      label="Download"
-                      icon={<Icon icon={DownloadIcon} size="sm" />}
-                      href={getNodeDownloadUrl(activeNode.id)}
-                    />
+                    {mediaSource.allowDownload && (
+                      <Button
+                        variant="primary"
+                        label="Download"
+                        icon={<Icon icon={DownloadIcon} size="sm" />}
+                        href={mediaSource.getDownloadUrl(activeNode.id)}
+                      />
+                    )}
                   </VStack>
                 </Card>
               </Center>

@@ -13,4 +13,5 @@
 @import "./features/drive-browser.css";
 @import "./features/file-preview.css";
 @import "./features/upload-queue.css";
+@import "./features/settings-dialog.css";
 @import "./feedback.css";

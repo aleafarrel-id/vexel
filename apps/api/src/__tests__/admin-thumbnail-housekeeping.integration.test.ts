@@ -14,6 +14,7 @@ import {
   ResetLinkResponseDtoSchema,
   ShareDtoSchema,
   SystemStatusSchema,
+  SystemStorageStatusSchema,
   UploadSessionDtoSchema,
   UploadedPartDtoSchema,
 } from "@vexel/shared";
@@ -154,16 +155,21 @@ describe("Admin Console, Bounded Sharp ThumbnailService & HousekeepingJob Integr
         })
       ).json(),
     );
-    expect(overview).toEqual({
+    expect(overview).toMatchObject({
       totalUsers: 2,
       activeUsers: 2,
       totalFiles: 0,
       totalFolders: 0,
       totalStorageUsed: 0,
+      storagePlanBytes: -1,
       dbDriver: "sqlite",
       storageDriver: "local",
       thumbnailQueueDepth: 0,
     });
+    expect(overview.activity).toHaveLength(30);
+    expect(
+      overview.activity.every((point) => point.filesAdded === 0 && point.bytesAdded === 0),
+    ).toBe(true);
 
     // Users list never leaks passwordHash and supports search
     const rawUsersJson = await (
@@ -263,12 +269,62 @@ describe("Admin Console, Bounded Sharp ThumbnailService & HousekeepingJob Integr
         registrationMode: "INVITE_ONLY",
         defaultQuotaBytes: 2_000_000,
         maxFileSizeBytes: 1_000_000,
+        storagePlanBytes: 10_737_418_240,
       }),
     });
     expect(patchSettings.status).toBe(200);
     const savedSettings = AdminSettingsEnvelopeSchema.parse(await patchSettings.json()).settings;
     expect(savedSettings.instanceName).toBe("Acme Vault");
     expect(savedSettings.registrationMode).toBe("INVITE_ONLY");
+    expect(savedSettings.storagePlanBytes).toBe(10_737_418_240);
+    expect(savedSettings.storageDriver).toBe("local");
+
+    const updatedOverview = AdminOverviewDtoSchema.parse(
+      await (
+        await app.request(`${APP_ORIGIN}/api/admin/overview`, {
+          headers: { Cookie: adminCookie },
+        })
+      ).json(),
+    );
+    expect(updatedOverview.storagePlanBytes).toBe(10_737_418_240);
+
+    // Local disk with an explicit workspace storage limit returns planCapacityBytes and enforces it on uploads
+    const localStorageWithCap = SystemStorageStatusSchema.parse(
+      await (
+        await app.request(`${APP_ORIGIN}/api/system/storage`, {
+          headers: { Cookie: adminCookie },
+        })
+      ).json(),
+    );
+    expect(localStorageWithCap.driver).toBe("local");
+    expect(localStorageWithCap.planCapacityBytes).toBe(10_737_418_240);
+    expect(localStorageWithCap.workspaceStorageUsed).toBe(0);
+
+    // Tightening the workspace limit below a file's size blocks uploads with 413 QUOTA_EXCEEDED
+    await app.request(`${APP_ORIGIN}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ storagePlanBytes: 64 }),
+    });
+    const overCapInit = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        parentId: null,
+        fileName: "too-big-for-workspace-cap.txt",
+        mimeType: "text/plain",
+        totalSize: 128,
+      }),
+    });
+    expect(overCapInit.status).toBe(413);
+    expect(ErrorEnvelopeSchema.parse(await overCapInit.json()).error.code).toBe("QUOTA_EXCEEDED");
+
+    // Reset workspace limit back to Auto (-1)
+    await app.request(`${APP_ORIGIN}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Cookie: adminCookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({ storagePlanBytes: -1 }),
+    });
 
     const systemStatus = SystemStatusSchema.parse(
       await (await app.request(`${APP_ORIGIN}/api/system/status`)).json(),

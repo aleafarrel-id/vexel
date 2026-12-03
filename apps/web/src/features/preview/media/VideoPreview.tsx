@@ -23,7 +23,7 @@ import {
   VolumeIcon,
   VolumeMuteIcon,
 } from "../../../lib/icons";
-import { getNodeContentUrl, getNodeDownloadUrl } from "../../../lib/queries/nodes.queries";
+import { useNodeMediaSource } from "../../../lib/media-source";
 import { formatMediaTime } from "./media-time";
 
 const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
@@ -38,6 +38,7 @@ const CONTROLS_IDLE_MS = 2800;
  * - Safe EOF seek clamping and automatic same-origin `?proxy=1` fallback on error.
  */
 export function VideoPreview({ node }: { readonly node: NodeDto }) {
+  const mediaSource = useNodeMediaSource();
   const stageRef = useRef<HTMLElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
@@ -60,8 +61,8 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
   const [useProxyStream, setUseProxyStream] = useState(false);
   const [hasError, setHasError] = useState(false);
 
-  const streamUrl = getNodeContentUrl(node.id);
-  const proxyUrl = getNodeContentUrl(node.id, { proxy: true });
+  const streamUrl = mediaSource.getContentUrl(node.id);
+  const proxyUrl = mediaSource.getContentUrl(node.id, { proxy: true });
   const activeVideoSrc = useProxyStream ? proxyUrl : streamUrl;
 
   const isPiPSupported =
@@ -319,12 +320,14 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
                   setHasError(false);
                 }}
               />
-              <Button
-                variant="primary"
-                label="Download"
-                icon={<Icon icon={DownloadIcon} size="sm" />}
-                href={getNodeDownloadUrl(node.id)}
-              />
+              {mediaSource.allowDownload && (
+                <Button
+                  variant="primary"
+                  label="Download"
+                  icon={<Icon icon={DownloadIcon} size="sm" />}
+                  href={mediaSource.getDownloadUrl(node.id)}
+                />
+              )}
             </HStack>
           }
         />

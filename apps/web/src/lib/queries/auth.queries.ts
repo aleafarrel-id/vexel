@@ -1,10 +1,12 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
+  ChangePasswordRequest,
   LoginRequest,
   PublicUser,
   RegisterRequest,
   ResetPasswordRequest,
   SetupRequest,
+  UpdateProfileRequest,
 } from "@vexel/shared";
 import { resetAllUploadTasks } from "../../features/drive/uploads/upload-engine";
 import { clearVideoThumbnailCache } from "../../features/preview/media/video-thumbnail";
@@ -146,6 +148,37 @@ export function useResetPassword() {
       const res = await apiClient.api.auth["reset-password"].$post({ json: payload });
       if (!res.ok) {
         throw await parseApiError(res, "That reset link is invalid or has expired.");
+      }
+    },
+  });
+}
+
+export function useUpdateProfile() {
+  const queryClient = useQueryClient();
+  const setUser = useAuthStore((s) => s.setUser);
+
+  return useMutation({
+    mutationFn: async (payload: UpdateProfileRequest): Promise<PublicUser> => {
+      const res = await apiClient.api.auth.profile.$patch({ json: payload });
+      if (!res.ok) {
+        throw await parseApiError(res, "Unable to update your profile.");
+      }
+      const data = (await res.json()) as AuthUserResponse;
+      return data.user;
+    },
+    onSuccess: (user) => {
+      setUser(user);
+      queryClient.setQueryData<PublicUser | null>(authKeys.me(), user);
+    },
+  });
+}
+
+export function useChangePassword() {
+  return useMutation({
+    mutationFn: async (payload: ChangePasswordRequest): Promise<void> => {
+      const res = await apiClient.api.auth["change-password"].$post({ json: payload });
+      if (!res.ok) {
+        throw await parseApiError(res, "Unable to update your password.");
       }
     },
   });

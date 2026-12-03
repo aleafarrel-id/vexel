@@ -4,6 +4,7 @@ import type {
   CreateShareRequest,
   NodeDto,
   ShareDto,
+  ShareNodeSummaryDto,
   SharePublicInfoDto,
   UpdateShareRequest,
 } from "@vexel/shared";
@@ -118,7 +119,20 @@ export function assertNodeWithinShareScope(params: {
 // DTO mapper
 // ---------------------------------------------------------------------------
 
-export function toShareDto(row: ShareRow): ShareDto {
+function toShareNodeSummaryDto(node: NodeRow): ShareNodeSummaryDto {
+  return {
+    id: node.id,
+    parentId: node.parentId,
+    name: node.name,
+    type: node.type,
+    size: node.size,
+    mimeType: node.mimeType,
+    thumbnailStatus: node.thumbnailStatus,
+    deletedAt: node.deletedAt,
+  };
+}
+
+export function toShareDto(row: ShareRow, node?: NodeRow | null): ShareDto {
   return {
     id: row.id,
     token: row.token,
@@ -130,6 +144,7 @@ export function toShareDto(row: ShareRow): ShareDto {
     downloadCount: row.downloadCount,
     maxDownloads: row.maxDownloads,
     createdAt: row.createdAt,
+    ...(node ? { node: toShareNodeSummaryDto(node) } : {}),
   };
 }
 
@@ -158,15 +173,31 @@ export class ShareService {
 
   // ---- Owner endpoints ------------------------------------------------
 
-  async listShares(userId: string): Promise<ShareDto[]> {
-    const rows = await this.repos.shares.listByCreatedBy(userId);
-    return rows.map(toShareDto);
+  async listShares(userId: string, nodeId?: string): Promise<ShareDto[]> {
+    const rows = nodeId
+      ? await this.repos.shares.listByNodeId(nodeId, userId)
+      : await this.repos.shares.listByCreatedBy(userId);
+    if (rows.length === 0) return [];
+
+    const uniqueNodeIds = [...new Set(rows.map((row) => row.nodeId))];
+    const targetNodes = await this.repos.nodes.findManyByIdsForOwner(userId, uniqueNodeIds);
+    const nodesById = new Map(targetNodes.map((n) => [n.id, n]));
+
+    return rows.map((row) => toShareDto(row, nodesById.get(row.nodeId)));
   }
 
   async createShare(userId: string, input: CreateShareRequest): Promise<ShareDto> {
     const node = await this.repos.nodes.findByIdForOwner(userId, input.nodeId);
     if (!node || node.deletedAt !== null) {
       throw new AppError("NODE_NOT_FOUND", 404, "Item not found or has been deleted.");
+    }
+
+    if (node.type === "FILE" && input.permission === "EDITOR") {
+      throw new AppError("VALIDATION_ERROR", 400, "Edit permission is only supported for folders.");
+    }
+
+    if (input.expiresAt !== undefined && input.expiresAt <= Date.now()) {
+      throw new AppError("VALIDATION_ERROR", 400, "Expiration time must be in the future.");
     }
 
     let passwordHash: string | null = null;
@@ -187,10 +218,32 @@ export class ShareService {
       allowDownload: input.allowDownload,
       maxDownloads: input.maxDownloads ?? null,
     });
-    return toShareDto(row);
+    return toShareDto(row, node);
   }
 
   async updateShare(shareId: string, userId: string, input: UpdateShareRequest): Promise<ShareDto> {
+    const existing = await this.repos.shares.findById(shareId);
+    if (!existing || existing.createdBy !== userId) {
+      throw new AppError("SHARE_NOT_FOUND", 404, "Share link not found.");
+    }
+
+    const targetNode = await this.repos.nodes.findByIdForOwner(userId, existing.nodeId);
+    if (!targetNode || targetNode.deletedAt !== null) {
+      throw new AppError("NODE_NOT_FOUND", 404, "The shared item is no longer available.");
+    }
+
+    if (targetNode.type === "FILE" && input.permission === "EDITOR") {
+      throw new AppError("VALIDATION_ERROR", 400, "Edit permission is only supported for folders.");
+    }
+
+    if (
+      input.expiresAt !== undefined &&
+      input.expiresAt !== null &&
+      input.expiresAt <= Date.now()
+    ) {
+      throw new AppError("VALIDATION_ERROR", 400, "Expiration time must be in the future.");
+    }
+
     let passwordHash: string | null | undefined = undefined;
     if ("password" in input) {
       if (input.password === null) {
@@ -214,7 +267,7 @@ export class ShareService {
     if (!row) {
       throw new AppError("SHARE_NOT_FOUND", 404, "Share link not found.");
     }
-    return toShareDto(row);
+    return toShareDto(row, targetNode);
   }
 
   async revokeShare(shareId: string, userId: string): Promise<void> {
@@ -381,7 +434,10 @@ export class ShareService {
           "The requested item is outside the shared scope.",
         );
       }
-      return { items: [toNodeDto(ctx.rootNode)], breadcrumbs: [rootBreadcrumb] };
+      return {
+        items: [toNodeDto(ctx.rootNode, { isShared: true })],
+        breadcrumbs: [rootBreadcrumb],
+      };
     }
 
     const resolvedParentId = parentId ?? ctx.rootNode.id;
@@ -414,7 +470,7 @@ export class ShareService {
       ctx.rootNode.ownerId,
       resolvedParentId,
     );
-    return { items: items.map(toNodeDto), breadcrumbs };
+    return { items: items.map((row) => toNodeDto(row, { isShared: true })), breadcrumbs };
   }
 
   async createShareArchiveZipStream(

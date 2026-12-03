@@ -8,6 +8,7 @@ export const vexelBlueTheme = defineTheme({
   extends: vexelBlueSettings,
   name: 'vexel-blue',
   localTokens: {
+    '--vexel-folder-yellow': '#e2b623',
     '--vexel-file-badge-text': 'var(--color-on-dark)',
     '--vexel-file-badge-blue': '#2563EB',
     '--vexel-file-badge-green': '#16A34A',

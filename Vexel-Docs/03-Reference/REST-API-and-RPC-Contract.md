@@ -4,7 +4,7 @@ description: Complete endpoint specification, request/response contracts, error 
 type: reference
 quadrant: reference
 status: active
-updated: 2026-11-28
+updated: 2026-12-03
 tags:
   - vexel/reference
   - vexel/api
@@ -49,7 +49,7 @@ All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404
 | :--- | :--- | :--- |
 | `GET /api/health` | Public | Container liveness check: `{ status: "ok", db: "ok", storage: "local" \| "s3" }` |
 | `GET /api/system/status` | Public | Boot metadata: `{ needsSetup, instanceName, registrationMode, maxUploadSizeBytes }` |
-| `GET /api/system/storage` | `requireAuth` | Storage driver and optional local volume capacity: `{ driver: "local" \| "s3", disk: { totalBytes, availableBytes, freeBytes, usedBytes } \| null }`. `disk` is populated via `statfs` only on local storage for `ADMIN` or unlimited-quota (`storageQuota = -1`) accounts; otherwise `null`. |
+| `GET /api/system/storage` | `requireAuth` | Storage driver, auto-detected local volume capacity, and optional workspace storage cap: `{ driver: "local" \| "s3", disk: { totalBytes, availableBytes, freeBytes, usedBytes } \| null, planCapacityBytes: number \| null, workspaceStorageUsed: number \| null }`. `disk` is populated automatically via `statfs` on local storage, and `planCapacityBytes`/`workspaceStorageUsed` are populated on **both** local disk and S3/R2 whenever an admin configures `storage_plan_bytes > 0`, exclusively for `ADMIN` or unlimited-quota (`storageQuota = -1`) accounts; otherwise `null`. |
 | `POST /api/setup` | Public (Once) | Creates the initial `ADMIN` account (`storageQuota = -1`), sets `setup_completed = true`, and issues session cookie in a single DB transaction. Permanently returns `403 SETUP_ALREADY_COMPLETED` once `COUNT(users) > 0`. |
 
 ---
@@ -72,8 +72,8 @@ All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404
 
 | Method & Path | Description |
 | :--- | :--- |
-| `GET /api/nodes` | Lists nodes scoped to `owner_id = user.id`. Query: `parentId?`, `sortBy` (`name`\|`size`\|`updatedAt`), `sortDir` (`asc`\|`desc`), `starred?`, `trashed?`, `cursor?`, `limit` (default `100`, max `250`). Folders sort before files. Returns `{ items, breadcrumbs, nextCursor }`. |
-| `GET /api/nodes/search` | Searches active (non-trashed) nodes owned by user. Query: `q`, `type?` (`FILE`\|`FOLDER`), `limit`. |
+| `GET /api/nodes` | Lists nodes scoped to `owner_id = user.id`. Query: `parentId?`, `sortBy` (`name`\|`size`\|`updatedAt`), `sortDir` (`asc`\|`desc`), `starred?`, `trashed?`, `cursor?`, `limit` (default `100`, max `250`). Folders sort before files. Each `NodeDto` includes `isShared` (resolved via a single batched query across active direct and inherited folder shares; always `false` in Trash). Returns `{ items, breadcrumbs, nextCursor }`. |
+| `GET /api/nodes/search` | Searches active (non-trashed) nodes owned by user. Query: `q`, `type?` (`FILE`\|`FOLDER`), `limit`. Each `NodeDto` includes `isShared`. |
 | `POST /api/nodes/folder` | Creates folder `{ parentId: string \| null, name: string }`. |
 | `PATCH /api/nodes/:id/rename` | Renames file or folder `{ name: string }`. |
 | `PATCH /api/nodes/move` | Moves one or more nodes `{ nodeIds: string[], targetParentId: string \| null }` with circular-ancestry protection and transactional `path` rewrite. |
@@ -110,9 +110,9 @@ Accessible via either `requireAuth` (`vexel_session` cookie) OR `requireShareAcc
 ## 6. Share Management (`/api/shares` - `requireAuth`) & Public Access (`/api/s/:token`) - *Implemented*
 
 ### Owner Endpoints (`/api/shares`)
-- `GET /api/shares` - Lists shares created by current user (`{ shares }`).
-- `POST /api/shares` - Creates share `{ nodeId, permission, password?, expiresAt?, allowDownload?, maxDownloads? }` (`{ share }`, `201`).
-- `PATCH /api/shares/:id` - Updates share permissions, password (immediately invalidating prior unlock cookies), expiry, or download cap (`{ share }`).
+- `GET /api/shares` - Lists shares created by current user (`{ shares }`), each enriched with a target `node` summary (`id`, `parentId`, `name`, `type`, `size`, `mimeType`, `thumbnailStatus`, `deletedAt`) resolved via a single batched query (zero N+1 queries). Supports optional `?nodeId=<uuid>` filter to retrieve links targeting a specific file or folder.
+- `POST /api/shares` - Creates share `{ nodeId, permission, password?, expiresAt?, allowDownload?, maxDownloads? }` (`{ share }`, `201`, including target `node` summary). Rejects `EDITOR` permission on single `FILE` nodes and past `expiresAt <= Date.now()` timestamps (`400 VALIDATION_ERROR`).
+- `PATCH /api/shares/:id` - Updates share permissions, password (immediately invalidating prior unlock cookies), expiry, or download cap (`{ share }`, including target `node` summary). Enforces active target node check, folder-only `EDITOR` guard, and future `expiresAt` validation (`400 VALIDATION_ERROR`).
 - `DELETE /api/shares/:id` - Immediately revokes share link (`{ success: true }`).
 
 ### Public Capability Endpoints (`/api/s/:token`)
@@ -130,9 +130,9 @@ Accessible via either `requireAuth` (`vexel_session` cookie) OR `requireShareAcc
 
 ## 7. Admin Console (`/api/admin` - `requireAuth` + `requireAdmin`) - *Implemented*
 
-- `GET /api/admin/overview` - Instance metrics (`totalUsers`, `activeUsers`, `totalFiles`, `totalFolders`, `totalStorageUsed`, `dbDriver`, `storageDriver`, `thumbnailQueueDepth`).
+- `GET /api/admin/overview` - Instance metrics (`totalUsers`, `activeUsers`, `totalFiles`, `totalFolders`, `totalStorageUsed`, `storagePlanBytes`, `dbDriver`, `storageDriver`, `thumbnailQueueDepth`, plus a continuous 30-day UTC `activity: [{ date, filesAdded, bytesAdded }]` upload/write time-series).
 - `GET /api/admin/users` - Paginated & searchable user list (`?q=&limit=&offset=`, returning `{ users, total }`, never exposing `passwordHash`).
 - `PATCH /api/admin/users/:id` - Manage user `role`, `storageQuota` (`-1` = unlimited), and `isActive`. Blocks self-demotion/self-suspension and last-active-admin lockout (`400 VALIDATION_ERROR`); suspending a user atomically revokes all active sessions.
 - `POST /api/admin/users/:id/reset-link` - Generates one-time password reset URL (`<baseUrl>/reset-password?token=...`, valid 1 hour, SHA-256 hashed in `invites`).
-- `GET /api/admin/settings` & `PATCH /api/admin/settings` - Read/configure `instanceName`, `registrationMode`, `defaultQuotaBytes`, and `maxFileSizeBytes` (`setupCompleted` is immutable via this route).
+- `GET /api/admin/settings` & `PATCH /api/admin/settings` - Read/configure `instanceName`, `registrationMode`, `defaultQuotaBytes`, `maxFileSizeBytes`, and `storagePlanBytes` (`-1` = Auto full host disk on local / Unlimited on S3; when `> 0`, overrides the sidebar/overview capacity bar and is enforced with `413 QUOTA_EXCEEDED` on uploads & copies), along with read-only `storageDriver` (`"local" | "s3"`). (`setupCompleted` is immutable via this route).
 - `GET /api/admin/invites`, `POST /api/admin/invites`, `DELETE /api/admin/invites/:id` - List active registration invites (never returning `tokenHash`), mint CSPRNG invite URLs (`<baseUrl>/register?invite=...`), and revoke invites.

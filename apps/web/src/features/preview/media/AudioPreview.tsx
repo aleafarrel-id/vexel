@@ -21,13 +21,14 @@ import {
   VolumeIcon,
   VolumeMuteIcon,
 } from "../../../lib/icons";
-import { getNodeContentUrl, getNodeDownloadUrl } from "../../../lib/queries/nodes.queries";
+import { useNodeMediaSource } from "../../../lib/media-source";
 import { type AudioTrackMetadata, extractAudioMetadata, formatAudioTime } from "./audio-metadata";
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 const SKIP_SECONDS = 10;
 
 export function AudioPreview({ node }: { readonly node: NodeDto }) {
+  const mediaSource = useNodeMediaSource();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [metadata, setMetadata] = useState<AudioTrackMetadata>({
     title: null,
@@ -48,8 +49,8 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
   const pendingRecoveryRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
   const lastTargetTimeRef = useRef(0);
 
-  const streamUrl = getNodeContentUrl(node.id);
-  const proxyUrl = getNodeContentUrl(node.id, { proxy: true });
+  const streamUrl = mediaSource.getContentUrl(node.id);
+  const proxyUrl = mediaSource.getContentUrl(node.id, { proxy: true });
   const activeAudioSrc = useProxyStream ? proxyUrl : streamUrl;
 
   // Probe leading 2 MiB via Range to extract embedded album art & track tags.
@@ -212,12 +213,14 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
                   setHasError(false);
                 }}
               />
-              <Button
-                variant="primary"
-                label="Download"
-                icon={<Icon icon={DownloadIcon} size="sm" />}
-                href={getNodeDownloadUrl(node.id)}
-              />
+              {mediaSource.allowDownload && (
+                <Button
+                  variant="primary"
+                  label="Download"
+                  icon={<Icon icon={DownloadIcon} size="sm" />}
+                  href={mediaSource.getDownloadUrl(node.id)}
+                />
+              )}
             </HStack>
           }
         />

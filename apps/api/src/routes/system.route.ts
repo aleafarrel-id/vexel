@@ -90,13 +90,27 @@ export function createSystemRoutes(deps: SystemRouteDeps) {
     })
     .get("/system/storage", requireAuth, async (c) => {
       const user = c.get("user");
-      // Only expose host volume capacity to admins or accounts with unlimited quota.
-      const canInspectHostDisk = user.role === "ADMIN" || user.storageQuota < 0;
-      const disk = canInspectHostDisk ? await deps.storage.getDiskSpace() : null;
+      // Only expose host volume or cloud plan capacity to admins or accounts with unlimited quota.
+      const canInspectCapacity = user.role === "ADMIN" || user.storageQuota < 0;
+      const disk = canInspectCapacity ? await deps.storage.getDiskSpace() : null;
+
+      let planCapacityBytes: number | null = null;
+      let workspaceStorageUsed: number | null = null;
+      if (canInspectCapacity) {
+        const configuredPlan = await deps.db.repos.settings.get("storage_plan_bytes");
+        if (configuredPlan > 0) {
+          planCapacityBytes = configuredPlan;
+          const stats = await deps.db.repos.users.getAdminStats();
+          workspaceStorageUsed = stats.totalStorageUsed;
+        }
+      }
+
       return c.json(
         {
           driver: deps.storage.driverName,
           disk,
+          planCapacityBytes,
+          workspaceStorageUsed,
         },
         200,
       );

@@ -4,6 +4,7 @@
  */
 export {
   BiArrowBack as ArrowBackIcon,
+  BiBarChartAlt2 as ChartIcon,
   BiCheckCircle as CheckCircleIcon,
   BiChevronDown as ChevronDownIcon,
   BiChevronLeft as ChevronLeftIcon,
@@ -23,6 +24,7 @@ export {
   BiFolderPlus as FolderPlusIcon,
   BiFullscreen as FullscreenIcon,
   BiGridAlt as TilesIcon,
+  BiGroup as PeopleIcon,
   BiHdd as StorageIcon,
   BiKey as KeyIcon,
   BiLink as LinkBoldIcon,
@@ -32,6 +34,7 @@ export {
   BiLogOut as LogOutIcon,
   BiMoon as MoonIcon,
   BiMusic as MusicIcon,
+  BiPalette as PaletteIcon,
   BiPause as PauseIcon,
   BiPencil as RenameIcon,
   BiPlay as PlayIcon,
@@ -40,6 +43,7 @@ export {
   BiRewind as RewindIcon,
   BiScan as FitPageIcon,
   BiSearch as SearchIcon,
+  BiShareAlt as ShareIcon,
   BiShieldQuarter as ShieldIcon,
   BiSolidFolder as FolderSolidIcon,
   BiSolidStar as StarSolidIcon,
@@ -50,6 +54,7 @@ export {
   BiUndo as RestoreIcon,
   BiUpload as UploadIcon,
   BiUser as UserIcon,
+  BiUserPlus as UserPlusIcon,
   BiVolumeFull as VolumeIcon,
   BiVolumeMute as VolumeMuteIcon,
   BiX as CloseIcon,
@@ -58,6 +63,7 @@ export {
   BiZoomOut as ZoomOutIcon,
 } from "react-icons/bi";
 export {
+  LuKeyboard as KeyboardIcon,
   LuPanelLeftClose as CollapseSidebarIcon,
   LuPanelLeftOpen as ExpandSidebarIcon,
   LuPictureInPicture2 as PictureInPictureIcon,

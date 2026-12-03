@@ -23,7 +23,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from "../../../lib/icons";
-import { getNodeDownloadUrl } from "../../../lib/queries/nodes.queries";
+import { useNodeMediaSource } from "../../../lib/media-source";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
 import { OfficeThumbSlot, paintImageBitmapToCanvas } from "./OfficeThumbSlot";
 import {
@@ -46,6 +46,8 @@ const THUMB_TARGET_WIDTH = 92;
  *   editable zoom controls, fit-to-page, and native fullscreen.
  */
 export function DocxPreview({ node }: { readonly node: NodeDto }) {
+  const mediaSource = useNodeMediaSource();
+  const contentUrl = mediaSource.getContentUrl(node.id, { proxy: true });
   const [docxDoc, setDocxDoc] = useState<DocxDocument | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [currentPage, setCurrentPage] = useState(1);
@@ -92,6 +94,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
         }
       },
       "document",
+      contentUrl,
     )
       .then(async (buffer) => {
         if (controller.signal.aborted) return;
@@ -128,7 +131,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
         loadedDoc = null;
       }
     };
-  }, [node.id, node.size]);
+  }, [contentUrl, node.id, node.size]);
 
   useEffect(() => {
     if (!docxDoc || !viewportHostEl) return;
@@ -313,12 +316,14 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
           description={errorMessage ?? "Download the file to view it locally."}
           icon={<Icon icon={ErrorCircleIcon} size="lg" color="error" />}
           actions={
-            <Button
-              variant="primary"
-              label="Download"
-              icon={<Icon icon={DownloadIcon} size="sm" />}
-              href={getNodeDownloadUrl(node.id)}
-            />
+            mediaSource.allowDownload ? (
+              <Button
+                variant="primary"
+                label="Download"
+                icon={<Icon icon={DownloadIcon} size="sm" />}
+                href={mediaSource.getDownloadUrl(node.id)}
+              />
+            ) : undefined
           }
         />
       </Center>

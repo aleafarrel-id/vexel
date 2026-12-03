@@ -19,7 +19,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from "../../../lib/icons";
-import { getNodeDownloadUrl } from "../../../lib/queries/nodes.queries";
+import { useNodeMediaSource } from "../../../lib/media-source";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
 import {
   OFFICE_ZOOM_PRESETS,
@@ -45,6 +45,8 @@ interface VisibleSheetEntry {
  * - Exposes Astryx zoom controls, fullscreen toggle, and a bottom worksheet tab bar.
  */
 export function XlsxPreview({ node }: { readonly node: NodeDto }) {
+  const mediaSource = useNodeMediaSource();
+  const contentUrl = mediaSource.getContentUrl(node.id, { proxy: true });
   const [workbook, setWorkbook] = useState<XlsxWorkbook | null>(null);
   const [visibleSheets, setVisibleSheets] = useState<readonly VisibleSheetEntry[]>([]);
   const [activeSheetIndex, setActiveSheetIndex] = useState(0);
@@ -87,6 +89,7 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
         }
       },
       "spreadsheet",
+      contentUrl,
     )
       .then(async (buffer) => {
         if (controller.signal.aborted) return;
@@ -130,7 +133,7 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
         loadedWorkbook = null;
       }
     };
-  }, [node.id, node.size]);
+  }, [contentUrl, node.id, node.size]);
 
   useEffect(() => {
     if (!workbook || !sheetHostEl) return;
@@ -274,12 +277,14 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
           description={errorMessage ?? "Download the file to view it locally."}
           icon={<Icon icon={ErrorCircleIcon} size="lg" color="error" />}
           actions={
-            <Button
-              variant="primary"
-              label="Download"
-              icon={<Icon icon={DownloadIcon} size="sm" />}
-              href={getNodeDownloadUrl(node.id)}
-            />
+            mediaSource.allowDownload ? (
+              <Button
+                variant="primary"
+                label="Download"
+                icon={<Icon icon={DownloadIcon} size="sm" />}
+                href={mediaSource.getDownloadUrl(node.id)}
+              />
+            ) : undefined
           }
         />
       </Center>

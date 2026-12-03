@@ -4,7 +4,7 @@ description: Design system workflow (@astryxdesign/core), state architecture, vi
 type: reference
 quadrant: reference
 status: active
-updated: 2026-12-01
+updated: 2026-12-03
 tags:
   - vexel/reference
   - vexel/ui
@@ -79,7 +79,10 @@ The authenticated `/drive` workspace follows a calm, structured **Microsoft OneD
 1. **Three-Tier Vertical Rhythm:**
    - **Directory Header:** Displays the active destination heading (`My Files`, `Starred`, `Trash`) or heading-scale `Breadcrumbs` (`My Files > Documents`) on the left, with Search and the primary `+ New` dropdown on the right.
    - **File-list counts and empty Trash:** Keep the current item count visible for file-list destinations, including `0 items` after an empty result has loaded; do not show a false zero while the result is still loading. Keep `Empty trash` in the Trash header regardless of the item count, disabling it only while the list is unavailable or the request is pending. When Trash is empty, activating the button shows an informational toast and does not open the confirmation dialog or send a delete request. When items exist, require confirmation before permanently deleting them.
-   - **Contextual Selection Action Bar:** Positioned directly **between** the directory header and the file table container. It appears only when one or more items are selected, exposing relevant single/batch actions (`Download`, `Star`/`Unstar`, `Rename` when 1 item is selected, `Move to Trash` - or `Restore` and `Delete permanently` in Trash) on the left and a dismissible `× N selected` chip on the right.
+   - **Contextual Selection Action Bar:** Positioned directly **between** the directory header and the file table container. It appears only when one or more items are selected, exposing relevant single/batch actions (`Share` when 1 non-trashed item is selected, `Download`, `Move to`, `Copy to`, `Star`/`Unstar`, `Rename` when 1 item is selected, `Move to Trash` - or `Restore` and `Delete permanently` in Trash) on the left and a dismissible `× N selected` chip on the right.
+   - **Share Dialog (`ShareDialog` — *Implemented*):** Selecting `Share` in the selection bar (or clicking `Shared` in the table's `Sharing` column) opens a fixed-width (`580px`) Astryx `Dialog` connected to `/api/shares`. Users can create a shareable link, copy the URL, toggle access level (`Can view` / `Can edit` for folders; single files are view-only), toggle downloads, choose an expiration preset (`Never`, `24 hours`, `7 days`, `30 days`), enable/replace/remove password protection, set a download limit, or stop sharing immediately. Items shared solely via an ancestor folder display a calm inherited-share notice with the option to create a dedicated link.
+   - **Public Share Guest Route (`/s/:token` — *Implemented*):** Opening a generated share link renders `PublicSharePage` without requiring a workspace account: handles `404`/`410` expired or download-capped links, password-protected unlock gates (`POST /api/s/:token/unlock`), single-file preview/download cards, and scoped folder browsing with List/Tiles views, in-app previews via `NodeMediaSourceProvider`, ZIP archive downloads (when `allowDownload` is enabled), and `EDITOR` guest actions (create folder, chunked file upload, rename, delete).
+   - **Shared Links Tab (`/drive?tab=shared` — *Implemented*):** Renders `SharedLinksView` with a sortable, resizable Astryx table (`Name`, `Access`, `Status`, `Downloads`, `Expires`, `Created`), live target item previews/thumbnails, `Active` / `Expired` / `Download limit reached` / `In Trash` status badges, click-name-to-manage via `ShareDialog`, and a contextual selection action bar (`Copy link`, `Settings`, `Open link`, `Show in files`, and batch `Stop sharing` with confirmation).
    - **Elevated File/Folder Table Container:** Rounded surface holding the tabular file list with generous row breathing room.
 2. **Zero Per-Row Action Clutter:**
    - Do **not** render three-dots (`...`) menus or action buttons on every row. Keeping rows free of repeated controls reduces DOM overhead and preserves visual calm.
@@ -93,10 +96,10 @@ The authenticated `/drive` workspace follows a calm, structured **Microsoft OneD
 5. **Explicit Column Alignment:**
    - Keep row selection in its own centered checkbox column, followed by a narrow centered file-type icon column. Give the icon header and each row icon accessible names; the `Name` column contains the file or folder name, not its type icon.
    - Use semantic theme colors for format badges and keep the document silhouette distinct from the list surface in both themes.
-   - Give `Name` the majority of the table width; keep `Modified` / `Deleted` and `File size` compact at the right side of the table, with their headings and values left-aligned, including folder size placeholders (`-`).
+   - Give `Name` the majority of the table width; keep `Modified` / `Deleted`, `File size`, and (in non-Trash views) `Sharing` compact at the right side of the table, with their headings and values left-aligned, including folder size placeholders (`-`). The rightmost `Sharing` column displays two calm states matching OneDrive: `Private` (supporting text) or clickable `Shared` (people icon + label) that opens `ShareDialog`.
    - Use the same horizontal content inset for the directory toolbar and table so their edges align.
    - Keep selection indicators visually compact while preserving the row's full interaction area; use primary text contrast for metadata in selected rows.
-   - Allow users to resize the `Name`, `Modified` / `Deleted`, and `File size` columns with Astryx's accessible pointer and keyboard controls; maintain pointer capture until the drag ends, keep selection and file-type columns fixed, and retain adjusted widths for the mounted table view. Keep resize lines hidden until their handles are hovered or focused, and constrain them to the header.
+   - Allow users to resize the `Name`, `Modified` / `Deleted`, `File size`, and `Sharing` columns with Astryx's accessible pointer and keyboard controls; maintain pointer capture until the drag ends, keep selection and file-type columns fixed, and retain adjusted widths for the mounted table view. Keep resize lines hidden until their handles are hovered or focused, and constrain them to the header.
    - Show geometry-matched skeleton rows during list and search loading while keeping the table headings visible.
 
 ### 3.2 In-App File Previewer (`FilePreviewModal`)
@@ -123,16 +126,19 @@ Clicking a file name (or pressing `Enter`/`Space` on a single selected file) ope
    - *Verification note:* The target `10,000+` items at `60 FPS` throughput claim remains a target performance goal until formally benchmarked against a `10,000+` real dataset.
 2. **Desktop-Grade Manipulation:**
    - **OS Drag & Drop (*Implemented*):** Show a dashed accent outline around the AppShell main content only, with no full-screen scrim or centered card. Keep recursive directory support via `DataTransferItem.webkitGetAsEntry()`.
-   - **Internal Drag & Drop (`@dnd-kit`, *Target — Not Yet Implemented*):** Drag single or multi-selected items onto target folders or any ancestor segment in the `BreadcrumbBar` (keyboard/accessible Move & Copy is already implemented via the OneDrive-style `FolderPickerDialog`).
-   - **Keyboard Shortcuts:**
+   - **Internal Drag & Drop (`@dnd-kit`, *Implemented*):** Drag single or multi-selected items from List rows or Tile cards onto target folders or any ancestor segment in the `BreadcrumbBar` (`My Files` or parent folders) with `pointerWithin` collision detection, self-drop/no-op guards, a floating Astryx drag pill, and zero interference with OS drag-and-drop uploads or canvas marquee selection. (Accessible Move & Copy via `FolderPickerDialog` remains available alongside DnD.)
+   - **Browser-Safe Keyboard Shortcuts (*Implemented*):** Active in Drive views while guarding editable inputs, open dialogs/menus, and focused interactive buttons (never conflicting with browser `Ctrl/Cmd+T/W/N/R/F/S/P` or `Alt+Arrow` defaults):
      | Shortcut | Action |
      | :--- | :--- |
-     | `Enter` | Open selected folder or launch `PreviewModal` for selected file |
-     | `Space` | Quick-toggle `PreviewModal` on focused node |
-     | `F2` | Open inline/modal Rename for selected node |
-     | `Delete` / `Backspace` | Move selected nodes to Trash (with Undo toast) |
+     | `ArrowUp` / `ArrowDown` / `Home` / `End` | Move selection through items (`Shift + Arrow` extends range) |
+     | `Enter` / `Space` | Open selected folder or launch `FilePreviewModal` for single selected file |
+     | `F2` | Open Rename dialog for single selected item |
+     | `Delete` / `Backspace` | Move selected items to Trash (or confirm permanent delete in Trash) |
      | `Ctrl/Cmd + A` | Select all items in active folder |
-     | `Escape` | Dismiss active modal / context menu, or clear selection |
+     | `Escape` | Clear active selection |
+     | `/` | Focus the Drive search input (`My Files`) |
+     | `S` | Toggle Star on selected item(s) (non-Trash) |
+     | `Shift + N` | Open New folder dialog (`My Files`) |
 3. **Resumable Chunked Upload Engine:**
    - Slices files via `Blob.prototype.slice` into `5 MiB` chunks.
    - Bounded concurrency: max `2` active files × max `3` concurrent chunks per file.
@@ -153,12 +159,17 @@ Clicking a file name (or pressing `Enter`/`Space` on a single selected file) ope
 
 ---
 
-## 5. Shared Settings Dialog & Admin Dashboard Entry
+## 5. Shared Workspace Settings Dialog & Admin Management (*Implemented*)
 
-> [!note] Target UI Contract - Not Yet Implemented
-> The settings dialog and its admin-only dashboard entry are planned frontend work. Their presence here does not mean they are available in the current app.
-
-- Provide one Settings dialog to every authenticated user, including administrators. Administrators use the same user settings as everyone else; do not create a separate admin-only settings dialog.
-- Use a two-pane dialog: searchable, grouped settings navigation on the left and the selected settings page on the right, with a clear close control. Keep the controls focused on Vexel's actual capabilities rather than copying unrelated categories from visual references.
-- Place the theme preference in **Settings → Appearance** when the dialog is implemented. Keep the theme control out of the Drive toolbar. Until then, an unset theme preference defaults to **System** and follows the operating system's `prefers-color-scheme`; an existing saved preference remains in effect.
-- Show administrators one additional, role-gated **Admin Dashboard** navigation action that opens the separate `/admin` console. The shared Settings dialog remains available to administrators, while `/admin` continues to use its own admin authorization.
+- One shared two-pane Astryx Settings Dialog (`WorkspaceSettingsDialog`) is provided to every authenticated user from the Drive sidebar (`Workspace Settings` for admins, `Account Settings` for members), with a searchable grouped navigation rail on the left, a scrollable content pane with a pinned close button on the right, and a responsive narrow-viewport tab layout below `640px`.
+- **Account & Preferences (All Users):**
+  - **Profile:** Update display name (`PATCH /api/auth/profile`), view email, role, join date, and personal storage usage bar.
+  - **Login & security:** Rotate password (`POST /api/auth/change-password`, revoking all other device sessions) and sign out.
+  - **Appearance:** Live `SelectableCard` color theme preview (`Light`, `Dark`, `System` — defaulting to `System` when unset, kept out of the Drive toolbar) and default file view (`List` / `Tiles`).
+  - **Keyboard shortcuts:** Read-only reference listing all built-in browser-safe Drive keyboard shortcuts grouped by Navigation & selection, Item actions, and Workspace & search.
+- **Administration (Role-Gated strictly to `ADMIN`):**
+  - **Overview:** Live workspace storage & member metrics (`GET /api/admin/overview`, `GET /api/system/storage`, `GET /api/admin/users`), interactive `7d` / `14d` / `30d` upload & write activity area/line chart (`Volume` bytes written and `Files` added per UTC day), auto-detected host disk capacity bar (on local storage), optional workspace storage limit / S3/R2 cloud storage plan capacity bar, and per-member storage breakdown with timestamps.
+  - **Workspace:** Configure workspace name, registration mode (`INVITE_ONLY`, `OPEN`, `CLOSED`), workspace storage limit / cloud storage plan (`Auto (Full host disk)` on local disk or a fixed server allocation cap; monthly bucket plan capacity on `STORAGE_DRIVER=s3` — enforced on uploads/copies and powering the sidebar & Overview meters), default member quota, and maximum upload file size (`GET`/`PATCH /api/admin/settings`).
+  - **Users:** Search members, update roles/quotas/active status with self-lockout protection (`PATCH /api/admin/users/:id`), and generate one-time 1-hour password reset links (`POST /api/admin/users/:id/reset-link`).
+  - **Invites:** Create registration invite links with configurable max uses & expiration (`POST /api/admin/invites`), copy one-time invite URLs, and revoke active invites (`DELETE /api/admin/invites/:id`).
+- *(Admin management is consolidated inside `WorkspaceSettingsDialog`; a separate full-page `/admin` route is not planned. All backend admin endpoints remain strictly guarded by `requireAuth` + `requireAdmin`.)*

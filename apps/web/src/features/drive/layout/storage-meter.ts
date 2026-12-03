@@ -8,13 +8,18 @@ export interface StorageMeterState {
 }
 
 /**
- * Resolves the sidebar storage meter from a user's personal quota or, when
- * quota is unlimited (-1), from the local storage volume's detected capacity.
+ * Resolves the sidebar storage meter from:
+ * 1. A user's personal finite quota (`storageQuota >= 0`),
+ * 2. An admin-configured workspace storage limit / cloud plan (`planCapacityBytes > 0`),
+ * 3. Auto-detected physical host disk space (`disk`), or
+ * 4. Usage-only fallback when neither is bounded.
  */
 export function resolveStorageMeter(params: {
   readonly storageUsed: number;
   readonly storageQuota: number;
   readonly disk: DiskSpace | null;
+  readonly planCapacityBytes?: number | null;
+  readonly workspaceStorageUsed?: number | null;
 }): StorageMeterState {
   const safeUsed = Math.max(0, params.storageUsed);
 
@@ -24,6 +29,16 @@ export function resolveStorageMeter(params: {
       label: `${formatBytes(safeUsed)} / ${formatBytes(quota)}`,
       value: Math.min(safeUsed, quota),
       max: Math.max(quota, 1),
+      hasCapacity: true,
+    };
+  }
+
+  if (params.planCapacityBytes != null && params.planCapacityBytes > 0) {
+    const planUsed = Math.max(0, params.workspaceStorageUsed ?? safeUsed);
+    return {
+      label: `${formatBytes(planUsed)} / ${formatBytes(params.planCapacityBytes)}`,
+      value: Math.min(planUsed, params.planCapacityBytes),
+      max: params.planCapacityBytes,
       hasCapacity: true,
     };
   }

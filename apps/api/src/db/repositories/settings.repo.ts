@@ -17,6 +17,7 @@ export const DEFAULT_SYSTEM_SETTINGS: SystemSettingsMap = {
   registration_mode: "INVITE_ONLY",
   default_quota_bytes: DEFAULT_USER_QUOTA_BYTES,
   max_file_size_bytes: DEFAULT_MAX_FILE_SIZE_BYTES,
+  storage_plan_bytes: -1,
 };
 
 const SettingValidators: { [K in SystemSettingKey]: z.ZodType<SystemSettingsMap[K]> } = {
@@ -25,6 +26,7 @@ const SettingValidators: { [K in SystemSettingKey]: z.ZodType<SystemSettingsMap[
   registration_mode: z.enum(REGISTRATION_MODES),
   default_quota_bytes: z.number().int().min(-1),
   max_file_size_bytes: z.number().int().min(1),
+  storage_plan_bytes: z.number().int().min(-1),
 };
 
 function parseSettingFromSqlite<K extends SystemSettingKey>(
@@ -67,6 +69,7 @@ const SETTING_KEYS: readonly SystemSettingKey[] = [
   "registration_mode",
   "default_quota_bytes",
   "max_file_size_bytes",
+  "storage_plan_bytes",
 ];
 
 export function createSqliteSettingsRepository(db: BunSQLiteDatabase): SettingsRepository {
@@ -113,6 +116,10 @@ export function createSqliteSettingsRepository(db: BunSQLiteDatabase): SettingsR
         max_file_size_bytes: parseSettingFromSqlite(
           "max_file_size_bytes",
           map.get("max_file_size_bytes"),
+        ),
+        storage_plan_bytes: parseSettingFromSqlite(
+          "storage_plan_bytes",
+          map.get("storage_plan_bytes"),
         ),
       };
     },
@@ -172,6 +179,10 @@ export function createPgSettingsRepository(db: AnyPgDatabase): SettingsRepositor
         max_file_size_bytes: parseSettingFromJsonb(
           "max_file_size_bytes",
           map.get("max_file_size_bytes"),
+        ),
+        storage_plan_bytes: parseSettingFromJsonb(
+          "storage_plan_bytes",
+          map.get("storage_plan_bytes"),
         ),
       };
     },

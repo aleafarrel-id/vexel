@@ -142,6 +142,30 @@ const driveRoute = createRoute({
   ),
 });
 
+export interface PublicShareRouteSearch {
+  readonly folder?: string | undefined;
+  readonly preview?: string | undefined;
+}
+
+const publicShareRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "/s/$token",
+  validateSearch: (search: Record<string, unknown>): PublicShareRouteSearch => {
+    const rawFolder = typeof search.folder === "string" ? search.folder : undefined;
+    const folder = rawFolder && UUID_V7_REGEX.test(rawFolder) ? rawFolder : undefined;
+    const rawPreview = typeof search.preview === "string" ? search.preview : undefined;
+    const preview = rawPreview && UUID_V7_REGEX.test(rawPreview) ? rawPreview : undefined;
+    return {
+      ...(folder ? { folder } : {}),
+      ...(preview ? { preview } : {}),
+    };
+  },
+  component: lazyRouteComponent(
+    () => import("./features/public-share/PublicSharePage"),
+    "PublicSharePage",
+  ),
+});
+
 const routeTree = rootRoute.addChildren([
   indexRoute,
   setupRoute,
@@ -149,6 +173,7 @@ const routeTree = rootRoute.addChildren([
   registerRoute,
   resetPasswordRoute,
   driveRoute,
+  publicShareRoute,
 ]);
 
 export const router = createRouter({

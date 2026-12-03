@@ -22,7 +22,7 @@ import { AppError } from "../errors/app-error";
 import type { ByteRange, StorageAdapter } from "../storage/adapter";
 import type { ThumbnailService } from "./thumbnail.service";
 
-export function toNodeDto(row: NodeRow): NodeDto {
+export function toNodeDto(row: NodeRow, options?: { readonly isShared?: boolean }): NodeDto {
   return {
     id: row.id,
     parentId: row.parentId,
@@ -32,10 +32,15 @@ export function toNodeDto(row: NodeRow): NodeDto {
     mimeType: row.mimeType,
     thumbnailStatus: row.thumbnailStatus,
     isStarred: row.isStarred,
+    isShared: Boolean(options?.isShared),
     deletedAt: row.deletedAt,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
+}
+
+function extractPathIds(path: string): string[] {
+  return path.split("/").filter(Boolean);
 }
 
 /**
@@ -238,6 +243,30 @@ export class NodeService {
     this.thumbnailService = thumbnailService;
   }
 
+  private async mapActiveNodesWithShareState(
+    ownerId: string,
+    rows: readonly NodeRow[],
+  ): Promise<NodeDto[]> {
+    if (rows.length === 0) return [];
+    const candidateIds: string[] = [];
+    for (const row of rows) {
+      if (row.deletedAt !== null) continue;
+      for (const seg of extractPathIds(row.path)) {
+        candidateIds.push(seg);
+      }
+    }
+    const activeSharedIds =
+      candidateIds.length > 0
+        ? await this.repos.shares.findActiveSharedNodeIds(ownerId, candidateIds, Date.now())
+        : new Set<string>();
+
+    return rows.map((row) => {
+      const isShared =
+        row.deletedAt === null && extractPathIds(row.path).some((seg) => activeSharedIds.has(seg));
+      return toNodeDto(row, { isShared });
+    });
+  }
+
   public async listFolder(
     ownerId: string,
     query: ListNodesQuery,
@@ -268,8 +297,12 @@ export class NodeService {
       limit: query.limit,
     });
 
+    const items = query.trashed
+      ? result.items.map((row) => toNodeDto(row, { isShared: false }))
+      : await this.mapActiveNodesWithShareState(ownerId, result.items);
+
     return {
-      items: result.items.map(toNodeDto),
+      items,
       breadcrumbs,
       nextCursor: result.nextCursor,
     };
@@ -282,7 +315,7 @@ export class NodeService {
       type: query.type,
       limit: query.limit,
     });
-    return { items: rows.map(toNodeDto) };
+    return { items: await this.mapActiveNodesWithShareState(ownerId, rows) };
   }
 
   public async createFolder(ownerId: string, input: CreateFolderRequest): Promise<NodeDto> {
@@ -514,6 +547,18 @@ export class NodeService {
     readonly name: string;
   }): Promise<NodeRow> {
     const { ownerId, source, parentId, parentPath, name } = params;
+    const planBytes = await this.repos.settings.get("storage_plan_bytes");
+    if (planBytes > 0) {
+      const stats = await this.repos.users.getAdminStats();
+      if (stats.totalStorageUsed + source.size > planBytes) {
+        throw new AppError(
+          "QUOTA_EXCEEDED",
+          413,
+          "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
+        );
+      }
+    }
+
     const newFileId = Bun.randomUUIDv7();
     const newBlobKey = `blobs/${newFileId}`;
     const mimeType = source.mimeType ?? "application/octet-stream";

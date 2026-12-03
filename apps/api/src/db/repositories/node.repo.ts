@@ -5,7 +5,7 @@ import type {
   SortDirection,
   ThumbnailStatus,
 } from "@vexel/shared";
-import { and, asc, eq, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { z } from "zod";
 import { nodesPg, usersPg } from "../schema/pg";
@@ -116,6 +116,12 @@ export interface AdminNodeStats {
   readonly totalFolders: number;
 }
 
+export interface DailyUploadActivityRow {
+  readonly date: string;
+  readonly filesAdded: number;
+  readonly bytesAdded: number;
+}
+
 export interface ExpiredTrashedNodeRef {
   readonly ownerId: string;
   readonly path: string;
@@ -182,6 +188,7 @@ export interface NodeRepository {
     rootPaths: readonly string[];
   }): Promise<NodeRow[]>;
   getAdminNodeStats(): Promise<AdminNodeStats>;
+  getDailyUploadActivity(sinceMs: number): Promise<DailyUploadActivityRow[]>;
   updateThumbnailState(params: {
     ownerId: string;
     nodeId: string;
@@ -729,6 +736,28 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
         totalFiles: Number(row?.totalFiles ?? 0),
         totalFolders: Number(row?.totalFolders ?? 0),
       };
+    },
+
+    async getDailyUploadActivity(sinceMs) {
+      const dateExpr = sql<string>`date(${nodesSqlite.createdAt} / 1000, 'unixepoch')`;
+      const rows = await db
+        .select({
+          date: dateExpr,
+          filesAdded: sql<number>`COUNT(*)`,
+          bytesAdded: sql<number>`COALESCE(SUM(${nodesSqlite.size}), 0)`,
+        })
+        .from(nodesSqlite)
+        .where(and(eq(nodesSqlite.type, "FILE"), gte(nodesSqlite.createdAt, sinceMs)))
+        .groupBy(dateExpr)
+        .orderBy(dateExpr);
+
+      return rows
+        .filter((row) => typeof row.date === "string" && row.date.length > 0)
+        .map((row) => ({
+          date: row.date,
+          filesAdded: Number(row.filesAdded ?? 0),
+          bytesAdded: Number(row.bytesAdded ?? 0),
+        }));
     },
 
     async updateThumbnailState(params) {
@@ -1286,6 +1315,28 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         totalFiles: Number(row?.totalFiles ?? 0),
         totalFolders: Number(row?.totalFolders ?? 0),
       };
+    },
+
+    async getDailyUploadActivity(sinceMs) {
+      const dateExpr = sql<string>`to_char(${nodesPg.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD')`;
+      const rows = await db
+        .select({
+          date: dateExpr,
+          filesAdded: sql<number>`COUNT(*)`,
+          bytesAdded: sql<number>`COALESCE(SUM(${nodesPg.size}), 0)`,
+        })
+        .from(nodesPg)
+        .where(and(eq(nodesPg.type, "FILE"), gte(nodesPg.createdAt, toPgDate(sinceMs))))
+        .groupBy(dateExpr)
+        .orderBy(dateExpr);
+
+      return rows
+        .filter((row) => typeof row.date === "string" && row.date.length > 0)
+        .map((row) => ({
+          date: row.date,
+          filesAdded: Number(row.filesAdded ?? 0),
+          bytesAdded: Number(row.bytesAdded ?? 0),
+        }));
     },
 
     async updateThumbnailState(params) {

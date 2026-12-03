@@ -6,15 +6,24 @@ import { UUID_V7_REGEX } from "../ids";
 // Admin overview
 // ---------------------------------------------------------------------------
 
+export const AdminActivityPointDtoSchema = z.object({
+  date: z.string(),
+  filesAdded: z.number().int().min(0),
+  bytesAdded: z.number().int().min(0),
+});
+export type AdminActivityPointDto = z.infer<typeof AdminActivityPointDtoSchema>;
+
 export const AdminOverviewDtoSchema = z.object({
   totalUsers: z.number().int().min(0),
   activeUsers: z.number().int().min(0),
   totalFiles: z.number().int().min(0),
   totalFolders: z.number().int().min(0),
   totalStorageUsed: z.number().int().min(0),
+  storagePlanBytes: z.number().int().min(-1),
   dbDriver: z.enum(["sqlite", "postgres"]),
   storageDriver: z.enum(["local", "s3"]),
   thumbnailQueueDepth: z.number().int().min(0),
+  activity: z.array(AdminActivityPointDtoSchema),
 });
 export type AdminOverviewDto = z.infer<typeof AdminOverviewDtoSchema>;
 
@@ -74,6 +83,8 @@ export const AdminSettingsDtoSchema = z.object({
   registrationMode: z.enum(REGISTRATION_MODES),
   defaultQuotaBytes: z.number(),
   maxFileSizeBytes: z.number(),
+  storagePlanBytes: z.number(),
+  storageDriver: z.enum(["local", "s3"]),
 });
 export type AdminSettingsDto = z.infer<typeof AdminSettingsDtoSchema>;
 
@@ -85,6 +96,8 @@ export const UpdateAdminSettingsSchema = z
     defaultQuotaBytes: z.number().int().min(-1).optional(),
     /** Maximum single file upload size in bytes (>= 1 KiB). */
     maxFileSizeBytes: z.number().int().min(1024).optional(),
+    /** Optional cloud bucket plan capacity in bytes (S3 / R2); -1 = unset/unlimited. */
+    storagePlanBytes: z.number().int().min(-1).optional(),
   })
   .refine((v) => Object.keys(v).length > 0, {
     message: "At least one setting must be updated.",

@@ -147,6 +147,20 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
         totalFolders: 1,
       });
 
+      const todayUtc = new Date().toISOString().slice(0, 10);
+      const dailyActivity = await db.repos.nodes.getDailyUploadActivity(Date.now() - 86_400_000);
+      expect(dailyActivity).toEqual([
+        {
+          date: todayUtc,
+          filesAdded: 1,
+          bytesAdded: 1234,
+        },
+      ]);
+
+      expect(await db.repos.settings.get("storage_plan_bytes")).toBe(-1);
+      await db.repos.settings.set("storage_plan_bytes", 10_737_418_240);
+      expect(await db.repos.settings.get("storage_plan_bytes")).toBe(10_737_418_240);
+
       // Escaped LIKE search matches literal `_100%` without wildcard leakage
       const filtered = await db.repos.users.listUsers({
         search: "100%",

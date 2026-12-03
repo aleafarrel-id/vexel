@@ -8,15 +8,15 @@ import { Text } from "@astryxdesign/core/Text";
 import { type NodeDto, formatBytes } from "@vexel/shared";
 import { useEffect, useState } from "react";
 import { DownloadIcon, ErrorCircleIcon } from "../../../lib/icons";
-import { getNodeContentUrl, getNodeDownloadUrl } from "../../../lib/queries/nodes.queries";
+import { useNodeMediaSource } from "../../../lib/media-source";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
 
 const MAX_TEXT_PREVIEW_BYTES = 1024 * 1024; // 1 MiB cap for responsive rendering
 
-async function fetchBoundedText(nodeId: string, signal: AbortSignal): Promise<string> {
+async function fetchBoundedText(contentUrl: string, signal: AbortSignal): Promise<string> {
   // Always stream same-origin via ?proxy=1 so JS fetch() never triggers R2/S3 CORS errors
   // when credentials: "include" follows a 302 redirect.
-  const res = await fetch(getNodeContentUrl(nodeId, { proxy: true }), {
+  const res = await fetch(contentUrl, {
     credentials: "include",
     headers: { Range: `bytes=0-${MAX_TEXT_PREVIEW_BYTES - 1}` },
     signal,
@@ -32,18 +32,20 @@ async function fetchBoundedText(nodeId: string, signal: AbortSignal): Promise<st
  * as escaped text inside `<pre><code>` (zero live HTML/SVG execution).
  */
 export function TextPreview({ node }: { readonly node: NodeDto }) {
+  const mediaSource = useNodeMediaSource();
   const [content, setContent] = useState<string>("");
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const isTruncated = node.size > MAX_TEXT_PREVIEW_BYTES;
+  const contentUrl = mediaSource.getContentUrl(node.id, { proxy: true });
 
   useEffect(() => {
     const controller = new AbortController();
     setIsLoading(true);
     setErrorMessage(null);
 
-    void fetchBoundedText(node.id, controller.signal)
+    void fetchBoundedText(contentUrl, controller.signal)
       .then((text) => {
         if (controller.signal.aborted) return;
         setContent(text);
@@ -56,7 +58,7 @@ export function TextPreview({ node }: { readonly node: NodeDto }) {
       });
 
     return () => controller.abort();
-  }, [node.id]);
+  }, [contentUrl]);
 
   if (isLoading) {
     return <PreviewLoadingBar label="Loading file…" placement="center" />;
@@ -72,12 +74,14 @@ export function TextPreview({ node }: { readonly node: NodeDto }) {
           description={errorMessage}
           icon={<Icon icon={ErrorCircleIcon} size="lg" color="error" />}
           actions={
-            <Button
-              variant="primary"
-              label="Download"
-              icon={<Icon icon={DownloadIcon} size="sm" />}
-              href={getNodeDownloadUrl(node.id)}
-            />
+            mediaSource.allowDownload ? (
+              <Button
+                variant="primary"
+                label="Download"
+                icon={<Icon icon={DownloadIcon} size="sm" />}
+                href={mediaSource.getDownloadUrl(node.id)}
+              />
+            ) : undefined
           }
         />
       </Center>
@@ -91,13 +95,15 @@ export function TextPreview({ node }: { readonly node: NodeDto }) {
           <Text type="supporting" hasTabularNumbers>
             Showing the first {formatBytes(MAX_TEXT_PREVIEW_BYTES)} of {formatBytes(node.size)}.
           </Text>
-          <Button
-            variant="secondary"
-            size="sm"
-            label="Download full file"
-            icon={<Icon icon={DownloadIcon} size="sm" />}
-            href={getNodeDownloadUrl(node.id)}
-          />
+          {mediaSource.allowDownload && (
+            <Button
+              variant="secondary"
+              size="sm"
+              label="Download full file"
+              icon={<Icon icon={DownloadIcon} size="sm" />}
+              href={mediaSource.getDownloadUrl(node.id)}
+            />
+          )}
         </HStack>
       )}
       <Card data-vexel-text-preview-card="" variant="default" padding={0} width="100%">

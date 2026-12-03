@@ -83,12 +83,13 @@ export async function fetchOfficeBytesWithProgress(
   signal: AbortSignal,
   onProgress: (percent: number) => void,
   documentLabel: string,
+  contentUrl?: string,
 ): Promise<ArrayBuffer> {
   if (expectedTotalBytes > MAX_OFFICE_PREVIEW_BYTES) {
     throw new OfficePreviewSizeError(MAX_OFFICE_PREVIEW_BYTES);
   }
 
-  const res = await fetch(getNodeContentUrl(nodeId, { proxy: true }), {
+  const res = await fetch(contentUrl ?? getNodeContentUrl(nodeId, { proxy: true }), {
     credentials: "include",
     signal,
   });

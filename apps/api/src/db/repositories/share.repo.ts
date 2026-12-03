@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { SharePermission } from "@vexel/shared";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { sharesPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
@@ -45,6 +45,12 @@ export interface ShareRepository {
   findByToken(token: string): Promise<ShareRow | null>;
   findById(id: string): Promise<ShareRow | null>;
   listByCreatedBy(createdBy: string): Promise<ShareRow[]>;
+  listByNodeId(nodeId: string, createdBy: string): Promise<ShareRow[]>;
+  findActiveSharedNodeIds(
+    createdBy: string,
+    nodeIds: readonly string[],
+    nowMs: number,
+  ): Promise<Set<string>>;
   create(input: CreateShareInput): Promise<ShareRow>;
   update(id: string, createdBy: string, input: UpdateShareInput): Promise<ShareRow | null>;
   deleteById(id: string, createdBy: string): Promise<boolean>;
@@ -77,6 +83,35 @@ export function createSqliteShareRepository(db: BunSQLiteDatabase): ShareReposit
         .from(sharesSqlite)
         .where(eq(sharesSqlite.createdBy, createdBy))
         .orderBy(desc(sharesSqlite.createdAt));
+    },
+
+    async listByNodeId(nodeId, createdBy) {
+      return db
+        .select()
+        .from(sharesSqlite)
+        .where(and(eq(sharesSqlite.nodeId, nodeId), eq(sharesSqlite.createdBy, createdBy)))
+        .orderBy(desc(sharesSqlite.createdAt));
+    },
+
+    async findActiveSharedNodeIds(createdBy, nodeIds, nowMs) {
+      const uniqueIds = [...new Set(nodeIds)];
+      if (uniqueIds.length === 0) return new Set<string>();
+
+      const rows = await db
+        .select({ nodeId: sharesSqlite.nodeId })
+        .from(sharesSqlite)
+        .where(
+          and(
+            eq(sharesSqlite.createdBy, createdBy),
+            inArray(sharesSqlite.nodeId, uniqueIds),
+            or(isNull(sharesSqlite.expiresAt), gt(sharesSqlite.expiresAt, nowMs)),
+            or(
+              isNull(sharesSqlite.maxDownloads),
+              lt(sharesSqlite.downloadCount, sharesSqlite.maxDownloads),
+            ),
+          ),
+        );
+      return new Set(rows.map((row) => row.nodeId));
     },
 
     async create(input) {
@@ -178,6 +213,34 @@ export function createPgShareRepository(db: AnyPgDatabase): ShareRepository {
         .where(eq(sharesPg.createdBy, createdBy))
         .orderBy(desc(sharesPg.createdAt));
       return rows.map(mapPgShareRow);
+    },
+
+    async listByNodeId(nodeId, createdBy) {
+      const rows = await db
+        .select()
+        .from(sharesPg)
+        .where(and(eq(sharesPg.nodeId, nodeId), eq(sharesPg.createdBy, createdBy)))
+        .orderBy(desc(sharesPg.createdAt));
+      return rows.map(mapPgShareRow);
+    },
+
+    async findActiveSharedNodeIds(createdBy, nodeIds, nowMs) {
+      const uniqueIds = [...new Set(nodeIds)];
+      if (uniqueIds.length === 0) return new Set<string>();
+
+      const nowDate = toPgDate(nowMs);
+      const rows = await db
+        .select({ nodeId: sharesPg.nodeId })
+        .from(sharesPg)
+        .where(
+          and(
+            eq(sharesPg.createdBy, createdBy),
+            inArray(sharesPg.nodeId, uniqueIds),
+            or(isNull(sharesPg.expiresAt), gt(sharesPg.expiresAt, nowDate)),
+            or(isNull(sharesPg.maxDownloads), lt(sharesPg.downloadCount, sharesPg.maxDownloads)),
+          ),
+        );
+      return new Set(rows.map((row) => row.nodeId));
     },
 
     async create(input) {

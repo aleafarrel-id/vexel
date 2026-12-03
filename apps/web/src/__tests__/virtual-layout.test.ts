@@ -16,6 +16,7 @@ function makeNode(id: string): NodeDto {
     mimeType: "text/plain",
     thumbnailStatus: "NONE",
     isStarred: false,
+    isShared: false,
     deletedAt: null,
     createdAt: 1_700_000_000_000,
     updatedAt: 1_700_000_000_000,

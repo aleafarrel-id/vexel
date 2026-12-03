@@ -2,12 +2,21 @@ import { AppShell } from "@astryxdesign/core/AppShell";
 import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
 import { Button } from "@astryxdesign/core/Button";
 import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
-import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import {
+  DndContext,
+  type DragEndEvent,
+  DragOverlay,
+  type DragStartEvent,
+  PointerSensor,
+  pointerWithin,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   DEFAULT_USER_QUOTA_BYTES,
@@ -16,12 +25,11 @@ import {
   type SortDirection,
 } from "@vexel/shared";
 import { type ChangeEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
-import { EmptyIllustration } from "../../components/EmptyIllustration";
+import { FolderGlyph } from "../../components/FolderGlyph";
 import { ApiClientError } from "../../lib/api-client";
 import {
   ChevronRightIcon,
   FolderIcon,
-  FolderSolidIcon,
   PlusIcon,
   SearchIcon,
   TrashIcon,
@@ -46,9 +54,21 @@ import { useAppToast } from "../../lib/toast";
 import { useAuthStore } from "../../stores/auth.store";
 import { useViewStore } from "../../stores/view.store";
 import { FilePreviewModal } from "../preview/FilePreviewModal";
+import { WorkspaceSettingsDialog } from "../settings/WorkspaceSettingsDialog";
+import { ShareDialog } from "../share/ShareDialog";
+import { SharedLinksView } from "../share/SharedLinksView";
+import { DriveDragOverlayPill, DroppableBreadcrumbTarget } from "./browser/DriveDndPrimitives";
 import { DriveFileList } from "./browser/DriveFileList";
 import { DriveSelectionBar } from "./browser/DriveSelectionBar";
 import { DriveViewBar } from "./browser/DriveViewBar";
+import {
+  DROP_ROOT_ID,
+  parseDragNodeId,
+  resolveDraggedNodeIds,
+  resolveInternalDropTarget,
+  toDropFolderId,
+} from "./browser/drive-dnd";
+import { useDriveKeyboardShortcuts } from "./browser/use-drive-keyboard-shortcuts";
 import { useDriveSelection } from "./browser/use-drive-selection";
 import { useMarqueeSelection } from "./browser/use-marquee-selection";
 import { flattenUniqueNodes } from "./browser/virtual-layout";
@@ -77,7 +97,7 @@ function CreateActionMenu({
     () => [
       {
         label: "New folder",
-        icon: <Icon icon={FolderSolidIcon} color="yellow" size="sm" />,
+        icon: <FolderGlyph size="sm" />,
         onClick: onCreateFolder,
       },
       { type: "divider" },
@@ -134,11 +154,14 @@ export function DriveWorkspaceShell() {
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
   const [renamingNode, setRenamingNode] = useState<NodeDto | null>(null);
+  const [sharingNodeId, setSharingNodeId] = useState<string | null>(null);
   const [folderPickerMode, setFolderPickerMode] = useState<FolderPickerMode | null>(null);
   const [trashingNodes, setTrashingNodes] = useState<readonly NodeDto[]>([]);
   const [deletingNodes, setDeletingNodes] = useState<readonly NodeDto[]>([]);
   const [isEmptyTrashConfirmOpen, setIsEmptyTrashConfirmOpen] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [activeDragIds, setActiveDragIds] = useState<readonly string[]>([]);
 
   const navigate = useNavigate();
   const showToast = useAppToast();
@@ -170,8 +193,16 @@ export function DriveWorkspaceShell() {
         storageUsed: usedBytes,
         storageQuota: quotaBytes,
         disk: systemStorage?.disk ?? null,
+        planCapacityBytes: systemStorage?.planCapacityBytes ?? null,
+        workspaceStorageUsed: systemStorage?.workspaceStorageUsed ?? null,
       }),
-    [usedBytes, quotaBytes, systemStorage?.disk],
+    [
+      usedBytes,
+      quotaBytes,
+      systemStorage?.disk,
+      systemStorage?.planCapacityBytes,
+      systemStorage?.workspaceStorageUsed,
+    ],
   );
 
   const activeDestination =
@@ -212,6 +243,10 @@ export function DriveWorkspaceShell() {
       search.preview ? (previewableFiles.find((item) => item.id === search.preview) ?? null) : null,
     [previewableFiles, search.preview],
   );
+  const sharingNode = useMemo(
+    () => (sharingNodeId ? (activeItems.find((item) => item.id === sharingNodeId) ?? null) : null),
+    [activeItems, sharingNodeId],
+  );
   const activeItemCount = isSearchActive
     ? searchQuery.data?.items.length
     : listQuery.data
@@ -229,6 +264,7 @@ export function DriveWorkspaceShell() {
   const selection = useDriveSelection(activeItems);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const marqueeBoxRef = useRef<HTMLDivElement | null>(null);
+  const searchHostRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -238,7 +274,7 @@ export function DriveWorkspaceShell() {
     containerRef: canvasRef,
     marqueeBoxRef,
     selection,
-    isEnabled: isNodeView && activeItems.length > 0,
+    isEnabled: isNodeView && activeItems.length > 0 && activeDragIds.length === 0,
   });
 
   const { isDragOver, dropzoneHandlers } = useDriveDropzone({
@@ -284,12 +320,159 @@ export function DriveWorkspaceShell() {
   const isMutating =
     isTogglingStar || isMoving || isCopying || isTrashing || isRestoring || isDeletingPermanently;
 
-  const notifyPreview = useMemo(
-    () => (title: string, description: string, uniqueID: string) => {
-      showToast({ title, description, uniqueID });
-    },
-    [showToast],
+  const isInternalDndEnabled = isNodeView && !isMutating;
+  const canDropOnSidebarMyFiles =
+    isTrashView || selectedId !== "my-files" || isSearchActive || currentFolderId !== null;
+  const suppressClickAfterDragRef = useRef(false);
+  const dndSensors = useSensors(
+    useSensor(PointerSensor, {
+      activationConstraint: { distance: 8 },
+    }),
   );
+
+  const activeDragNodes = useMemo(() => {
+    if (activeDragIds.length === 0) return [] as NodeDto[];
+    const idSet = new Set(activeDragIds);
+    return activeItems.filter((item) => idSet.has(item.id));
+  }, [activeDragIds, activeItems]);
+
+  const scheduleClickSuppressionClear = () => {
+    window.setTimeout(() => {
+      suppressClickAfterDragRef.current = false;
+    }, 0);
+  };
+
+  const handleDragStart = (event: DragStartEvent) => {
+    const activeNodeId = parseDragNodeId(event.active.id);
+    if (!activeNodeId) return;
+    suppressClickAfterDragRef.current = true;
+    const draggedIds = resolveDraggedNodeIds(activeNodeId, selection.selectedIds);
+    setActiveDragIds(draggedIds);
+    if (!selection.isItemSelected(activeNodeId)) {
+      selection.setSelectedIds([activeNodeId]);
+    }
+  };
+
+  const handleDragCancel = () => {
+    setActiveDragIds([]);
+    scheduleClickSuppressionClear();
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    const draggedIds = activeDragIds;
+    setActiveDragIds([]);
+    scheduleClickSuppressionClear();
+
+    const dropAction = resolveInternalDropTarget({
+      overId: event.over?.id,
+      draggedNodeIds: draggedIds,
+      currentFolderId,
+      selectedTab: selectedId,
+      isSearchActive,
+    });
+    if (!dropAction) return;
+
+    const draggedNodes = activeItems.filter((item) => draggedIds.includes(item.id));
+
+    if (dropAction.type === "star") {
+      void Promise.all(draggedIds.map((id) => toggleStarAsync({ id, isStarred: true })))
+        .then(() => {
+          showToast({
+            title:
+              draggedNodes.length === 1
+                ? `Starred "${draggedNodes[0]?.name}"`
+                : `Starred ${draggedIds.length} items`,
+            uniqueID: "drive-dnd-star",
+          });
+          selection.clearSelection();
+        })
+        .catch((err) => {
+          showToast({
+            type: "error",
+            title: "Unable to star items",
+            description: err instanceof Error ? err.message : undefined,
+          });
+        });
+      return;
+    }
+
+    if (dropAction.type === "trash") {
+      trashNodes([...draggedIds], {
+        onSuccess: () => {
+          showToast({
+            title:
+              draggedNodes.length === 1
+                ? `Moved "${draggedNodes[0]?.name}" to Trash`
+                : `Moved ${draggedIds.length} items to Trash`,
+            uniqueID: "drive-dnd-trash",
+          });
+          selection.clearSelection();
+        },
+        onError: (err) => {
+          showToast({
+            type: "error",
+            title: "Unable to move to Trash",
+            description: err instanceof Error ? err.message : undefined,
+          });
+        },
+      });
+      return;
+    }
+
+    if (dropAction.type === "restore") {
+      restoreNodes([...draggedIds], {
+        onSuccess: () => {
+          showToast({
+            title:
+              draggedNodes.length === 1
+                ? `Restored "${draggedNodes[0]?.name}"`
+                : `Restored ${draggedIds.length} items`,
+            uniqueID: "drive-dnd-restore",
+          });
+          selection.clearSelection();
+        },
+        onError: (err) => {
+          showToast({
+            type: "error",
+            title: "Unable to restore items",
+            description: err instanceof Error ? err.message : undefined,
+          });
+        },
+      });
+      return;
+    }
+
+    const targetName =
+      dropAction.targetParentId === null
+        ? "My Files"
+        : (activeItems.find((item) => item.id === dropAction.targetParentId)?.name ??
+          breadcrumbs.find((crumb) => crumb.id === dropAction.targetParentId)?.name ??
+          "folder");
+
+    moveNodes(
+      { nodeIds: [...draggedIds], targetParentId: dropAction.targetParentId },
+      {
+        onSuccess: () => {
+          showToast({
+            title:
+              draggedNodes.length === 1
+                ? `Moved to "${targetName}"`
+                : `Moved ${draggedIds.length} items to "${targetName}"`,
+            description: draggedNodes.length === 1 ? draggedNodes[0]?.name : undefined,
+            uniqueID: "drive-dnd-move",
+          });
+          selection.clearSelection();
+        },
+        onError: (err) => {
+          showToast({
+            type: "error",
+            title: "Unable to move items",
+            description: err instanceof Error ? err.message : undefined,
+          });
+        },
+      },
+    );
+  };
 
   // Fall back to My Files root cleanly if a refreshed/bookmarked folder was deleted.
   useEffect(() => {
@@ -616,278 +799,355 @@ export function DriveWorkspaceShell() {
     selection.clearSelection();
   };
 
+  const handleWorkspaceClickCapture = (event: MouseEvent<HTMLElement>) => {
+    if (suppressClickAfterDragRef.current) {
+      event.stopPropagation();
+      event.preventDefault();
+      suppressClickAfterDragRef.current = false;
+    }
+  };
+
+  useDriveKeyboardShortcuts({
+    isEnabled: isNodeView && activeDragIds.length === 0,
+    items: activeItems,
+    selection,
+    isTrashView,
+    canCreateFolder: canUploadHere,
+    canSearch: selectedId === "my-files",
+    onOpenNode: (node) => {
+      if (node.type === "FOLDER") {
+        handleOpenFolder(node);
+      } else {
+        handleOpenFile(node);
+      }
+    },
+    onRenameNode: (node) => setRenamingNode(node),
+    onRequestTrash: handleRequestMoveSelectedToTrash,
+    onRequestPermanentDelete: () => setDeletingNodes(selection.selectedNodes),
+    onToggleStar: () => void handleToggleStarSelected(),
+    onFocusSearch: () => {
+      searchHostRef.current?.querySelector<HTMLInputElement>("input")?.focus();
+    },
+    onCreateFolder: () => setIsCreateFolderOpen(true),
+  });
+
   return (
-    <AppShell
-      data-vexel-workspace-shell=""
-      contentPadding={0}
-      sideNav={
-        <DriveSidebar
-          instanceName={instanceName}
-          accountDisplayName={accountDisplayName}
-          isAdmin={currentUser?.role === "ADMIN"}
-          selectedId={selectedId}
-          onSelectDestination={handleSelectDestination}
+    <DndContext
+      sensors={dndSensors}
+      collisionDetection={pointerWithin}
+      onDragStart={handleDragStart}
+      onDragEnd={handleDragEnd}
+      onDragCancel={handleDragCancel}
+    >
+      <AppShell
+        data-vexel-workspace-shell=""
+        contentPadding={0}
+        sideNav={
+          <DriveSidebar
+            instanceName={instanceName}
+            accountDisplayName={accountDisplayName}
+            isAdmin={currentUser?.role === "ADMIN"}
+            selectedId={selectedId}
+            onSelectDestination={handleSelectDestination}
+            storageMeter={storageMeter}
+            isLoggingOut={isLoggingOut}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onSignOut={handleSignOut}
+            isDndEnabled={isInternalDndEnabled}
+            canDropOnMyFiles={canDropOnSidebarMyFiles}
+          />
+        }
+      >
+        <VStack height="100%" width="100%" gap={0} onClickCapture={handleWorkspaceClickCapture}>
+          <Layout
+            height="fill"
+            header={
+              <LayoutHeader label="Workspace toolbar" padding={4}>
+                <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
+                  {breadcrumbs.length > 0 ? (
+                    <VStack data-vexel-drive-breadcrumbs="" gap={0}>
+                      <Breadcrumbs
+                        label="Folder path"
+                        separator={<Icon icon={ChevronRightIcon} size="sm" color="secondary" />}
+                      >
+                        <BreadcrumbItem onClick={() => handleNavigateFolder(null)}>
+                          <DroppableBreadcrumbTarget
+                            dropId={DROP_ROOT_ID}
+                            isDisabled={!isInternalDndEnabled}
+                          >
+                            My Files
+                          </DroppableBreadcrumbTarget>
+                        </BreadcrumbItem>
+                        {breadcrumbs.map((crumb, index) => {
+                          const isLast = index === breadcrumbs.length - 1;
+                          return (
+                            <BreadcrumbItem
+                              key={crumb.id}
+                              isCurrent={isLast}
+                              onClick={isLast ? undefined : () => handleNavigateFolder(crumb.id)}
+                            >
+                              {isLast ? (
+                                crumb.name
+                              ) : (
+                                <DroppableBreadcrumbTarget
+                                  dropId={toDropFolderId(crumb.id)}
+                                  isDisabled={!isInternalDndEnabled}
+                                >
+                                  {crumb.name}
+                                </DroppableBreadcrumbTarget>
+                              )}
+                            </BreadcrumbItem>
+                          );
+                        })}
+                      </Breadcrumbs>
+                    </VStack>
+                  ) : (
+                    <Heading level={1}>{activeDestination.label}</Heading>
+                  )}
+
+                  <HStack vAlign="center" gap={2} wrap="wrap">
+                    {selectedId === "my-files" && (
+                      <VStack ref={searchHostRef} gap={0}>
+                        <TextInput
+                          type="search"
+                          size="md"
+                          label="Search files"
+                          isLabelHidden
+                          placeholder="Search files…"
+                          startIcon={SearchIcon}
+                          hasClear
+                          value={searchInput}
+                          onChange={setSearchInput}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          width={220}
+                        />
+                      </VStack>
+                    )}
+                    {isTrashView && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        label="Empty trash"
+                        icon={<Icon icon={TrashIcon} size="sm" />}
+                        isDisabled={listQuery.isFetching || Boolean(activeError) || isEmptyingTrash}
+                        onClick={handleRequestEmptyTrash}
+                      />
+                    )}
+                    {selectedId === "my-files" && (
+                      <CreateActionMenu
+                        onCreateFolder={() => setIsCreateFolderOpen(true)}
+                        onUploadFiles={() => fileInputRef.current?.click()}
+                        onUploadFolder={() => folderInputRef.current?.click()}
+                      />
+                    )}
+                  </HStack>
+                </HStack>
+              </LayoutHeader>
+            }
+            content={
+              <LayoutContent padding={4} isScrollable={false}>
+                {isNodeView ? (
+                  <VStack
+                    ref={canvasRef}
+                    data-vexel-drive-canvas=""
+                    gap={3}
+                    height="100%"
+                    onClick={handleCanvasClick}
+                    {...marqueeHandlers}
+                    {...dropzoneHandlers}
+                  >
+                    <VStack data-vexel-command-slot="" gap={0} width="100%">
+                      {selection.selectedCount > 0 ? (
+                        <DriveSelectionBar
+                          selectedNodes={selection.selectedNodes}
+                          isTrashView={isTrashView}
+                          isStarredView={selectedId === "starred"}
+                          isDownloading={isDownloading}
+                          isMutating={isMutating}
+                          onShare={() => {
+                            const first = selection.selectedNodes[0];
+                            if (first) setSharingNodeId(first.id);
+                          }}
+                          onDownload={() => void handleDownloadSelected()}
+                          onMoveTo={() => setFolderPickerMode("move")}
+                          onCopyTo={() => setFolderPickerMode("copy")}
+                          onToggleStar={() => void handleToggleStarSelected()}
+                          onRename={() => {
+                            const first = selection.selectedNodes[0];
+                            if (first) setRenamingNode(first);
+                          }}
+                          onMoveToTrash={handleRequestMoveSelectedToTrash}
+                          onRestore={handleRestoreSelected}
+                          onPermanentDelete={() => setDeletingNodes(selection.selectedNodes)}
+                          onClearSelection={selection.clearSelection}
+                        />
+                      ) : (
+                        <DriveViewBar
+                          viewMode={viewMode}
+                          onViewModeChange={setViewMode}
+                          itemCount={activeItemCount ?? null}
+                          hasMoreItems={hasMoreItems}
+                          isRefreshing={
+                            isSearchActive ? searchQuery.isFetching : listQuery.isFetching
+                          }
+                          onRefresh={() => {
+                            void (isSearchActive ? searchQuery.refetch() : listQuery.refetch());
+                          }}
+                        />
+                      )}
+                    </VStack>
+                    <VStack data-vexel-drive-viewport="" gap={0} width="100%">
+                      <DriveFileList
+                        items={activeItems}
+                        isLoading={isLoadingItems}
+                        error={activeError}
+                        onRetry={() => {
+                          void (isSearchActive ? searchQuery.refetch() : listQuery.refetch());
+                        }}
+                        isTrashView={isTrashView}
+                        isSearchActive={isSearchActive}
+                        searchQuery={debouncedSearch}
+                        destination={activeDestination}
+                        sortBy={sortBy}
+                        sortDir={sortDir}
+                        onSortChange={handleSortChange}
+                        viewMode={viewMode}
+                        selection={selection}
+                        onOpenFolder={handleOpenFolder}
+                        onOpenFile={handleOpenFile}
+                        onShareNode={(node) => setSharingNodeId(node.id)}
+                        isDndEnabled={isInternalDndEnabled}
+                        activeDragIds={activeDragIds}
+                        hasNextPage={hasMoreItems}
+                        isFetchingNextPage={!isSearchActive && listQuery.isFetchingNextPage}
+                        onLoadMore={() => {
+                          if (
+                            !isSearchActive &&
+                            listQuery.hasNextPage &&
+                            !listQuery.isFetchingNextPage
+                          ) {
+                            void listQuery.fetchNextPage();
+                          }
+                        }}
+                        scrollResetKey={scrollResetKey}
+                      />
+                    </VStack>
+                    <VStack ref={marqueeBoxRef} data-vexel-marquee-box="" aria-hidden="true" />
+                  </VStack>
+                ) : (
+                  <SharedLinksView
+                    destination={activeDestination}
+                    onGoToMyFiles={() => handleSelectDestination("my-files")}
+                    onNavigateFolder={handleNavigateFolder}
+                  />
+                )}
+              </LayoutContent>
+            }
+          />
+        </VStack>
+        <DragOverlay dropAnimation={null}>
+          {activeDragNodes.length > 0 ? <DriveDragOverlayPill nodes={activeDragNodes} /> : null}
+        </DragOverlay>
+        <DriveDropOverlay isVisible={isDragOver} />
+
+        <CreateFolderDialog
+          isOpen={isCreateFolderOpen}
+          onOpenChange={setIsCreateFolderOpen}
+          parentId={currentFolderId}
+        />
+        <RenameNodeDialog node={renamingNode} onClose={() => setRenamingNode(null)} />
+        <ShareDialog node={sharingNode} onClose={() => setSharingNodeId(null)} />
+        <WorkspaceSettingsDialog
+          isOpen={isSettingsOpen}
+          onOpenChange={setIsSettingsOpen}
+          user={currentUser}
           storageMeter={storageMeter}
           isLoggingOut={isLoggingOut}
-          onOpenSettings={() =>
-            notifyPreview(
-              "Coming next in Phase 4",
-              "Settings & Admin console are next on the roadmap.",
-              "drive-settings-preview",
-            )
-          }
           onSignOut={handleSignOut}
         />
-      }
-    >
-      <Layout
-        height="fill"
-        header={
-          <LayoutHeader label="Workspace toolbar" padding={4}>
-            <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
-              {breadcrumbs.length > 0 ? (
-                <VStack data-vexel-drive-breadcrumbs="" gap={0}>
-                  <Breadcrumbs
-                    label="Folder path"
-                    separator={<Icon icon={ChevronRightIcon} size="sm" color="secondary" />}
-                  >
-                    <BreadcrumbItem onClick={() => handleNavigateFolder(null)}>
-                      My Files
-                    </BreadcrumbItem>
-                    {breadcrumbs.map((crumb, index) => {
-                      const isLast = index === breadcrumbs.length - 1;
-                      return (
-                        <BreadcrumbItem
-                          key={crumb.id}
-                          isCurrent={isLast}
-                          onClick={isLast ? undefined : () => handleNavigateFolder(crumb.id)}
-                        >
-                          {crumb.name}
-                        </BreadcrumbItem>
-                      );
-                    })}
-                  </Breadcrumbs>
-                </VStack>
-              ) : (
-                <Heading level={1}>{activeDestination.label}</Heading>
-              )}
-
-              <HStack vAlign="center" gap={2} wrap="wrap">
-                {selectedId === "my-files" && (
-                  <TextInput
-                    type="search"
-                    size="md"
-                    label="Search files"
-                    isLabelHidden
-                    placeholder="Search files…"
-                    startIcon={SearchIcon}
-                    hasClear
-                    value={searchInput}
-                    onChange={setSearchInput}
-                    width={220}
-                  />
-                )}
-                {isTrashView && (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    label="Empty trash"
-                    icon={<Icon icon={TrashIcon} size="sm" />}
-                    isDisabled={listQuery.isFetching || Boolean(activeError) || isEmptyingTrash}
-                    onClick={handleRequestEmptyTrash}
-                  />
-                )}
-                {selectedId === "my-files" && (
-                  <CreateActionMenu
-                    onCreateFolder={() => setIsCreateFolderOpen(true)}
-                    onUploadFiles={() => fileInputRef.current?.click()}
-                    onUploadFolder={() => folderInputRef.current?.click()}
-                  />
-                )}
-              </HStack>
-            </HStack>
-          </LayoutHeader>
-        }
-        content={
-          <LayoutContent padding={4} isScrollable={false}>
-            {isNodeView ? (
-              <VStack
-                ref={canvasRef}
-                data-vexel-drive-canvas=""
-                gap={3}
-                height="100%"
-                onClick={handleCanvasClick}
-                {...marqueeHandlers}
-                {...dropzoneHandlers}
-              >
-                <VStack data-vexel-command-slot="" gap={0} width="100%">
-                  {selection.selectedCount > 0 ? (
-                    <DriveSelectionBar
-                      selectedNodes={selection.selectedNodes}
-                      isTrashView={isTrashView}
-                      isStarredView={selectedId === "starred"}
-                      isDownloading={isDownloading}
-                      isMutating={isMutating}
-                      onDownload={() => void handleDownloadSelected()}
-                      onMoveTo={() => setFolderPickerMode("move")}
-                      onCopyTo={() => setFolderPickerMode("copy")}
-                      onToggleStar={() => void handleToggleStarSelected()}
-                      onRename={() => {
-                        const first = selection.selectedNodes[0];
-                        if (first) setRenamingNode(first);
-                      }}
-                      onMoveToTrash={handleRequestMoveSelectedToTrash}
-                      onRestore={handleRestoreSelected}
-                      onPermanentDelete={() => setDeletingNodes(selection.selectedNodes)}
-                      onClearSelection={selection.clearSelection}
-                    />
-                  ) : (
-                    <DriveViewBar
-                      viewMode={viewMode}
-                      onViewModeChange={setViewMode}
-                      itemCount={activeItemCount ?? null}
-                      hasMoreItems={hasMoreItems}
-                      isRefreshing={isSearchActive ? searchQuery.isFetching : listQuery.isFetching}
-                      onRefresh={() => {
-                        void (isSearchActive ? searchQuery.refetch() : listQuery.refetch());
-                      }}
-                    />
-                  )}
-                </VStack>
-                <VStack data-vexel-drive-viewport="" gap={0} width="100%">
-                  <DriveFileList
-                    items={activeItems}
-                    isLoading={isLoadingItems}
-                    error={activeError}
-                    onRetry={() => {
-                      void (isSearchActive ? searchQuery.refetch() : listQuery.refetch());
-                    }}
-                    isTrashView={isTrashView}
-                    isSearchActive={isSearchActive}
-                    searchQuery={debouncedSearch}
-                    destination={activeDestination}
-                    sortBy={sortBy}
-                    sortDir={sortDir}
-                    onSortChange={handleSortChange}
-                    viewMode={viewMode}
-                    selection={selection}
-                    onOpenFolder={handleOpenFolder}
-                    onOpenFile={handleOpenFile}
-                    hasNextPage={hasMoreItems}
-                    isFetchingNextPage={!isSearchActive && listQuery.isFetchingNextPage}
-                    onLoadMore={() => {
-                      if (
-                        !isSearchActive &&
-                        listQuery.hasNextPage &&
-                        !listQuery.isFetchingNextPage
-                      ) {
-                        void listQuery.fetchNextPage();
-                      }
-                    }}
-                    scrollResetKey={scrollResetKey}
-                  />
-                </VStack>
-                <VStack ref={marqueeBoxRef} data-vexel-marquee-box="" aria-hidden="true" />
-              </VStack>
-            ) : (
-              <VStack height="100%" vAlign="center" hAlign="center">
-                <EmptyState
-                  headingLevel={2}
-                  title={activeDestination.emptyTitle}
-                  description={activeDestination.emptyDescription}
-                  icon={<EmptyIllustration src={activeDestination.illustrationSrc} />}
-                />
-              </VStack>
-            )}
-          </LayoutContent>
-        }
-      />
-      <DriveDropOverlay isVisible={isDragOver} />
-
-      <CreateFolderDialog
-        isOpen={isCreateFolderOpen}
-        onOpenChange={setIsCreateFolderOpen}
-        parentId={currentFolderId}
-      />
-      <RenameNodeDialog node={renamingNode} onClose={() => setRenamingNode(null)} />
-      <FolderPickerDialog
-        mode={folderPickerMode}
-        selectedNodes={selection.selectedNodes}
-        initialFolderId={currentFolderId}
-        isPending={isMoving || isCopying}
-        onClose={() => setFolderPickerMode(null)}
-        onConfirm={handleConfirmFolderPicker}
-      />
-      <FilePreviewModal
-        node={previewNode}
-        siblingFiles={previewableFiles}
-        onSelectNode={handleSelectPreviewFile}
-        onClose={handleClosePreview}
-      />
-      <ConfirmDeleteDialog
-        isOpen={trashingNodes.length > 0}
-        title={
-          trashingNodes.length === 1
-            ? "Move to Trash?"
-            : `Move ${trashingNodes.length} items to Trash?`
-        }
-        description={
-          trashingNodes.length === 1
-            ? `"${trashingNodes[0]?.name}" will be moved to Trash. You can restore it anytime from Trash.`
-            : `${trashingNodes.length} selected items will be moved to Trash. You can restore them anytime from Trash.`
-        }
-        confirmLabel="Move to Trash"
-        confirmVariant="primary"
-        isPending={isTrashing}
-        onCancel={() => setTrashingNodes([])}
-        onConfirm={handleConfirmMoveToTrash}
-      />
-      <ConfirmDeleteDialog
-        isOpen={deletingNodes.length > 0}
-        title={
-          deletingNodes.length === 1
-            ? "Delete permanently?"
-            : `Delete ${deletingNodes.length} items permanently?`
-        }
-        description={
-          deletingNodes.length === 1
-            ? `"${deletingNodes[0]?.name}" will be permanently deleted and cannot be recovered.`
-            : `${deletingNodes.length} selected items will be permanently deleted and cannot be recovered.`
-        }
-        confirmLabel="Delete permanently"
-        isPending={isDeletingPermanently}
-        onCancel={() => setDeletingNodes([])}
-        onConfirm={handleConfirmPermanentDelete}
-      />
-      <ConfirmDeleteDialog
-        isOpen={isEmptyTrashConfirmOpen}
-        title="Empty Trash?"
-        description="All items in Trash will be permanently deleted and cannot be recovered."
-        confirmLabel="Empty trash"
-        isPending={isEmptyingTrash}
-        onCancel={() => setIsEmptyTrashConfirmOpen(false)}
-        onConfirm={handleConfirmEmptyTrash}
-      />
-      <UploadQueueCard />
-      <input
-        ref={fileInputRef}
-        data-vexel-hidden-input=""
-        type="file"
-        multiple
-        onChange={handleFilesSelected}
-        aria-hidden="true"
-        tabIndex={-1}
-      />
-      <input
-        ref={folderInputRef}
-        data-vexel-hidden-input=""
-        type="file"
-        multiple
-        webkitdirectory=""
-        onChange={handleFolderSelected}
-        aria-hidden="true"
-        tabIndex={-1}
-      />
-    </AppShell>
+        <FolderPickerDialog
+          mode={folderPickerMode}
+          selectedNodes={selection.selectedNodes}
+          initialFolderId={currentFolderId}
+          isPending={isMoving || isCopying}
+          onClose={() => setFolderPickerMode(null)}
+          onConfirm={handleConfirmFolderPicker}
+        />
+        <FilePreviewModal
+          node={previewNode}
+          siblingFiles={previewableFiles}
+          onSelectNode={handleSelectPreviewFile}
+          onClose={handleClosePreview}
+        />
+        <ConfirmDeleteDialog
+          isOpen={trashingNodes.length > 0}
+          title={
+            trashingNodes.length === 1
+              ? "Move to Trash?"
+              : `Move ${trashingNodes.length} items to Trash?`
+          }
+          description={
+            trashingNodes.length === 1
+              ? `"${trashingNodes[0]?.name}" will be moved to Trash. You can restore it anytime from Trash.`
+              : `${trashingNodes.length} selected items will be moved to Trash. You can restore them anytime from Trash.`
+          }
+          confirmLabel="Move to Trash"
+          confirmVariant="primary"
+          isPending={isTrashing}
+          onCancel={() => setTrashingNodes([])}
+          onConfirm={handleConfirmMoveToTrash}
+        />
+        <ConfirmDeleteDialog
+          isOpen={deletingNodes.length > 0}
+          title={
+            deletingNodes.length === 1
+              ? "Delete permanently?"
+              : `Delete ${deletingNodes.length} items permanently?`
+          }
+          description={
+            deletingNodes.length === 1
+              ? `"${deletingNodes[0]?.name}" will be permanently deleted and cannot be recovered.`
+              : `${deletingNodes.length} selected items will be permanently deleted and cannot be recovered.`
+          }
+          confirmLabel="Delete permanently"
+          isPending={isDeletingPermanently}
+          onCancel={() => setDeletingNodes([])}
+          onConfirm={handleConfirmPermanentDelete}
+        />
+        <ConfirmDeleteDialog
+          isOpen={isEmptyTrashConfirmOpen}
+          title="Empty Trash?"
+          description="All items in Trash will be permanently deleted and cannot be recovered."
+          confirmLabel="Empty trash"
+          isPending={isEmptyingTrash}
+          onCancel={() => setIsEmptyTrashConfirmOpen(false)}
+          onConfirm={handleConfirmEmptyTrash}
+        />
+        <UploadQueueCard />
+        <input
+          ref={fileInputRef}
+          data-vexel-hidden-input=""
+          type="file"
+          multiple
+          onChange={handleFilesSelected}
+          aria-hidden="true"
+          tabIndex={-1}
+        />
+        <input
+          ref={folderInputRef}
+          data-vexel-hidden-input=""
+          type="file"
+          multiple
+          webkitdirectory=""
+          onChange={handleFolderSelected}
+          aria-hidden="true"
+          tabIndex={-1}
+        />
+      </AppShell>
+    </DndContext>
   );
 }

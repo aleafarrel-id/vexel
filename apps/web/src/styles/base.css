@@ -44,6 +44,12 @@
   object-fit: contain;
 }
 
+[data-vexel-folder-icon] {
+  color: var(--vexel-folder-yellow, var(--color-warning));
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
 [data-vexel-empty-illustration] {
   display: block;
   object-fit: contain;

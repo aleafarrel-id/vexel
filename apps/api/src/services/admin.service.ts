@@ -1,4 +1,5 @@
 import type {
+  AdminActivityPointDto,
   AdminInviteDto,
   AdminOverviewDto,
   AdminSettingsDto,
@@ -12,6 +13,7 @@ import type {
 } from "@vexel/shared";
 import type { AppEnv } from "../config/env";
 import type { DatabaseContext } from "../db";
+import type { DailyUploadActivityRow } from "../db/repositories/node.repo";
 import type { InviteRow, SystemSettingsMap, UserRow } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
 import type { StorageAdapter } from "../storage/adapter";
@@ -19,6 +21,41 @@ import { generateOpaqueToken } from "./auth.service";
 import type { ThumbnailService } from "./thumbnail.service";
 
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000; // 1 hour per spec
+const OVERVIEW_ACTIVITY_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function formatUtcDayKey(timestampMs: number): string {
+  return new Date(timestampMs).toISOString().slice(0, 10);
+}
+
+/**
+ * Produces a continuous UTC daily series for the last `days` calendar days,
+ * zero-filling days without file writes so time-series charts render cleanly.
+ */
+export function buildDailyActivitySeries(
+  rows: readonly DailyUploadActivityRow[],
+  days = OVERVIEW_ACTIVITY_DAYS,
+  nowMs = Date.now(),
+): AdminActivityPointDto[] {
+  const byDate = new Map(rows.map((row) => [row.date, row]));
+  const todayUtcStartMs = Date.UTC(
+    new Date(nowMs).getUTCFullYear(),
+    new Date(nowMs).getUTCMonth(),
+    new Date(nowMs).getUTCDate(),
+  );
+
+  const series: AdminActivityPointDto[] = [];
+  for (let offset = days - 1; offset >= 0; offset -= 1) {
+    const dayKey = formatUtcDayKey(todayUtcStartMs - offset * DAY_MS);
+    const existing = byDate.get(dayKey);
+    series.push({
+      date: dayKey,
+      filesAdded: existing?.filesAdded ?? 0,
+      bytesAdded: existing?.bytesAdded ?? 0,
+    });
+  }
+  return series;
+}
 
 export function toAdminUserDto(row: UserRow): AdminUserDto {
   return {
@@ -34,13 +71,18 @@ export function toAdminUserDto(row: UserRow): AdminUserDto {
   };
 }
 
-export function toAdminSettingsDto(settings: SystemSettingsMap): AdminSettingsDto {
+export function toAdminSettingsDto(
+  settings: SystemSettingsMap,
+  storageDriver: "local" | "s3",
+): AdminSettingsDto {
   return {
     setupCompleted: settings.setup_completed,
     instanceName: settings.instance_name,
     registrationMode: settings.registration_mode,
     defaultQuotaBytes: settings.default_quota_bytes,
     maxFileSizeBytes: settings.max_file_size_bytes,
+    storagePlanBytes: settings.storage_plan_bytes,
+    storageDriver,
   };
 }
 
@@ -82,9 +124,19 @@ export class AdminService {
   }
 
   public async getOverview(): Promise<AdminOverviewDto> {
-    const [userStats, nodeStats] = await Promise.all([
+    const nowMs = Date.now();
+    const todayUtcStartMs = Date.UTC(
+      new Date(nowMs).getUTCFullYear(),
+      new Date(nowMs).getUTCMonth(),
+      new Date(nowMs).getUTCDate(),
+    );
+    const sinceMs = todayUtcStartMs - (OVERVIEW_ACTIVITY_DAYS - 1) * DAY_MS;
+
+    const [userStats, nodeStats, storagePlanBytes, dailyRows] = await Promise.all([
       this.db.repos.users.getAdminStats(),
       this.db.repos.nodes.getAdminNodeStats(),
+      this.db.repos.settings.get("storage_plan_bytes"),
+      this.db.repos.nodes.getDailyUploadActivity(sinceMs),
     ]);
 
     return {
@@ -93,9 +145,11 @@ export class AdminService {
       totalFiles: nodeStats.totalFiles,
       totalFolders: nodeStats.totalFolders,
       totalStorageUsed: userStats.totalStorageUsed,
+      storagePlanBytes,
       dbDriver: this.db.driver,
       storageDriver: this.storage.driverName,
       thumbnailQueueDepth: this.thumbnailService.getQueueDepth(),
+      activity: buildDailyActivitySeries(dailyRows, OVERVIEW_ACTIVITY_DAYS, nowMs),
     };
   }
 
@@ -187,7 +241,7 @@ export class AdminService {
 
   public async getSettings(): Promise<AdminSettingsDto> {
     const settings = await this.db.repos.settings.getAll();
-    return toAdminSettingsDto(settings);
+    return toAdminSettingsDto(settings, this.storage.driverName);
   }
 
   public async updateSettings(input: UpdateAdminSettingsRequest): Promise<AdminSettingsDto> {
@@ -204,10 +258,13 @@ export class AdminService {
     if (input.maxFileSizeBytes !== undefined) {
       updates.push(this.db.repos.settings.set("max_file_size_bytes", input.maxFileSizeBytes));
     }
+    if (input.storagePlanBytes !== undefined) {
+      updates.push(this.db.repos.settings.set("storage_plan_bytes", input.storagePlanBytes));
+    }
     await Promise.all(updates);
 
     const refreshed = await this.db.repos.settings.getAll();
-    return toAdminSettingsDto(refreshed);
+    return toAdminSettingsDto(refreshed, this.storage.driverName);
   }
 
   public async listInvites(): Promise<AdminInviteDto[]> {

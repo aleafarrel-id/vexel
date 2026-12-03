@@ -87,5 +87,7 @@ export type DiskSpace = z.infer<typeof DiskSpaceSchema>;
 export const SystemStorageStatusSchema = z.object({
   driver: z.enum(["local", "s3"]),
   disk: DiskSpaceSchema.nullable(),
+  planCapacityBytes: z.number().int().positive().nullable().optional(),
+  workspaceStorageUsed: z.number().int().nonnegative().nullable().optional(),
 });
 export type SystemStorageStatus = z.infer<typeof SystemStorageStatusSchema>;

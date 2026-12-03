@@ -146,6 +146,22 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
       const aliceList = await db.repos.shares.listByCreatedBy(aliceId);
       expect(aliceList).toHaveLength(1);
       expect(await db.repos.shares.listByCreatedBy(bobId)).toHaveLength(0);
+      expect(await db.repos.shares.listByNodeId(folderId, aliceId)).toHaveLength(1);
+      expect(await db.repos.shares.listByNodeId(folderId, bobId)).toHaveLength(0);
+
+      // Active shared node lookup respects expiry and download limits
+      const activeSet = await db.repos.shares.findActiveSharedNodeIds(
+        aliceId,
+        [folderId],
+        Date.now(),
+      );
+      expect(activeSet.has(folderId)).toBe(true);
+      const expiredCheck = await db.repos.shares.findActiveSharedNodeIds(
+        aliceId,
+        [folderId],
+        Date.now() + 120_000,
+      );
+      expect(expiredCheck.has(folderId)).toBe(false);
 
       // Cross-user anti-IDOR: Bob cannot update or delete Alice's share
       const bobUpdate = await db.repos.shares.update(share.id, bobId, { permission: "EDITOR" });

@@ -2,6 +2,7 @@ import type { UploadPartUrlDto, UploadSessionDto, UploadedPartDto } from "@vexel
 import { apiClient, parseApiError } from "../../../lib/api-client";
 import { authKeys } from "../../../lib/queries/auth.queries";
 import { nodeKeys } from "../../../lib/queries/nodes.queries";
+import { publicShareKeys } from "../../../lib/queries/public-share.queries";
 import { systemKeys } from "../../../lib/queries/system.queries";
 import { queryClient } from "../../../lib/query-client";
 import {
@@ -42,6 +43,10 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+function shareHeaders(shareToken: string | null): Record<string, string> {
+  return shareToken ? { "X-Share-Token": shareToken } : {};
+}
+
 async function initUploadSession(task: UploadTask, signal: AbortSignal): Promise<UploadSessionDto> {
   const res = await fetch("/api/uploads/init", {
     method: "POST",
@@ -52,6 +57,7 @@ async function initUploadSession(task: UploadTask, signal: AbortSignal): Promise
       fileName: task.fileName,
       mimeType: task.file.type || "application/octet-stream",
       totalSize: task.totalBytes,
+      ...(task.shareToken ? { shareToken: task.shareToken } : {}),
     }),
     signal,
   });
@@ -65,13 +71,17 @@ async function uploadPartViaProxy(params: {
   readonly uploadId: string;
   readonly partNumber: number;
   readonly chunk: Blob;
+  readonly shareToken: string | null;
   readonly signal: AbortSignal;
 }): Promise<UploadedPartDto> {
-  const { uploadId, partNumber, chunk, signal } = params;
+  const { uploadId, partNumber, chunk, shareToken, signal } = params;
   const partRes = await fetch(`/api/uploads/${encodeURIComponent(uploadId)}/part/${partNumber}`, {
     method: "PUT",
     credentials: "include",
-    headers: { "Content-Type": "application/octet-stream" },
+    headers: {
+      "Content-Type": "application/octet-stream",
+      ...shareHeaders(shareToken),
+    },
     body: chunk,
     signal,
   });
@@ -85,16 +95,18 @@ async function uploadSinglePart(params: {
   readonly uploadId: string;
   readonly partNumber: number;
   readonly chunk: Blob;
+  readonly shareToken: string | null;
   readonly directUpload: boolean;
   readonly onFallbackToProxy: () => void;
   readonly signal: AbortSignal;
 }): Promise<UploadedPartDto> {
-  const { uploadId, partNumber, chunk, directUpload, onFallbackToProxy, signal } = params;
+  const { uploadId, partNumber, chunk, shareToken, directUpload, onFallbackToProxy, signal } =
+    params;
 
   if (directUpload) {
     const urlRes = await fetch(
       `/api/uploads/${encodeURIComponent(uploadId)}/part-url/${partNumber}`,
-      { credentials: "include", signal },
+      { credentials: "include", headers: shareHeaders(shareToken), signal },
     );
     if (!urlRes.ok) {
       throw await parseApiError(urlRes, "Unable to prepare part upload.");
@@ -114,7 +126,7 @@ async function uploadSinglePart(params: {
       if (!etag) {
         // Bucket CORS is likely missing ExposeHeaders: ["ETag"]; fall back to server proxy.
         onFallbackToProxy();
-        return uploadPartViaProxy({ uploadId, partNumber, chunk, signal });
+        return uploadPartViaProxy({ uploadId, partNumber, chunk, shareToken, signal });
       }
       return { partNumber, etag };
     } catch (err) {
@@ -122,19 +134,20 @@ async function uploadSinglePart(params: {
       // Direct browser-to-S3/R2 PUT blocked by CORS or network; transparently fall back to API proxy.
       if (err instanceof TypeError) {
         onFallbackToProxy();
-        return uploadPartViaProxy({ uploadId, partNumber, chunk, signal });
+        return uploadPartViaProxy({ uploadId, partNumber, chunk, shareToken, signal });
       }
       throw err;
     }
   }
 
-  return uploadPartViaProxy({ uploadId, partNumber, chunk, signal });
+  return uploadPartViaProxy({ uploadId, partNumber, chunk, shareToken, signal });
 }
 
 async function uploadPartWithRetry(params: {
   readonly uploadId: string;
   readonly partNumber: number;
   readonly chunk: Blob;
+  readonly shareToken: string | null;
   readonly getDirectUpload: () => boolean;
   readonly onFallbackToProxy: () => void;
   readonly signal: AbortSignal;
@@ -146,6 +159,7 @@ async function uploadPartWithRetry(params: {
         uploadId: params.uploadId,
         partNumber: params.partNumber,
         chunk: params.chunk,
+        shareToken: params.shareToken,
         directUpload: params.getDirectUpload(),
         onFallbackToProxy: params.onFallbackToProxy,
         signal: params.signal,
@@ -164,13 +178,14 @@ async function uploadPartWithRetry(params: {
 async function completeUploadSession(
   uploadId: string,
   parts: readonly UploadedPartDto[],
+  shareToken: string | null,
   signal: AbortSignal,
 ): Promise<void> {
   const sorted = [...parts].sort((a, b) => a.partNumber - b.partNumber);
   const res = await fetch(`/api/uploads/${encodeURIComponent(uploadId)}/complete`, {
     method: "POST",
     credentials: "include",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...shareHeaders(shareToken) },
     body: JSON.stringify({ parts: sorted }),
     signal,
   });
@@ -179,11 +194,12 @@ async function completeUploadSession(
   }
 }
 
-async function abortServerUpload(uploadId: string): Promise<void> {
+async function abortServerUpload(uploadId: string, shareToken: string | null): Promise<void> {
   try {
     await fetch(`/api/uploads/${encodeURIComponent(uploadId)}`, {
       method: "DELETE",
       credentials: "include",
+      headers: shareHeaders(shareToken),
     });
   } catch {
     // Housekeeping purges stale upload sessions if the abort request fails.
@@ -261,6 +277,7 @@ async function runUploadTask(taskId: string): Promise<void> {
           uploadId,
           partNumber,
           chunk,
+          shareToken: initialTask.shareToken,
           getDirectUpload: () => directUpload,
           onFallbackToProxy: () => {
             directUpload = false;
@@ -287,7 +304,12 @@ async function runUploadTask(taskId: string): Promise<void> {
 
     if (controller.signal.aborted) return;
 
-    await completeUploadSession(uploadId, Array.from(completedMap.values()), controller.signal);
+    await completeUploadSession(
+      uploadId,
+      Array.from(completedMap.values()),
+      initialTask.shareToken,
+      controller.signal,
+    );
 
     useUploadStore.getState().updateTask(taskId, {
       status: "completed",
@@ -296,11 +318,17 @@ async function runUploadTask(taskId: string): Promise<void> {
       errorMessage: null,
     });
 
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: nodeKeys.all }),
-      queryClient.invalidateQueries({ queryKey: authKeys.me() }),
-      queryClient.invalidateQueries({ queryKey: systemKeys.storage() }),
-    ]);
+    if (initialTask.shareToken) {
+      await queryClient.invalidateQueries({
+        queryKey: publicShareKeys.byToken(initialTask.shareToken),
+      });
+    } else {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: nodeKeys.all }),
+        queryClient.invalidateQueries({ queryKey: authKeys.me() }),
+        queryClient.invalidateQueries({ queryKey: systemKeys.storage() }),
+      ]);
+    }
   } catch (err) {
     if (isAbortError(err)) {
       return;
@@ -370,7 +398,7 @@ export function cancelUploadTask(taskId: string): void {
   }
   useUploadStore.getState().removeTask(taskId);
   if (task?.uploadId && task.status !== "completed") {
-    void abortServerUpload(task.uploadId);
+    void abortServerUpload(task.uploadId, task.shareToken);
   }
 }
 

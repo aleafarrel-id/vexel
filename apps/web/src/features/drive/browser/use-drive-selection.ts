@@ -1,9 +1,10 @@
 import type { NodeDto } from "@vexel/shared";
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { hasOpenOverlay, isEditableShortcutTarget } from "./use-drive-keyboard-shortcuts";
 
-export interface DriveSelectionController {
+export interface DriveSelectionController<T extends { readonly id: string } = NodeDto> {
   readonly selectedIds: ReadonlySet<string>;
-  readonly selectedNodes: readonly NodeDto[];
+  readonly selectedNodes: readonly T[];
   readonly selectedCount: number;
   readonly isAllSelected: boolean;
   readonly isIndeterminate: boolean;
@@ -16,11 +17,13 @@ export interface DriveSelectionController {
 }
 
 /**
- * Manages single, multi, and Shift-range row selection for the active Drive
- * list, automatically pruning stale IDs on navigation/refresh and binding
- * Escape (clear) and Ctrl/Cmd+A (select all) when no text input is focused.
+ * Manages single, multi, and Shift-range row selection for the active list,
+ * automatically pruning stale IDs on navigation/refresh and binding
+ * Escape (clear) and Ctrl/Cmd+A (select all) when no text input or dialog is active.
  */
-export function useDriveSelection(items: readonly NodeDto[]): DriveSelectionController {
+export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
+  items: readonly T[],
+): DriveSelectionController<T> {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [anchorId, setAnchorId] = useState<string | null>(null);
 
@@ -115,13 +118,9 @@ export function useDriveSelection(items: readonly NodeDto[]): DriveSelectionCont
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (document.querySelector('[role="dialog"]')) return;
-      const target = event.target as HTMLElement | null;
-      const isEditable =
-        target instanceof HTMLInputElement ||
-        target instanceof HTMLTextAreaElement ||
-        target?.isContentEditable;
-      if (isEditable) return;
+      if (event.defaultPrevented || event.isComposing) return;
+      if (hasOpenOverlay()) return;
+      if (isEditableShortcutTarget(event.target)) return;
 
       if (event.key === "Escape" && selectedIds.size > 0) {
         event.preventDefault();

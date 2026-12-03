@@ -1,0 +1,568 @@
+import { Badge } from "@astryxdesign/core/Badge";
+import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
+import { Button } from "@astryxdesign/core/Button";
+import { Card } from "@astryxdesign/core/Card";
+import { Center } from "@astryxdesign/core/Center";
+import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Icon } from "@astryxdesign/core/Icon";
+import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
+import { useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useSearch } from "@tanstack/react-router";
+import {
+  type NodeDto,
+  type NodeSortField,
+  type SharePublicInfoDto,
+  type SortDirection,
+  formatBytes,
+} from "@vexel/shared";
+import { type ChangeEvent, type MouseEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FolderGlyph } from "../../components/FolderGlyph";
+import { NodePreview } from "../../components/NodePreview";
+import { ApiClientError } from "../../lib/api-client";
+import {
+  ChevronRightIcon,
+  CloseIcon,
+  DownloadIcon,
+  FolderIcon,
+  FolderSolidIcon,
+  PlusIcon,
+  RenameIcon,
+  TrashIcon,
+  UploadIcon,
+} from "../../lib/icons";
+import {
+  downloadPublicShareArchive,
+  getPublicShareDownloadUrl,
+  publicShareKeys,
+  useDeletePublicShareNode,
+  usePublicShareNodes,
+} from "../../lib/queries/public-share.queries";
+import { useAppToast } from "../../lib/toast";
+import { useViewStore } from "../../stores/view.store";
+import { DriveFileList } from "../drive/browser/DriveFileList";
+import { DriveViewBar } from "../drive/browser/DriveViewBar";
+import { useDriveSelection } from "../drive/browser/use-drive-selection";
+import { ConfirmDeleteDialog } from "../drive/dialogs/DriveDialogs";
+import { type DriveDestination, formatNodeDate } from "../drive/layout/drive-destinations";
+import { UploadQueueCard } from "../drive/uploads/UploadQueueCard";
+import { enqueueFileUploads } from "../drive/uploads/upload-engine";
+import { FilePreviewModal } from "../preview/FilePreviewModal";
+import { formatShareDate } from "../share/share-form";
+import { GuestCreateFolderDialog, GuestRenameDialog } from "./PublicShareDialogs";
+import { sortGuestNodes } from "./public-share-helpers";
+
+const GUEST_DESTINATION: DriveDestination = {
+  id: "shared",
+  label: "Shared folder",
+  icon: FolderIcon,
+  activeIcon: FolderSolidIcon,
+  emptyTitle: "This folder is empty",
+  emptyDescription: "No files have been added to this folder yet.",
+  illustrationSrc: "/empty-state.svg",
+};
+
+const KEEP_SELECTION_CLICK_SELECTOR =
+  '[data-vexel-node-row], [data-vexel-selection-bar], [data-vexel-view-bar], [data-vexel-upload-tray], thead, button, a, input, label, [role="checkbox"], [role="menu"], [role="dialog"]';
+
+interface GuestSelectionBarProps {
+  readonly selectedNodes: readonly NodeDto[];
+  readonly allowDownload: boolean;
+  readonly isEditor: boolean;
+  readonly isDownloading: boolean;
+  readonly isDeleting: boolean;
+  readonly onDownload: () => void;
+  readonly onRename: () => void;
+  readonly onDelete: () => void;
+  readonly onClearSelection: () => void;
+}
+
+function GuestSelectionBar({
+  selectedNodes,
+  allowDownload,
+  isEditor,
+  isDownloading,
+  isDeleting,
+  onDownload,
+  onRename,
+  onDelete,
+  onClearSelection,
+}: GuestSelectionBarProps) {
+  const count = selectedNodes.length;
+  const isSingle = count === 1;
+
+  return (
+    <Card data-vexel-selection-bar="" variant="muted" padding={2} width="100%">
+      <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
+        <HStack vAlign="center" gap={1} wrap="wrap">
+          {allowDownload && (
+            <Button
+              variant="ghost"
+              size="sm"
+              label="Download"
+              icon={<Icon icon={DownloadIcon} size="sm" />}
+              isLoading={isDownloading}
+              isDisabled={isDeleting}
+              onClick={onDownload}
+            />
+          )}
+          {isEditor && isSingle && (
+            <Button
+              variant="ghost"
+              size="sm"
+              label="Rename"
+              icon={<Icon icon={RenameIcon} size="sm" />}
+              isDisabled={isDeleting}
+              onClick={onRename}
+            />
+          )}
+          {isEditor && (
+            <Button
+              variant="ghost"
+              size="sm"
+              label="Delete"
+              icon={<Icon icon={TrashIcon} size="sm" />}
+              isDisabled={isDeleting}
+              onClick={onDelete}
+            />
+          )}
+        </HStack>
+
+        <Button
+          variant="secondary"
+          size="sm"
+          label={`${count} selected`}
+          icon={<Icon icon={CloseIcon} size="sm" />}
+          onClick={onClearSelection}
+        />
+      </HStack>
+    </Card>
+  );
+}
+
+export interface PublicShareWorkspaceProps {
+  readonly token: string;
+  readonly info: SharePublicInfoDto;
+}
+
+export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps) {
+  const search = useSearch({ from: "/s/$token" });
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const showToast = useAppToast();
+
+  const currentFolderId: string | null = info.type === "FOLDER" ? (search.folder ?? null) : null;
+  const isEditor = info.type === "FOLDER" && info.permission === "EDITOR";
+
+  const viewMode = useViewStore((s) => s.viewMode);
+  const setViewMode = useViewStore((s) => s.setViewMode);
+  const [sortBy, setSortBy] = useState<NodeSortField>("name");
+  const [sortDir, setSortDir] = useState<SortDirection>("asc");
+  const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
+  const [renamingNode, setRenamingNode] = useState<NodeDto | null>(null);
+  const [deletingNodes, setDeletingNodes] = useState<readonly NodeDto[]>([]);
+  const [isDownloading, setIsDownloading] = useState(false);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const nodesQuery = usePublicShareNodes(token, currentFolderId, true);
+  const { mutate: deleteGuestNodes, isPending: isDeleting } = useDeletePublicShareNode(token);
+
+  useEffect(() => {
+    const err = nodesQuery.error;
+    if (!(err instanceof ApiClientError)) return;
+    if (err.code === "SHARE_PASSWORD_REQUIRED" || err.code === "SHARE_EXPIRED") {
+      void queryClient.invalidateQueries({ queryKey: publicShareKeys.info(token) });
+      return;
+    }
+    if (currentFolderId && (err.status === 404 || err.code === "NODE_OUT_OF_SHARE_SCOPE")) {
+      void navigate({ to: "/s/$token", params: { token }, search: {}, replace: true });
+    }
+  }, [currentFolderId, navigate, nodesQuery.error, queryClient, token]);
+
+  const sortedItems = useMemo(
+    () => sortGuestNodes(nodesQuery.data?.items ?? [], sortBy, sortDir),
+    [nodesQuery.data?.items, sortBy, sortDir],
+  );
+  const breadcrumbs = nodesQuery.data?.breadcrumbs ?? [];
+  const sharedSingleFile = info.type === "FILE" ? (sortedItems[0] ?? null) : null;
+
+  const previewableFiles = useMemo(
+    () => sortedItems.filter((item) => item.type === "FILE"),
+    [sortedItems],
+  );
+  const previewNode = useMemo(() => {
+    if (!search.preview) return null;
+    return previewableFiles.find((item) => item.id === search.preview) ?? null;
+  }, [previewableFiles, search.preview]);
+
+  const selection = useDriveSelection(sortedItems);
+
+  const handleNavigateFolder = (folderId: string | null) => {
+    void navigate({
+      to: "/s/$token",
+      params: { token },
+      search: folderId ? { folder: folderId } : {},
+    });
+    selection.clearSelection();
+  };
+
+  const handleOpenFile = (file: NodeDto) => {
+    void navigate({
+      to: "/s/$token",
+      params: { token },
+      search: (prev) => ({ ...prev, preview: file.id }),
+    });
+  };
+
+  const handleSelectPreviewFile = (file: NodeDto) => {
+    void navigate({
+      to: "/s/$token",
+      params: { token },
+      search: (prev) => ({ ...prev, preview: file.id }),
+      replace: true,
+    });
+  };
+
+  const handleClosePreview = () => {
+    void navigate({
+      to: "/s/$token",
+      params: { token },
+      search: ({ preview: _omitted, ...rest }) => rest,
+    });
+  };
+
+  const handleDownloadTargets = async (targets?: readonly NodeDto[]) => {
+    if (!info.allowDownload) return;
+    if (targets && targets.length === 1 && targets[0]?.type === "FILE") {
+      window.location.assign(getPublicShareDownloadUrl(token, targets[0].id));
+      return;
+    }
+
+    setIsDownloading(true);
+    try {
+      await downloadPublicShareArchive(
+        token,
+        targets && targets.length > 0 ? targets.map((item) => item.id) : undefined,
+      );
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Unable to download",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setIsDownloading(false);
+    }
+  };
+
+  const handleFilesSelected = (event: ChangeEvent<HTMLInputElement>) => {
+    const selectedFiles = event.target.files ? Array.from(event.target.files) : [];
+    event.target.value = "";
+    if (selectedFiles.length === 0) return;
+    enqueueFileUploads(
+      selectedFiles.map((file) => ({
+        file,
+        parentId: currentFolderId,
+        shareToken: token,
+      })),
+    );
+  };
+
+  const handleConfirmDelete = () => {
+    if (deletingNodes.length === 0) return;
+    const targets = deletingNodes;
+    deleteGuestNodes(
+      targets.map((node) => node.id),
+      {
+        onSuccess: () => {
+          showToast({
+            title:
+              targets.length === 1
+                ? `Removed "${targets[0]?.name}"`
+                : `Removed ${targets.length} items`,
+            uniqueID: "guest-delete-batch",
+          });
+          setDeletingNodes([]);
+          selection.clearSelection();
+        },
+        onError: (err) => {
+          showToast({
+            type: "error",
+            title: "Unable to delete",
+            description: err instanceof Error ? err.message : undefined,
+          });
+        },
+      },
+    );
+  };
+
+  const handleCanvasClick = (event: MouseEvent<HTMLElement>) => {
+    if (selection.selectedCount === 0) return;
+    if (event.target instanceof Element && event.target.closest(KEEP_SELECTION_CLICK_SELECTOR)) {
+      return;
+    }
+    selection.clearSelection();
+  };
+
+  const createMenuItems = useMemo<DropdownMenuOption[]>(
+    () => [
+      {
+        label: "New folder",
+        icon: <FolderGlyph size="sm" />,
+        onClick: () => setIsCreateFolderOpen(true),
+      },
+      { type: "divider" },
+      {
+        label: "Upload files",
+        icon: UploadIcon,
+        onClick: () => fileInputRef.current?.click(),
+      },
+    ],
+    [],
+  );
+
+  const rootCrumbId = breadcrumbs[0]?.id ?? null;
+
+  return (
+    <VStack data-vexel-public-share-shell="" width="100%" gap={0}>
+      <Layout
+        height="fill"
+        header={
+          <LayoutHeader label="Shared workspace" padding={4}>
+            <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
+              <HStack vAlign="center" gap={3} wrap="wrap">
+                <img src="/vexel-logo.svg" alt="Vexel" width={28} height={28} />
+                {info.type === "FOLDER" && breadcrumbs.length > 1 ? (
+                  <VStack data-vexel-drive-breadcrumbs="" gap={0}>
+                    <Breadcrumbs
+                      label="Shared folder path"
+                      separator={<Icon icon={ChevronRightIcon} size="sm" color="secondary" />}
+                    >
+                      {breadcrumbs.map((crumb, index) => {
+                        const isLast = index === breadcrumbs.length - 1;
+                        const isRoot = crumb.id === rootCrumbId;
+                        return (
+                          <BreadcrumbItem
+                            key={crumb.id}
+                            isCurrent={isLast}
+                            onClick={
+                              isLast
+                                ? undefined
+                                : () => handleNavigateFolder(isRoot ? null : crumb.id)
+                            }
+                          >
+                            {crumb.name}
+                          </BreadcrumbItem>
+                        );
+                      })}
+                    </Breadcrumbs>
+                  </VStack>
+                ) : (
+                  <Heading level={1}>{info.name}</Heading>
+                )}
+
+                <HStack vAlign="center" gap={1.5}>
+                  <Badge variant="neutral" label={isEditor ? "Can edit" : "Can view"} />
+                  {info.expiresAt !== null && (
+                    <Text type="supporting" size="xsm" hasTabularNumbers>
+                      Ends {formatShareDate(info.expiresAt)}
+                    </Text>
+                  )}
+                </HStack>
+              </HStack>
+
+              <HStack vAlign="center" gap={2}>
+                {info.allowDownload && info.type === "FOLDER" && (
+                  <Button
+                    variant={isEditor ? "secondary" : "primary"}
+                    size="sm"
+                    label="Download all"
+                    icon={<Icon icon={DownloadIcon} size="sm" />}
+                    isLoading={isDownloading}
+                    isDisabled={nodesQuery.isPending || sortedItems.length === 0}
+                    onClick={() => void handleDownloadTargets()}
+                  />
+                )}
+                {info.allowDownload && info.type === "FILE" && sharedSingleFile && (
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    label="Download"
+                    icon={<Icon icon={DownloadIcon} size="sm" />}
+                    href={getPublicShareDownloadUrl(token, sharedSingleFile.id)}
+                  />
+                )}
+                {isEditor && (
+                  <DropdownMenu
+                    renderTrigger={(triggerProps) => (
+                      <Button
+                        {...triggerProps}
+                        variant="primary"
+                        size="sm"
+                        label="New"
+                        icon={<Icon icon={PlusIcon} size="sm" />}
+                      />
+                    )}
+                    placement="below"
+                    alignment="end"
+                    menuWidth={180}
+                    items={createMenuItems}
+                  />
+                )}
+              </HStack>
+            </HStack>
+          </LayoutHeader>
+        }
+        content={
+          <LayoutContent padding={4} isScrollable={false}>
+            {info.type === "FILE" ? (
+              <Center axis="both" height="100%" width="100%" padding={4}>
+                {sharedSingleFile ? (
+                  <Card variant="default" padding={6} width={440}>
+                    <VStack hAlign="center" gap={4} width="100%">
+                      <NodePreview node={sharedSingleFile} size="lg" />
+                      <VStack data-vexel-truncate-wrap="" hAlign="center" gap={1} width="100%">
+                        <Heading level={2} maxLines={1}>
+                          {sharedSingleFile.name}
+                        </Heading>
+                        <Text type="supporting" hasTabularNumbers>
+                          {formatBytes(sharedSingleFile.size)} ·{" "}
+                          {formatNodeDate(sharedSingleFile.updatedAt)}
+                        </Text>
+                      </VStack>
+                      <HStack vAlign="center" hAlign="center" gap={2} wrap="wrap">
+                        <Button
+                          variant="primary"
+                          label="Open preview"
+                          onClick={() => handleOpenFile(sharedSingleFile)}
+                        />
+                        {info.allowDownload && (
+                          <Button
+                            variant="secondary"
+                            label="Download"
+                            icon={<Icon icon={DownloadIcon} size="sm" />}
+                            href={getPublicShareDownloadUrl(token, sharedSingleFile.id)}
+                          />
+                        )}
+                      </HStack>
+                    </VStack>
+                  </Card>
+                ) : (
+                  <Text type="supporting">
+                    {nodesQuery.isPending ? "Loading file…" : "File details unavailable."}
+                  </Text>
+                )}
+              </Center>
+            ) : (
+              <VStack data-vexel-drive-canvas="" gap={3} height="100%" onClick={handleCanvasClick}>
+                <VStack data-vexel-command-slot="" gap={0} width="100%">
+                  {selection.selectedCount > 0 && (info.allowDownload || isEditor) ? (
+                    <GuestSelectionBar
+                      selectedNodes={selection.selectedNodes}
+                      allowDownload={info.allowDownload}
+                      isEditor={isEditor}
+                      isDownloading={isDownloading}
+                      isDeleting={isDeleting}
+                      onDownload={() => void handleDownloadTargets(selection.selectedNodes)}
+                      onRename={() => {
+                        const first = selection.selectedNodes[0];
+                        if (first) setRenamingNode(first);
+                      }}
+                      onDelete={() => setDeletingNodes(selection.selectedNodes)}
+                      onClearSelection={selection.clearSelection}
+                    />
+                  ) : (
+                    <DriveViewBar
+                      viewMode={viewMode}
+                      onViewModeChange={setViewMode}
+                      itemCount={nodesQuery.data ? sortedItems.length : null}
+                      hasMoreItems={false}
+                      isRefreshing={nodesQuery.isFetching}
+                      onRefresh={() => void nodesQuery.refetch()}
+                    />
+                  )}
+                </VStack>
+
+                <VStack data-vexel-drive-viewport="" gap={0} width="100%">
+                  <DriveFileList
+                    items={sortedItems}
+                    isLoading={nodesQuery.isPending}
+                    error={nodesQuery.error}
+                    onRetry={() => void nodesQuery.refetch()}
+                    isTrashView={false}
+                    showSharingColumn={false}
+                    isSearchActive={false}
+                    searchQuery=""
+                    destination={GUEST_DESTINATION}
+                    sortBy={sortBy}
+                    sortDir={sortDir}
+                    onSortChange={(nextSortBy, nextSortDir) => {
+                      setSortBy(nextSortBy);
+                      setSortDir(nextSortDir);
+                    }}
+                    viewMode={viewMode}
+                    selection={selection}
+                    onOpenFolder={(folder) => handleNavigateFolder(folder.id)}
+                    onOpenFile={handleOpenFile}
+                    scrollResetKey={`${token}:${currentFolderId ?? "root"}:${sortBy}:${sortDir}`}
+                  />
+                </VStack>
+              </VStack>
+            )}
+          </LayoutContent>
+        }
+      />
+
+      <FilePreviewModal
+        node={previewNode}
+        siblingFiles={previewableFiles}
+        onSelectNode={handleSelectPreviewFile}
+        onClose={handleClosePreview}
+      />
+
+      {isEditor && (
+        <>
+          <GuestCreateFolderDialog
+            token={token}
+            isOpen={isCreateFolderOpen}
+            onOpenChange={setIsCreateFolderOpen}
+            parentId={currentFolderId}
+          />
+          <GuestRenameDialog
+            token={token}
+            node={renamingNode}
+            onClose={() => setRenamingNode(null)}
+          />
+          <ConfirmDeleteDialog
+            isOpen={deletingNodes.length > 0}
+            title={
+              deletingNodes.length === 1 ? "Delete item?" : `Delete ${deletingNodes.length} items?`
+            }
+            description={
+              deletingNodes.length === 1
+                ? `"${deletingNodes[0]?.name}" will be moved to the owner's Trash.`
+                : `${deletingNodes.length} selected items will be moved to the owner's Trash.`
+            }
+            confirmLabel="Delete"
+            isPending={isDeleting}
+            onCancel={() => setDeletingNodes([])}
+            onConfirm={handleConfirmDelete}
+          />
+          <UploadQueueCard />
+          <input
+            ref={fileInputRef}
+            data-vexel-hidden-input=""
+            type="file"
+            multiple
+            onChange={handleFilesSelected}
+            aria-hidden="true"
+            tabIndex={-1}
+          />
+        </>
+      )}
+    </VStack>
+  );
+}

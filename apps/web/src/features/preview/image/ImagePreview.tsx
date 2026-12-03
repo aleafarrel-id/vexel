@@ -18,7 +18,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from "../../../lib/icons";
-import { getNodeContentUrl, getNodeDownloadUrl } from "../../../lib/queries/nodes.queries";
+import { useNodeMediaSource } from "../../../lib/media-source";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
 
 const MIN_ZOOM_PERCENT = 25;
@@ -27,6 +27,7 @@ const ZOOM_STEP_PERCENT = 25;
 const ZOOM_PRESETS = [50, 75, 100, 125, 150, 200, 300] as const;
 
 export function ImagePreview({ node }: { readonly node: NodeDto }) {
+  const mediaSource = useNodeMediaSource();
   const rootRef = useRef<HTMLDivElement>(null);
   const [viewportEl, setViewportEl] = useState<HTMLElement | null>(null);
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
@@ -37,7 +38,7 @@ export function ImagePreview({ node }: { readonly node: NodeDto }) {
   const [hasError, setHasError] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const src = getNodeContentUrl(node.id);
+  const src = mediaSource.getContentUrl(node.id);
 
   const computeFitPercent = useCallback(
     (natW: number, natH: number) => {
@@ -131,15 +132,21 @@ export function ImagePreview({ node }: { readonly node: NodeDto }) {
           isCompact
           headingLevel={2}
           title="Unable to display image"
-          description="Download the file to view it locally."
+          description={
+            mediaSource.allowDownload
+              ? "Download the file to view it locally."
+              : "This image could not be loaded."
+          }
           icon={<Icon icon={ErrorCircleIcon} size="lg" color="error" />}
           actions={
-            <Button
-              variant="primary"
-              label="Download"
-              icon={<Icon icon={DownloadIcon} size="sm" />}
-              href={getNodeDownloadUrl(node.id)}
-            />
+            mediaSource.allowDownload ? (
+              <Button
+                variant="primary"
+                label="Download"
+                icon={<Icon icon={DownloadIcon} size="sm" />}
+                href={mediaSource.getDownloadUrl(node.id)}
+              />
+            ) : undefined
           }
         />
       </Center>

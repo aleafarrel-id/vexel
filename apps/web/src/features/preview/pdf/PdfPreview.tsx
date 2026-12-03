@@ -24,7 +24,7 @@ import {
   ZoomInIcon,
   ZoomOutIcon,
 } from "../../../lib/icons";
-import { getNodeContentUrl, getNodeDownloadUrl } from "../../../lib/queries/nodes.queries";
+import { useNodeMediaSource } from "../../../lib/media-source";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
 import { PdfPageSlot } from "./PdfPageSlot";
 
@@ -45,12 +45,12 @@ function clampZoomPercent(raw: number): number {
 }
 
 async function fetchPdfBytesWithProgress(
-  nodeId: string,
+  contentUrl: string,
   expectedTotalBytes: number,
   signal: AbortSignal,
   onProgress: (percent: number) => void,
 ): Promise<Uint8Array> {
-  const res = await fetch(getNodeContentUrl(nodeId, { proxy: true }), {
+  const res = await fetch(contentUrl, {
     credentials: "include",
     signal,
   });
@@ -104,6 +104,8 @@ async function fetchPdfBytesWithProgress(
  * - Editable manual zoom % input + quick presets + native fullscreen.
  */
 export function PdfPreview({ node }: { readonly node: NodeDto }) {
+  const mediaSource = useNodeMediaSource();
+  const contentUrl = mediaSource.getContentUrl(node.id, { proxy: true });
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [basePageSize, setBasePageSize] = useState({ width: 595, height: 842 });
@@ -142,7 +144,7 @@ export function PdfPreview({ node }: { readonly node: NodeDto }) {
     setZoomPercent(100);
     setZoomInput("100%");
 
-    void fetchPdfBytesWithProgress(node.id, node.size, controller.signal, (pct) => {
+    void fetchPdfBytesWithProgress(contentUrl, node.size, controller.signal, (pct) => {
       if (!controller.signal.aborted) setLoadPercent(pct);
     })
       .then((bytes) => {
@@ -178,7 +180,7 @@ export function PdfPreview({ node }: { readonly node: NodeDto }) {
         void activeTask.destroy();
       }
     };
-  }, [node.id, node.size]);
+  }, [contentUrl, node.size]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -343,12 +345,14 @@ export function PdfPreview({ node }: { readonly node: NodeDto }) {
           description={errorMessage ?? "Download the file to view it locally."}
           icon={<Icon icon={ErrorCircleIcon} size="lg" color="error" />}
           actions={
-            <Button
-              variant="primary"
-              label="Download"
-              icon={<Icon icon={DownloadIcon} size="sm" />}
-              href={getNodeDownloadUrl(node.id)}
-            />
+            mediaSource.allowDownload ? (
+              <Button
+                variant="primary"
+                label="Download"
+                icon={<Icon icon={DownloadIcon} size="sm" />}
+                href={mediaSource.getDownloadUrl(node.id)}
+              />
+            ) : undefined
           }
         />
       </Center>

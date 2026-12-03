@@ -654,7 +654,12 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
     });
     expect(userStorageRes.status).toBe(200);
     const userStorage = SystemStorageStatusSchema.parse(await userStorageRes.json());
-    expect(userStorage).toEqual({ driver: "local", disk: null });
+    expect(userStorage).toEqual({
+      driver: "local",
+      disk: null,
+      planCapacityBytes: null,
+      workspaceStorageUsed: null,
+    });
 
     // S3 object storage has no local filesystem capacity.
     const s3Adapter = new S3CompatibleAdapter({

@@ -3,6 +3,7 @@ import {
   ContentDownloadQuerySchema,
   CreateShareFolderSchema,
   CreateShareSchema,
+  ListSharesQuerySchema,
   RenameNodeRequestSchema,
   ShareArchiveRequestSchema,
   UUID_V7_REGEX,
@@ -59,9 +60,10 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
   // ---------------------------------------------------------------------------
   const ownerRoutes = new Hono<HonoAppBindings>()
     .use("*", requireAuth)
-    .get("/", async (c) => {
+    .get("/", zValidator("query", ListSharesQuerySchema, zodHook), async (c) => {
       const user = c.get("user");
-      const shares = await shareService.listShares(user.id);
+      const { nodeId } = c.req.valid("query");
+      const shares = await shareService.listShares(user.id, nodeId);
       return c.json({ shares }, 200);
     })
     .post("/", zValidator("json", CreateShareSchema, zodHook), async (c) => {

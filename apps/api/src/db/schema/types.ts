@@ -136,6 +136,7 @@ export interface SystemSettingsMap {
   readonly registration_mode: RegistrationMode;
   readonly default_quota_bytes: number;
   readonly max_file_size_bytes: number;
+  readonly storage_plan_bytes: number;
 }
 
 export type SystemSettingKey = keyof SystemSettingsMap;

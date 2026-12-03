@@ -28,6 +28,19 @@ export class UploadService {
     private readonly thumbnailService?: ThumbnailService | undefined,
   ) {}
 
+  private async assertWithinWorkspacePlan(additionalBytes: number): Promise<void> {
+    const planBytes = await this.repos.settings.get("storage_plan_bytes");
+    if (planBytes <= 0) return;
+    const stats = await this.repos.users.getAdminStats();
+    if (stats.totalStorageUsed + additionalBytes > planBytes) {
+      throw new AppError(
+        "QUOTA_EXCEEDED",
+        413,
+        "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
+      );
+    }
+  }
+
   private async requireActiveSession(params: {
     uploadId: string;
     ownerId: string;
@@ -85,6 +98,8 @@ export class UploadService {
         "Storage quota exceeded. Free up space or contact your administrator.",
       );
     }
+
+    await this.assertWithinWorkspacePlan(input.totalSize);
 
     // Resolve destination parent folder & enforce ShareScope for guest uploads
     let resolvedParentId: string | null;
@@ -396,6 +411,13 @@ export class UploadService {
         413,
         `Uploaded file size ${actualSize} bytes exceeds the maximum allowed ${params.maxFileSizeBytes} bytes.`,
       );
+    }
+
+    try {
+      await this.assertWithinWorkspacePlan(actualSize);
+    } catch (err) {
+      await cleanupOrphanedBlob();
+      throw err;
     }
 
     // Re-verify destination folder still exists and remains within ShareScope

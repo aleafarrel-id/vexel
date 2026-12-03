@@ -220,6 +220,7 @@ export const vexelBlueTheme = {
   },
   localTokens: {
     "--astryx-theme-neutral-color-status-fill-accent": "light-dark(#0074e2, #6d9cfe)",
+    "--vexel-folder-yellow": "#e2b623",
     "--vexel-file-badge-text": "var(--color-on-dark)",
     "--vexel-file-badge-blue": "#2563EB",
     "--vexel-file-badge-green": "#16A34A",
@@ -236,6 +237,7 @@ export const vexelBlueTheme = {
   },
   __localTokenOwners: {
     "--astryx-theme-neutral-color-status-fill-accent": "neutral",
+    "--vexel-folder-yellow": "vexel-blue",
     "--vexel-file-badge-text": "vexel-blue",
     "--vexel-file-badge-blue": "vexel-blue",
     "--vexel-file-badge-green": "vexel-blue",

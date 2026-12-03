@@ -13,6 +13,7 @@ import {
   MoveIcon,
   RenameIcon,
   RestoreIcon,
+  ShareIcon,
   StarIcon,
   StarSolidIcon,
   TrashIcon,
@@ -24,6 +25,7 @@ export interface DriveSelectionBarProps {
   readonly isStarredView?: boolean;
   readonly isDownloading: boolean;
   readonly isMutating: boolean;
+  readonly onShare: () => void;
   readonly onDownload: () => void;
   readonly onMoveTo: () => void;
   readonly onCopyTo: () => void;
@@ -62,6 +64,7 @@ export function DriveSelectionBar({
   isStarredView = false,
   isDownloading,
   isMutating,
+  onShare,
   onDownload,
   onMoveTo,
   onCopyTo,
@@ -91,6 +94,7 @@ export function DriveSelectionBar({
 
   const count = selectedNodes.length;
   const allStarred = selectedNodes.every((node) => node.isStarred);
+  const canShare = count === 1;
   const canRename = count === 1;
 
   const actions = useMemo<ToolbarAction[]>(() => {
@@ -116,7 +120,20 @@ export function DriveSelectionBar({
       ];
     }
 
-    const list: ToolbarAction[] = [
+    const list: ToolbarAction[] = [];
+
+    if (canShare) {
+      list.push({
+        id: "share",
+        label: "Share",
+        icon: <Icon icon={ShareIcon} size="sm" />,
+        estimatedWidth: 84,
+        isDisabled: isMutating,
+        onClick: onShare,
+      });
+    }
+
+    list.push(
       {
         id: "download",
         label: "Download",
@@ -142,7 +159,7 @@ export function DriveSelectionBar({
         isDisabled: isMutating,
         onClick: onCopyTo,
       },
-    ];
+    );
 
     if (canRename) {
       list.push({
@@ -186,6 +203,7 @@ export function DriveSelectionBar({
   }, [
     allStarred,
     canRename,
+    canShare,
     isDownloading,
     isMutating,
     isStarredView,
@@ -197,6 +215,7 @@ export function DriveSelectionBar({
     onPermanentDelete,
     onRename,
     onRestore,
+    onShare,
     onToggleStar,
   ]);
 

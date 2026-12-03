@@ -45,9 +45,9 @@ export const DRIVE_DESTINATIONS = [
   {
     id: "shared",
     label: "Shared Links",
-    emptyTitle: "No active share links",
+    emptyTitle: "No shared links yet",
     emptyDescription:
-      "Create password-protected or expiring capability links for any file or folder.",
+      "Share any file or folder from My Files to create a link you can manage here.",
     illustrationSrc: "/shared-links-empty-state.svg",
     icon: LinkIcon,
     activeIcon: LinkBoldIcon,

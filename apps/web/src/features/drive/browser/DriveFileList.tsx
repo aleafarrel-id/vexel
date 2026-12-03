@@ -20,10 +20,12 @@ import {
   useTableSortable,
 } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
+import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type NodeDto, type NodeSortField, type SortDirection, formatBytes } from "@vexel/shared";
 import {
   type MouseEvent,
+  type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
@@ -33,20 +35,108 @@ import {
 } from "react";
 import { EmptyIllustration } from "../../../components/EmptyIllustration";
 import { NodePreview } from "../../../components/NodePreview";
-import { ErrorCircleIcon, FileIcon, StarSolidIcon } from "../../../lib/icons";
+import { ErrorCircleIcon, FileIcon, PeopleIcon, StarSolidIcon } from "../../../lib/icons";
 import { type DriveViewMode, useViewStore } from "../../../stores/view.store";
 import { type DriveDestination, formatNodeDate } from "../layout/drive-destinations";
 import { DriveTileGrid, DriveTileGridSkeleton } from "./DriveTileGrid";
+import { toDragNodeId, toDropFolderId } from "./drive-dnd";
 import type { DriveSelectionController } from "./use-drive-selection";
 import { LIST_DEFAULT_ROW_HEIGHT_PX, shouldPrefetchNextPage } from "./virtual-layout";
 
+type RowPointerDownHandler = (event: ReactPointerEvent<HTMLElement>) => void;
+
+/**
+ * Attaches `@dnd-kit/core` draggable & droppable registration directly onto the
+ * enclosing `<tr>` of each mounted virtualized table row without re-rendering the table.
+ */
+function DriveTableRowDndCell({
+  node,
+  isDndEnabled,
+  isDropDisabled,
+  pointerDownMapRef,
+}: {
+  readonly node: NodeDto;
+  readonly isDndEnabled: boolean;
+  readonly isDropDisabled: boolean;
+  readonly pointerDownMapRef: MutableRefObject<Map<string, RowPointerDownHandler>>;
+}) {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const canDrop = isDndEnabled && node.type === "FOLDER" && !isDropDisabled;
+
+  const {
+    setNodeRef: setDragRef,
+    listeners,
+    isDragging,
+  } = useDraggable({
+    id: toDragNodeId(node.id),
+    disabled: !isDndEnabled,
+  });
+
+  const { setNodeRef: setDropRef, isOver } = useDroppable({
+    id: toDropFolderId(node.id),
+    disabled: !canDrop,
+  });
+
+  useEffect(() => {
+    const tr = hostRef.current?.closest("tr") ?? null;
+    setDragRef(tr);
+    setDropRef(tr);
+    return () => {
+      setDragRef(null);
+      setDropRef(null);
+    };
+  }, [setDragRef, setDropRef]);
+
+  useEffect(() => {
+    const tr = hostRef.current?.closest("tr");
+    if (!tr) return;
+    if (isDragging) {
+      tr.dataset.vexelDragging = "true";
+    } else {
+      delete tr.dataset.vexelDragging;
+    }
+    if (isOver && canDrop) {
+      tr.dataset.vexelDropTarget = "active";
+    } else {
+      delete tr.dataset.vexelDropTarget;
+    }
+  }, [canDrop, isDragging, isOver]);
+
+  useEffect(() => {
+    const map = pointerDownMapRef.current;
+    const handler = listeners?.onPointerDown as RowPointerDownHandler | undefined;
+    if (isDndEnabled && handler) {
+      map.set(node.id, handler);
+    } else {
+      map.delete(node.id);
+    }
+    return () => {
+      map.delete(node.id);
+    };
+  }, [isDndEnabled, listeners, node.id, pointerDownMapRef]);
+
+  return (
+    <VStack ref={hostRef} gap={0} hAlign="center" vAlign="center">
+      <NodePreview node={node} size="sm" />
+    </VStack>
+  );
+}
+
 const INTERACTIVE_ROW_TARGET_SELECTOR =
   'button, a, input, label, [role="checkbox"], [role="separator"], [data-vexel-node-open]';
+const DND_IGNORE_ROW_TARGET_SELECTOR =
+  'input, label, [role="checkbox"], [role="separator"], [data-resize-handle], [data-vexel-share-cell-btn]';
 
 const SKELETON_NAME_WIDTHS = [156, 204, 132, 180, 96];
 const LIST_PREFETCH_ROW_THRESHOLD = 15;
 
-function DriveFileListSkeleton({ isTrashView }: { readonly isTrashView: boolean }) {
+function DriveFileListSkeleton({
+  isTrashView,
+  showSharingColumn,
+}: {
+  readonly isTrashView: boolean;
+  readonly showSharingColumn: boolean;
+}) {
   return (
     <Card data-vexel-drive-table="" variant="muted" padding={0} width="100%" aria-busy="true">
       <Table density="spacious" dividers="rows" textOverflow="truncate">
@@ -61,6 +151,7 @@ function DriveFileListSkeleton({ isTrashView }: { readonly isTrashView: boolean 
             <TableHeaderCell>Name</TableHeaderCell>
             <TableHeaderCell>{isTrashView ? "Deleted" : "Modified"}</TableHeaderCell>
             <TableHeaderCell>File size</TableHeaderCell>
+            {showSharingColumn && <TableHeaderCell>Sharing</TableHeaderCell>}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -79,10 +170,13 @@ function DriveFileListSkeleton({ isTrashView }: { readonly isTrashView: boolean 
                 <Skeleton width={96} height={16} index={rowIndex * 5 + 3} />
               </TableCell>
               <TableCell>
-                <HStack width="100%" hAlign="end">
-                  <Skeleton width={48} height={16} index={rowIndex * 5 + 4} />
-                </HStack>
+                <Skeleton width={48} height={16} index={rowIndex * 5 + 4} />
               </TableCell>
+              {showSharingColumn && (
+                <TableCell>
+                  <Skeleton width={56} height={16} index={rowIndex * 5 + 5} />
+                </TableCell>
+              )}
             </TableRow>
           ))}
         </TableBody>
@@ -107,6 +201,10 @@ export interface DriveFileListProps {
   readonly selection: DriveSelectionController;
   readonly onOpenFolder: (folder: NodeDto) => void;
   readonly onOpenFile: (file: NodeDto) => void;
+  readonly onShareNode?: ((node: NodeDto) => void) | undefined;
+  readonly showSharingColumn?: boolean | undefined;
+  readonly isDndEnabled?: boolean | undefined;
+  readonly activeDragIds?: readonly string[] | undefined;
   readonly hasNextPage?: boolean | undefined;
   readonly isFetchingNextPage?: boolean | undefined;
   readonly onLoadMore?: (() => void) | undefined;
@@ -129,6 +227,10 @@ export function DriveFileList({
   selection,
   onOpenFolder,
   onOpenFile,
+  onShareNode,
+  showSharingColumn,
+  isDndEnabled = false,
+  activeDragIds = [],
   hasNextPage = false,
   isFetchingNextPage = false,
   onLoadMore,
@@ -138,6 +240,9 @@ export function DriveFileList({
   const setColumnWidths = useViewStore((s) => s.setColumnWidths);
   const [tableScrollEl, setTableScrollEl] = useState<HTMLDivElement | null>(null);
   const rowHeightRef = useRef<number>(LIST_DEFAULT_ROW_HEIGHT_PX);
+  const rowDndPointerDownMapRef = useRef<Map<string, RowPointerDownHandler>>(new Map());
+  const isSharingColumnVisible = showSharingColumn ?? !isTrashView;
+  const activeDragIdSet = useMemo(() => new Set(activeDragIds), [activeDragIds]);
 
   const isListActive = viewMode === "list" && !isLoading && !error && items.length > 0;
 
@@ -212,7 +317,17 @@ export function DriveFileList({
         width: pixel(28),
         align: "center",
         sortable: false,
-        renderCell: (node) => <NodePreview node={node} size="sm" />,
+        renderCell: (node) =>
+          isDndEnabled ? (
+            <DriveTableRowDndCell
+              node={node}
+              isDndEnabled={isDndEnabled}
+              isDropDisabled={isTrashView || activeDragIdSet.has(node.id)}
+              pointerDownMapRef={rowDndPointerDownMapRef}
+            />
+          ) : (
+            <NodePreview node={node} size="sm" />
+          ),
       },
       {
         key: "name",
@@ -221,7 +336,9 @@ export function DriveFileList({
         sortable: !isSearchActive,
         renderCell: (node) => {
           const name = isTrashView ? (
-            <Text type="label">{node.name}</Text>
+            <Text type="label" maxLines={1}>
+              {node.name}
+            </Text>
           ) : node.type === "FOLDER" ? (
             <Button
               data-vexel-node-open=""
@@ -279,8 +396,40 @@ export function DriveFileList({
             </Text>
           ),
       },
+      ...(isSharingColumnVisible
+        ? [
+            {
+              key: "sharing",
+              header: "Sharing",
+              sortable: false,
+              width: proportional(0.6, { minWidth: 100 }),
+              renderCell: (node: NodeDto) =>
+                node.isShared ? (
+                  <Button
+                    data-vexel-share-cell-btn=""
+                    variant="ghost"
+                    size="sm"
+                    label="Shared"
+                    icon={<Icon icon={PeopleIcon} size="sm" />}
+                    onClick={() => onShareNode?.(node)}
+                  />
+                ) : (
+                  <Text type="supporting">Private</Text>
+                ),
+            } satisfies TableColumn<NodeDto>,
+          ]
+        : []),
     ],
-    [isSearchActive, isTrashView, onOpenFile, onOpenFolder],
+    [
+      activeDragIdSet,
+      isDndEnabled,
+      isSearchActive,
+      isSharingColumnVisible,
+      isTrashView,
+      onOpenFile,
+      onOpenFolder,
+      onShareNode,
+    ],
   );
 
   const resizeColumns = useMemo(
@@ -336,11 +485,22 @@ export function DriveFileList({
       rowModel: "flat",
       transformBodyRow: (props, item) => {
         const prevOnClick = props.htmlProps?.onClick;
+        const prevOnPointerDown = props.htmlProps?.onPointerDown;
         return {
           ...props,
           htmlProps: {
             ...props.htmlProps,
             "data-vexel-node-row": item.id,
+            "data-vexel-draggable": isDndEnabled ? "true" : undefined,
+            onPointerDown: (event: ReactPointerEvent<HTMLTableRowElement>) => {
+              prevOnPointerDown?.(event);
+              if (!isDndEnabled || !event.isPrimary || event.button !== 0) return;
+              const target = event.target;
+              if (target instanceof Element && target.closest(DND_IGNORE_ROW_TARGET_SELECTOR)) {
+                return;
+              }
+              rowDndPointerDownMapRef.current.get(item.id)?.(event);
+            },
             onClick: (event: MouseEvent<HTMLTableRowElement>) => {
               prevOnClick?.(event);
               const target = event.target;
@@ -353,7 +513,7 @@ export function DriveFileList({
         };
       },
     }),
-    [selection],
+    [isDndEnabled, selection],
   );
 
   const virtualScrollPlugin = useMemo<TablePlugin<NodeDto>>(
@@ -408,7 +568,7 @@ export function DriveFileList({
     return viewMode === "tiles" ? (
       <DriveTileGridSkeleton />
     ) : (
-      <DriveFileListSkeleton isTrashView={isTrashView} />
+      <DriveFileListSkeleton isTrashView={isTrashView} showSharingColumn={isSharingColumnVisible} />
     );
   }
 
@@ -452,6 +612,8 @@ export function DriveFileList({
       <DriveTileGrid
         items={items}
         isTrashView={isTrashView}
+        isDndEnabled={isDndEnabled}
+        activeDragIds={activeDragIds}
         selection={selection}
         onOpenFolder={onOpenFolder}
         onOpenFile={onOpenFile}

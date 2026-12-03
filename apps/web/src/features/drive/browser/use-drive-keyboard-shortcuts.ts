@@ -1,0 +1,407 @@
+import type { NodeDto } from "@vexel/shared";
+import { useEffect } from "react";
+import type { DriveSelectionController } from "./use-drive-selection";
+
+export type DriveShortcutAction =
+  | { readonly type: "open"; readonly node: NodeDto }
+  | { readonly type: "rename"; readonly node: NodeDto }
+  | { readonly type: "trash" }
+  | { readonly type: "permanent-delete" }
+  | { readonly type: "toggle-star" }
+  | { readonly type: "focus-search" }
+  | { readonly type: "new-folder" }
+  | {
+      readonly type: "navigate";
+      readonly targetIndex: number;
+      readonly extend: boolean;
+    };
+
+export interface ShortcutKeyInput {
+  readonly key: string;
+  readonly ctrlKey: boolean;
+  readonly metaKey: boolean;
+  readonly altKey: boolean;
+  readonly shiftKey: boolean;
+  readonly isInteractiveTarget: boolean;
+  readonly isCheckboxTarget?: boolean;
+}
+
+export interface DriveShortcutContext {
+  readonly items: readonly NodeDto[];
+  readonly selectedNodes: readonly NodeDto[];
+  readonly isTrashView: boolean;
+  readonly canCreateFolder: boolean;
+  readonly canSearch: boolean;
+}
+
+export interface DriveShortcutItem {
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  readonly keys: readonly (readonly string[])[];
+}
+
+export interface DriveShortcutGroup {
+  readonly id: string;
+  readonly title: string;
+  readonly items: readonly DriveShortcutItem[];
+}
+
+export const DRIVE_SHORTCUT_GROUPS: readonly DriveShortcutGroup[] = [
+  {
+    id: "navigation",
+    title: "Navigation & selection",
+    items: [
+      {
+        id: "move-selection",
+        label: "Move selection",
+        description: "Select the previous or next item in the active list.",
+        keys: [["↑"], ["↓"]],
+      },
+      {
+        id: "extend-selection",
+        label: "Extend selection",
+        description: "Add adjacent items to your current selection.",
+        keys: [
+          ["Shift", "↑"],
+          ["Shift", "↓"],
+        ],
+      },
+      {
+        id: "jump-edges",
+        label: "Jump to first or last item",
+        description: "Select the very top or bottom item in the current view.",
+        keys: [["Home"], ["End"]],
+      },
+      {
+        id: "select-all",
+        label: "Select all items",
+        description: "Select every item currently loaded in this folder or tab.",
+        keys: [["Ctrl / ⌘", "A"]],
+      },
+      {
+        id: "clear-selection",
+        label: "Clear selection",
+        description: "Deselect all currently selected items.",
+        keys: [["Esc"]],
+      },
+    ],
+  },
+  {
+    id: "item-actions",
+    title: "Item actions",
+    items: [
+      {
+        id: "open-preview",
+        label: "Open or preview",
+        description: "Open a selected folder or preview a single selected file.",
+        keys: [["Enter"], ["Space"]],
+      },
+      {
+        id: "rename",
+        label: "Rename item",
+        description: "Rename the single selected file or folder.",
+        keys: [["F2"]],
+      },
+      {
+        id: "toggle-star",
+        label: "Star or unstar",
+        description: "Toggle Starred status on all selected items.",
+        keys: [["S"]],
+      },
+      {
+        id: "trash-delete",
+        label: "Move to Trash / Delete",
+        description: "Move selected items to Trash, or permanently delete when in Trash.",
+        keys: [["Delete"], ["Backspace"]],
+      },
+    ],
+  },
+  {
+    id: "workspace",
+    title: "Workspace & search",
+    items: [
+      {
+        id: "focus-search",
+        label: "Focus file search",
+        description: "Jump straight to the search box in My Files.",
+        keys: [["/"]],
+      },
+      {
+        id: "new-folder",
+        label: "New folder",
+        description: "Create a new folder in the current My Files location.",
+        keys: [["Shift", "N"]],
+      },
+    ],
+  },
+];
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  "checkbox",
+  "radio",
+  "button",
+  "submit",
+  "reset",
+  "file",
+  "range",
+  "color",
+  "image",
+]);
+
+/**
+ * Returns true only when focus is inside a text-entry control (never blocking
+ * shortcuts when a row selection checkbox has focus).
+ */
+export function isEditableShortcutTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return true;
+  if (target instanceof HTMLInputElement) {
+    return !NON_TEXT_INPUT_TYPES.has(target.type.toLowerCase());
+  }
+  return target.isContentEditable || target.closest('[contenteditable="true"]') !== null;
+}
+
+/**
+ * Detects genuinely open interactive modal dialogs or popup menus/listboxes
+ * without false-positives from Astryx's always-open top-layer `ToastViewport`
+ * (`<div popover="manual">`) or closed popovers sitting in the DOM.
+ */
+export function hasOpenOverlay(): boolean {
+  if (typeof document === "undefined") return false;
+  if (document.querySelector("dialog[open]")) return true;
+  try {
+    const openPopovers = document.querySelectorAll<HTMLElement>("[popover]:popover-open");
+    for (const popover of openPopovers) {
+      if (
+        popover.matches('[role="menu"], [role="listbox"], [role="dialog"]') ||
+        popover.querySelector('[role="menu"], [role="listbox"], [role="dialog"]')
+      ) {
+        return true;
+      }
+    }
+  } catch {
+    // Environments without :popover-open selector support fall through safely.
+  }
+  const ariaDialogs = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+  for (const el of ariaDialogs) {
+    if (el.closest("dialog:not([open])")) continue;
+    if (el.closest("[popover]")) {
+      try {
+        if (!el.closest("[popover]:popover-open")) continue;
+      } catch {
+        continue;
+      }
+    }
+    if (el.offsetParent !== null) return true;
+  }
+  return false;
+}
+
+/**
+ * Pure resolver mapping keyboard events to browser-safe Drive actions.
+ * Never intercepts browser-reserved combos (Ctrl/Cmd+T/W/N/R/F/S/P or Alt+Arrows).
+ */
+export function resolveDriveShortcutAction(
+  event: ShortcutKeyInput,
+  ctx: DriveShortcutContext,
+): DriveShortcutAction | null {
+  const hasPrimaryModifier = event.ctrlKey || event.metaKey || event.altKey;
+  if (hasPrimaryModifier) return null;
+
+  const { items, selectedNodes, isTrashView, canCreateFolder, canSearch } = ctx;
+  const selectedCount = selectedNodes.length;
+  const singleSelected = selectedCount === 1 ? (selectedNodes[0] ?? null) : null;
+
+  // Arrow / Home / End navigation across the active node list
+  if (
+    items.length > 0 &&
+    (event.key === "ArrowDown" ||
+      event.key === "ArrowUp" ||
+      event.key === "Home" ||
+      event.key === "End")
+  ) {
+    const lastSelected = selectedNodes[selectedNodes.length - 1];
+    const currentIndex = lastSelected ? items.findIndex((item) => item.id === lastSelected.id) : -1;
+
+    let targetIndex: number;
+    if (event.key === "Home") {
+      targetIndex = 0;
+    } else if (event.key === "End") {
+      targetIndex = items.length - 1;
+    } else if (event.key === "ArrowDown") {
+      targetIndex = currentIndex < 0 ? 0 : Math.min(items.length - 1, currentIndex + 1);
+    } else {
+      targetIndex = currentIndex < 0 ? items.length - 1 : Math.max(0, currentIndex - 1);
+    }
+
+    return { type: "navigate", targetIndex, extend: event.shiftKey };
+  }
+
+  // Open / preview single selected item (ignore when focus is on a button/link, and let Space toggle checkboxes natively)
+  if ((event.key === "Enter" || event.key === " ") && !event.shiftKey) {
+    if (event.isInteractiveTarget || isTrashView || !singleSelected) return null;
+    if (event.key === " " && event.isCheckboxTarget) return null;
+    return { type: "open", node: singleSelected };
+  }
+
+  // Rename single selected item
+  if (event.key === "F2" && !event.shiftKey) {
+    if (isTrashView || !singleSelected) return null;
+    return { type: "rename", node: singleSelected };
+  }
+
+  // Move to Trash or Permanent Delete (in Trash view)
+  if ((event.key === "Delete" || event.key === "Backspace") && !event.shiftKey) {
+    if (selectedCount === 0) return null;
+    return isTrashView ? { type: "permanent-delete" } : { type: "trash" };
+  }
+
+  // Focus Drive search input (`/`)
+  if (event.key === "/" && !event.shiftKey) {
+    if (!canSearch) return null;
+    return { type: "focus-search" };
+  }
+
+  // Toggle Star (`s` / `S` without modifiers)
+  if (event.key.toLowerCase() === "s" && !event.shiftKey) {
+    if (isTrashView || selectedCount === 0) return null;
+    return { type: "toggle-star" };
+  }
+
+  // Create new folder (`Shift+N`) — browser-safe alternative to Ctrl+N
+  if (event.key.toLowerCase() === "n" && event.shiftKey) {
+    if (!canCreateFolder) return null;
+    return { type: "new-folder" };
+  }
+
+  return null;
+}
+
+const INTERACTIVE_FOCUS_SELECTOR =
+  'button, a, [role="button"], [role="menuitem"], [role="tab"], [role="option"], [role="switch"]';
+const CHECKBOX_FOCUS_SELECTOR = 'input[type="checkbox"], [role="checkbox"]';
+
+/**
+ * Registers browser-safe Drive keyboard shortcuts while guarding editable inputs,
+ * genuinely open dialogs/popovers, and focused interactive controls.
+ */
+export function useDriveKeyboardShortcuts(params: {
+  readonly isEnabled: boolean;
+  readonly items: readonly NodeDto[];
+  readonly selection: DriveSelectionController<NodeDto>;
+  readonly isTrashView: boolean;
+  readonly canCreateFolder: boolean;
+  readonly canSearch: boolean;
+  readonly onOpenNode: (node: NodeDto) => void;
+  readonly onRenameNode: (node: NodeDto) => void;
+  readonly onRequestTrash: () => void;
+  readonly onRequestPermanentDelete: () => void;
+  readonly onToggleStar: () => void;
+  readonly onFocusSearch: () => void;
+  readonly onCreateFolder: () => void;
+}) {
+  const {
+    isEnabled,
+    items,
+    selection,
+    isTrashView,
+    canCreateFolder,
+    canSearch,
+    onOpenNode,
+    onRenameNode,
+    onRequestTrash,
+    onRequestPermanentDelete,
+    onToggleStar,
+    onFocusSearch,
+    onCreateFolder,
+  } = params;
+
+  useEffect(() => {
+    if (!isEnabled) return;
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (hasOpenOverlay()) return;
+      if (isEditableShortcutTarget(event.target)) return;
+
+      const targetEl = event.target instanceof Element ? event.target : null;
+      const isInteractiveTarget = targetEl?.closest(INTERACTIVE_FOCUS_SELECTOR) !== null;
+      const isCheckboxTarget = targetEl?.closest(CHECKBOX_FOCUS_SELECTOR) !== null;
+
+      const action = resolveDriveShortcutAction(
+        {
+          key: event.key,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          altKey: event.altKey,
+          shiftKey: event.shiftKey,
+          isInteractiveTarget,
+          isCheckboxTarget,
+        },
+        {
+          items,
+          selectedNodes: selection.selectedNodes,
+          isTrashView,
+          canCreateFolder,
+          canSearch,
+        },
+      );
+
+      if (!action) return;
+
+      event.preventDefault();
+
+      switch (action.type) {
+        case "navigate": {
+          const targetNode = items[action.targetIndex];
+          if (!targetNode) return;
+          if (action.extend) {
+            selection.toggleItem(targetNode.id, { shiftKey: true });
+          } else {
+            selection.setSelectedIds([targetNode.id]);
+          }
+          break;
+        }
+        case "open":
+          onOpenNode(action.node);
+          break;
+        case "rename":
+          onRenameNode(action.node);
+          break;
+        case "trash":
+          onRequestTrash();
+          break;
+        case "permanent-delete":
+          onRequestPermanentDelete();
+          break;
+        case "toggle-star":
+          onToggleStar();
+          break;
+        case "focus-search":
+          onFocusSearch();
+          break;
+        case "new-folder":
+          onCreateFolder();
+          break;
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    canCreateFolder,
+    canSearch,
+    isEnabled,
+    isTrashView,
+    items,
+    onCreateFolder,
+    onFocusSearch,
+    onOpenNode,
+    onRenameNode,
+    onRequestPermanentDelete,
+    onRequestTrash,
+    onToggleStar,
+    selection,
+  ]);
+}

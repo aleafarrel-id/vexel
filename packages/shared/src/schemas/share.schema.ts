@@ -1,11 +1,16 @@
 import { z } from "zod";
-import { NODE_TYPES, SHARE_PERMISSIONS } from "../constants";
+import { NODE_TYPES, SHARE_PERMISSIONS, THUMBNAIL_STATUSES } from "../constants";
 import { UUID_V7_REGEX } from "../ids";
 import { ValidatedNodeNameSchema } from "./node.schema";
 
 // ---------------------------------------------------------------------------
 // Owner: create / update / list share links
 // ---------------------------------------------------------------------------
+
+export const ListSharesQuerySchema = z.object({
+  nodeId: z.string().regex(UUID_V7_REGEX, "Invalid item ID.").optional(),
+});
+export type ListSharesQuery = z.infer<typeof ListSharesQuerySchema>;
 
 export const CreateShareSchema = z.object({
   nodeId: z.string().regex(UUID_V7_REGEX, "Invalid item ID."),
@@ -57,6 +62,19 @@ export type ShareArchiveRequest = z.infer<typeof ShareArchiveRequestSchema>;
 // DTOs returned to callers
 // ---------------------------------------------------------------------------
 
+/** Lightweight summary of the shared file/folder attached to owner share DTOs. */
+export const ShareNodeSummaryDtoSchema = z.object({
+  id: z.string(),
+  parentId: z.string().nullable(),
+  name: z.string(),
+  type: z.enum(NODE_TYPES),
+  size: z.number(),
+  mimeType: z.string().nullable(),
+  thumbnailStatus: z.enum(THUMBNAIL_STATUSES),
+  deletedAt: z.number().nullable(),
+});
+export type ShareNodeSummaryDto = z.infer<typeof ShareNodeSummaryDtoSchema>;
+
 /** Full share DTO exposed to the authenticated owner. */
 export const ShareDtoSchema = z.object({
   id: z.string(),
@@ -69,6 +87,7 @@ export const ShareDtoSchema = z.object({
   downloadCount: z.number(),
   maxDownloads: z.number().nullable(),
   createdAt: z.number(),
+  node: ShareNodeSummaryDtoSchema.optional(),
 });
 export type ShareDto = z.infer<typeof ShareDtoSchema>;
 

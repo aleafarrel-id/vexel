@@ -1,4 +1,3 @@
-import { Icon } from "@astryxdesign/core/Icon";
 import { VStack } from "@astryxdesign/core/Stack";
 import type { NodeDto } from "@vexel/shared";
 import { useEffect, useRef, useState } from "react";
@@ -7,12 +6,17 @@ import {
   getCachedVideoThumbnailUrl,
   requestVideoThumbnail,
 } from "../features/preview/media/video-thumbnail";
-import { FolderSolidIcon } from "../lib/icons";
-import { getNodeThumbnailUrl } from "../lib/queries/nodes.queries";
+import { useNodeMediaSource } from "../lib/media-source";
 import { FileTypeIcon } from "./FileTypeIcon";
+import { FolderGlyph } from "./FolderGlyph";
+
+export type NodePreviewItem = Pick<
+  NodeDto,
+  "id" | "type" | "name" | "mimeType" | "thumbnailStatus" | "deletedAt"
+>;
 
 export interface NodePreviewProps {
-  readonly node: NodeDto;
+  readonly node: NodePreviewItem;
   readonly size: "sm" | "lg";
 }
 
@@ -22,15 +26,17 @@ export interface NodePreviewProps {
  * format-specific file icon fallback across both List and Tiles views.
  */
 export function NodePreview({ node, size }: NodePreviewProps) {
+  const mediaSource = useNodeMediaSource();
   const thumbKey = `${node.id}:${node.thumbnailStatus}`;
   const [failedThumbKey, setFailedThumbKey] = useState<string | null>(null);
   const [videoPosterUrl, setVideoPosterUrl] = useState<string | null>(() =>
-    getCachedVideoThumbnailUrl(node.id),
+    mediaSource.allowVideoThumbnailUpload ? getCachedVideoThumbnailUrl(node.id) : null,
   );
   const [isVisible, setIsVisible] = useState(false);
   const hostRef = useRef<HTMLElement | null>(null);
 
   const needsVideoPoster =
+    mediaSource.allowVideoThumbnailUpload &&
     node.type === "FILE" &&
     node.deletedAt === null &&
     node.thumbnailStatus === "NONE" &&
@@ -38,8 +44,10 @@ export function NodePreview({ node, size }: NodePreviewProps) {
     canExtractVideoThumbnail(node.name, node.mimeType);
 
   useEffect(() => {
-    setVideoPosterUrl(getCachedVideoThumbnailUrl(node.id));
-  }, [node.id]);
+    setVideoPosterUrl(
+      mediaSource.allowVideoThumbnailUpload ? getCachedVideoThumbnailUrl(node.id) : null,
+    );
+  }, [mediaSource.allowVideoThumbnailUpload, node.id]);
 
   useEffect(() => {
     if (!needsVideoPoster) return;
@@ -80,11 +88,15 @@ export function NodePreview({ node, size }: NodePreviewProps) {
     if (size === "lg") {
       return (
         <VStack data-vexel-tile-icon="" hAlign="center" vAlign="center">
-          <Icon icon={FolderSolidIcon} color="yellow" size="lg" label="Folder" />
+          <FolderGlyph size="lg" label="Folder" />
         </VStack>
       );
     }
-    return <Icon icon={FolderSolidIcon} color="yellow" size="lg" label="Folder" />;
+    return (
+      <VStack gap={0} hAlign="center" vAlign="center">
+        <FolderGlyph size="lg" label="Folder" />
+      </VStack>
+    );
   }
 
   const showServerThumb = node.thumbnailStatus === "READY" && failedThumbKey !== thumbKey;
@@ -92,7 +104,7 @@ export function NodePreview({ node, size }: NodePreviewProps) {
     return (
       <img
         data-vexel-node-thumb={size}
-        src={getNodeThumbnailUrl(node.id)}
+        src={mediaSource.getThumbnailUrl(node.id)}
         alt=""
         loading="lazy"
         decoding="async"
