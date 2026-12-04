@@ -72,7 +72,7 @@ All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404
 
 | Method & Path | Description |
 | :--- | :--- |
-| `GET /api/nodes` | Lists nodes scoped to `owner_id = user.id`. Query: `parentId?`, `sortBy` (`name`\|`size`\|`updatedAt`), `sortDir` (`asc`\|`desc`), `starred?`, `trashed?`, `cursor?`, `limit` (default `100`, max `250`). Folders sort before files. Each `NodeDto` includes `isShared` (resolved via a single batched query across active direct and inherited folder shares; always `false` in Trash). Returns `{ items, breadcrumbs, nextCursor }`. |
+| `GET /api/nodes` | Lists nodes scoped to `owner_id = user.id`. Query: `parentId?`, `sortBy` (`name`\|`size`\|`updatedAt`), `sortDir` (`asc`\|`desc`), `starred?`, `trashed?`, `cursor?`, `limit` (default `100`, max `250`). Folders sort before files. With `trashed=true` only **trash roots** are returned (trashed nodes whose parent is absent or still active); descendants of a trashed folder remain nested inside it and are restored or purged together with it. Each `NodeDto` includes `isShared` (resolved via a single batched query across active direct and inherited folder shares; always `false` in Trash). Returns `{ items, breadcrumbs, nextCursor }`. |
 | `GET /api/nodes/search` | Searches active (non-trashed) nodes owned by user. Query: `q`, `type?` (`FILE`\|`FOLDER`), `limit`. Each `NodeDto` includes `isShared`. |
 | `POST /api/nodes/folder` | Creates folder `{ parentId: string \| null, name: string }`. |
 | `PATCH /api/nodes/:id/rename` | Renames file or folder `{ name: string }`. |
@@ -80,7 +80,7 @@ All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404
 | `POST /api/nodes/copy` | Copies one or more files or folders `{ nodeIds: string[], targetParentId: string \| null }` recursively with stream-first blob duplication, automatic copy-name disambiguation, circular-ancestry protection, and atomic SQL quota enforcement (`201`, `{ copiedCount, nodes }`). |
 | `PATCH /api/nodes/:id/star` | Toggles favorite status `{ isStarred: boolean }`. |
 | `POST /api/nodes/trash` | Soft-deletes `{ nodeIds: string[] }` (`deleted_at = Date.now()`). |
-| `POST /api/nodes/restore` | Restores `{ nodeIds: string[] }` from Trash (falls back to root if parent was purged). |
+| `POST /api/nodes/restore` | Restores `{ nodeIds: string[] }` from Trash. A restored folder brings its entire subtree back in place; nodes are processed shallowest-first so descendants selected together with an ancestor are never detached. Falls back to root only when the parent was purged or is still trashed. |
 | `DELETE /api/nodes/permanent` | Permanently deletes `{ nodeIds: string[] }` + all descendant blobs & thumbnails, atomically decrementing `storage_used`. |
 | `DELETE /api/nodes/trash/empty` | Permanently deletes all trashed nodes owned by the caller + descendant blobs & thumbnails, atomically decrementing `storage_used` and returning `{ deletedCount, freedBytes }`. |
 | `GET /api/nodes/:id/content` | Streams file (`200` or `206 Partial Content` on `Range`) or `302` redirects to Presigned GET URL (`S3_DIRECT_TRANSFER=true`). Supports `?download=1` to force `attachment` and `?proxy=1` to stream via the API when browser `fetch()` previewers (PDF/text) require same-origin access. |

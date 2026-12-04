@@ -1,10 +1,10 @@
-# AGENTS.md — Vexel Engineering & AI Agent Specification
+# AGENTS.md - Vexel Engineering & AI Agent Specification
 
 This repository builds **Vexel**: a self-hosted & cloud-ready file workspace powered by **Bun**, **Hono RPC**, **Drizzle ORM** (SQLite WAL + PostgreSQL), **Pluggable Storage** (Sharded Local Disk + S3/R2), and the **Astryx Design System** (`@astryxdesign/core`).
 
 > **Mandatory Language Rule:** All UI copy, error messages, TypeScript identifiers, JSDoc comments, commit messages, and documentation in `Vexel-Docs/` **must be written in professional English**.
 >
-> **Core Product Philosophy (Advanced Engineering, Effortless Client UX):** Under the hood, enforce rigorous enterprise engineering (atomic SQL quotas, dual-dialect seams, resumable chunking, strict security boundaries). On the surface, keep the client UI **calm, effortless, and consumer-simple** — zero technical jargon (`UUIDv7`, `Multipart`, `Presigned URL`, `Materialized Path`) in user-facing copy, progressive disclosure for advanced options, and one obvious primary action per screen.
+> **Core Product Philosophy (Advanced Engineering, Effortless Client UX):** Under the hood, enforce rigorous enterprise engineering (atomic SQL quotas, dual-dialect seams, resumable chunking, strict security boundaries). On the surface, keep the client UI **calm, effortless, and consumer-simple** - zero technical jargon (`UUIDv7`, `Multipart`, `Presigned URL`, `Materialized Path`) in user-facing copy, progressive disclosure for advanced options, and one obvious primary action per screen.
 
 ---
 
@@ -23,7 +23,7 @@ This repository builds **Vexel**: a self-hosted & cloud-ready file workspace pow
   - `REST-API-and-RPC-Contract.md`
   - `Security-and-Access-Control.md`
   - `UI-UX-and-Astryx-Design-System.md`
-- **Immutable Architecture Decisions (`Vexel-Docs/05-ADR/`):** `ADR-0001` through `ADR-0005` — do **not** re-litigate settled decisions without user approval.
+- **Immutable Architecture Decisions (`Vexel-Docs/05-ADR/`):** `ADR-0001` through `ADR-0005` - do **not** re-litigate settled decisions without user approval.
 
 ---
 
@@ -78,7 +78,7 @@ Always load and apply the corresponding skill(s) from `.agents/skills/<skill-nam
 
 ## 4. Non-Negotiable Architecture Guardrails
 
-1. **Dialect Isolation:** Domain services (`apps/api/src/services/*`) never import `sqlite.ts` or `pg.ts` directly — always go through `apps/api/src/db/repositories/*.repo.ts`.
+1. **Dialect Isolation:** Domain services (`apps/api/src/services/*`) never import `sqlite.ts` or `pg.ts` directly - always go through `apps/api/src/db/repositories/*.repo.ts`.
 2. **LAN-Safe Dynamic Cookies:** Never hardcode `Secure: true` on cookies; always use `resolveCookieSecure()` (`COOKIE_SECURE=auto`) so CasaOS/ZimaOS HTTP LAN works without login loops.
 3. **HttpOnly Sessions Only:** Never store auth tokens in `localStorage` or `sessionStorage`. Validate `Origin` on state-mutating requests.
 4. **Anti-IDOR Share Scope:** Every `/api/s/:token/*` operation verifies `targetNode.path.startsWith(rootSharedNode.path)`, blocks guest rename/delete of `rootSharedNode`, and coerces guest `parentId: null` to `rootSharedNode.id`.

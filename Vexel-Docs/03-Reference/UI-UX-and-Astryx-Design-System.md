@@ -4,7 +4,7 @@ description: Design system workflow (@astryxdesign/core), state architecture, vi
 type: reference
 quadrant: reference
 status: active
-updated: 2026-12-03
+updated: 2026-12-04
 tags:
   - vexel/reference
   - vexel/ui
@@ -14,13 +14,14 @@ aliases:
   - Frontend Architecture
 related:
   - "[[00-Home]]"
+  - "[[Mobile-and-Portrait-UI-UX]]"
   - "[[ADR-0005-Astryx-Design-System-and-Fluid-UI]]"
 ---
 
 # UI/UX Specification, Astryx Workflow & Fluid Motion
 
 > [!note] Target UI Contract & Delivery Status
-> This document defines the binding UI/UX architecture for Vexel. All core Phase 4 frontend surfaces (setup/auth, `/drive` workspace with Optimistic UI, internal DnD, keyboard shortcuts, chunked uploads, in-app previews, `/s/:token` public share, and shared `WorkspaceSettingsDialog` with role-gated Admin panels) are implemented; formal browser E2E suites and 5,000+ node performance benchmarks remain tracked in [[Implementation-Roadmap]].
+> This document defines the binding UI/UX architecture for Vexel. All core Phase 4 frontend surfaces (setup/auth, `/drive` workspace with Optimistic UI, internal DnD, keyboard shortcuts, chunked uploads, in-app previews, `/s/:token` public share, and shared `WorkspaceSettingsDialog` with role-gated Admin panels) are implemented; formal browser E2E suites, 5,000+ node performance benchmarks, and dedicated touch/portrait adaptations (specified in [[Mobile-and-Portrait-UI-UX]]) remain tracked in [[Implementation-Roadmap]].
 
 > [!important] Language & Design System Mandate
 > 1. **100% Professional English UI:** Every button, menu item, breadcrumb, empty state, tooltip, error message, and `aria-label` must use crisp, active-voice English (Chicago Title Case for primary actions/headings, Sentence case for descriptions and helper text).
@@ -95,7 +96,7 @@ The authenticated `/drive` workspace follows a calm, structured **Microsoft OneD
 1. **Three-Tier Vertical Rhythm:**
    - **Directory Header:** Displays the active destination heading (`My Files`, `Starred`, `Trash`) or heading-scale `Breadcrumbs` (`My Files > Documents`) on the left, with Search and the primary `+ New` dropdown on the right.
    - **File-list counts and empty Trash:** Keep the current item count visible for file-list destinations, including `0 items` after an empty result has loaded; do not show a false zero while the result is still loading. Keep `Empty trash` in the Trash header regardless of the item count, disabling it only while the list is unavailable or the request is pending. When Trash is empty, activating the button shows an informational toast and does not open the confirmation dialog or send a delete request. When items exist, require confirmation before permanently deleting them.
-   - **Contextual Selection Action Bar:** Positioned directly **between** the directory header and the file table container. It appears only when one or more items are selected, exposing relevant single/batch actions (`Share` when 1 non-trashed item is selected, `Download`, `Move to`, `Copy to`, `Star`/`Unstar`, `Rename` when 1 item is selected, `Move to Trash` - or `Restore` and `Delete permanently` in Trash) on the left and a dismissible `× N selected` chip on the right. When horizontal space is tight, lower-priority actions spill into Astryx `MoreMenu` using `variant: "destructive"` for destructive items.
+   - **Contextual Selection Action Bar & Details Inspector (`DriveDetailsPane` - *Implemented*):** Positioned directly **between** the directory header and the file table container. It appears only when one or more items are selected, exposing relevant single/batch actions (`Share` when 1 non-trashed item is selected, `Download`, `Move to`, `Copy to`, `Star`/`Unstar`, `Rename` when 1 item is selected, `Move to Trash` - or `Restore` and `Delete permanently` in Trash) on the left and a dismissible `× N selected` chip plus a `Details` pane toggle button on the right (with a compact `Details` icon toggle also available in `DriveViewBar` when nothing is selected). Clicking `Details` opens a right-docked Astryx `LayoutPanel` (`> 1024px`, adapting to a `Drawer` on `640px–1024px` and a touch `BottomSheet` on `< 640px`) displaying the selected item's live preview thumbnail or format icon fallback, quick `Open` action, `Has access` sharing status with a `Manage access` trigger, and structured `MetadataList` properties (`Type`, `Modified`/`Deleted`, `Date created`, copyable breadcrumb `Path`, `Size`), as well as multi-selection byte summaries. When horizontal toolbar space is tight, lower-priority actions spill into Astryx `MoreMenu` using `variant: "destructive"` for destructive items.
    - **Share Dialog (`ShareDialog` - *Implemented*):** Selecting `Share` in the selection bar (or clicking `Shared` in the table's `Sharing` column) opens a fixed-width (`580px`) Astryx `Dialog` connected to `/api/shares`. Users can create a shareable link, copy the URL, toggle access level (`Can view` / `Can edit` for folders; single files are view-only), toggle downloads, choose an expiration preset (`Never`, `24 hours`, `7 days`, `30 days`), enable/replace/remove password protection, set a download limit, or stop sharing immediately. Items shared solely via an ancestor folder display a calm inherited-share notice with the option to create a dedicated link.
    - **Public Share Guest Route (`/s/:token` - *Implemented*):** Opening a generated share link renders `PublicSharePage` without requiring a workspace account: handles `404`/`410` expired or download-capped links, password-protected unlock gates (`POST /api/s/:token/unlock`), single-file preview/download cards, and scoped folder browsing with List/Tiles views, in-app previews via `NodeMediaSourceProvider`, ZIP archive downloads (when `allowDownload` is enabled), and `EDITOR` guest actions (create folder, chunked file upload, rename, delete).
    - **Shared Links Tab (`/drive?tab=shared` - *Implemented*):** Renders `SharedLinksView` with a sortable, resizable Astryx table (`Name`, `Access`, `Status`, `Downloads`, `Expires`, `Created`), live target item previews/thumbnails, `Active` / `Expired` / `Download limit reached` / `In Trash` status badges, click-name-to-manage via `ShareDialog`, and a contextual selection action bar (`Copy link`, `Settings`, `Open link`, `Show in files`, and batch `Stop sharing` with confirmation).

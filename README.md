@@ -80,7 +80,7 @@ bun run dev:api
 bun run dev:web
 ```
 
-### Docker Compose (Recommended — Zero Config)
+### Docker Compose (Recommended - Zero Config)
 
 Run Vexel in seconds with SQLite WAL (with automated daily online backups) and local sharded storage:
 
@@ -121,7 +121,7 @@ If you pull `aleafarrel/vexel:1` (or `aleafarrel/vexel:latest`) in **Docker Desk
 ### CasaOS / ZimaOS / Small-Disk VPS
 
 - **CasaOS / ZimaOS:** Open **App Store → Custom Install → Import** and paste [`compose.yaml`](compose.yaml) (or set Image to `aleafarrel/vexel:1`, WebUI Port `8080`, and Volume `/DATA/AppData/vexel` → `/data`).
-- **Low-Storage Server (Supabase + Cloudflare R2):** Keep the same container and override `DB_DRIVER=postgres`, `DATABASE_URL`, `STORAGE_DRIVER=s3`, `S3_*`, and `APP_SECRET` — see [`Vexel-Docs/02-How-To-Guides/Deploy-Homelab-CasaOS-ZimaOS.md`](Vexel-Docs/02-How-To-Guides/Deploy-Homelab-CasaOS-ZimaOS.md) and [`Vexel-Docs/02-How-To-Guides/Deploy-Cloud-Postgres-S3.md`](Vexel-Docs/02-How-To-Guides/Deploy-Cloud-Postgres-S3.md).
+- **Low-Storage Server (Supabase + Cloudflare R2):** Keep the same container and override `DB_DRIVER=postgres`, `DATABASE_URL`, `STORAGE_DRIVER=s3`, `S3_*`, and `APP_SECRET` - see [`Vexel-Docs/02-How-To-Guides/Deploy-Homelab-CasaOS-ZimaOS.md`](Vexel-Docs/02-How-To-Guides/Deploy-Homelab-CasaOS-ZimaOS.md) and [`Vexel-Docs/02-How-To-Guides/Deploy-Cloud-Postgres-S3.md`](Vexel-Docs/02-How-To-Guides/Deploy-Cloud-Postgres-S3.md).
 
 ---
 

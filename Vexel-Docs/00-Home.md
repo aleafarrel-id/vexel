@@ -45,6 +45,7 @@ flowchart TD
     Ref --> R4["REST-API-and-RPC-Contract"]
     Ref --> R5["Security-and-Access-Control"]
     Ref --> R6["UI-UX-and-Astryx-Design-System"]
+    Ref --> R7["Mobile-and-Portrait-UI-UX"]
 
     Exp --> E1["Vision-and-Architecture-Overview"]
     Exp --> E2["Implementation-Roadmap"]
@@ -56,7 +57,7 @@ flowchart TD
     ADR --> A4["ADR-0004-Capability-Share-Links-and-Session-Auth"]
     ADR --> A5["ADR-0005-Astryx-Design-System-and-Fluid-UI"]
 
-    class Arch,Glossary,T1,H1,H2,H3,R1,R2,R3,R4,R5,R6,E1,E2,E3,A1,A2,A3,A4,A5 internal-link;
+    class Arch,Glossary,T1,H1,H2,H3,R1,R2,R3,R4,R5,R6,R7,E1,E2,E3,A1,A2,A3,A4,A5 internal-link;
 ```
 
 ---
@@ -85,6 +86,7 @@ Exact schemas, interfaces, API endpoints, security rules, and UI design tokens.
 - [[REST-API-and-RPC-Contract|REST API Endpoints, Error Codes & Hono RPC Contract]]
 - [[Security-and-Access-Control|Security Controls: Auth, CSRF, Anti-IDOR, Anti-XSS & Atomic Quotas]]
 - [[UI-UX-and-Astryx-Design-System|UI/UX Specification, Astryx Workflow & Fluid Motion Standards]]
+- [[Mobile-and-Portrait-UI-UX|Mobile & Portrait Tablet UI/UX Specification (Touch, Breakpoints & Gestures)]]
 
 ### 4. Explanation *(Understanding-Oriented)*
 Architectural rationale, trade-offs, security assessments, and phased execution strategy.

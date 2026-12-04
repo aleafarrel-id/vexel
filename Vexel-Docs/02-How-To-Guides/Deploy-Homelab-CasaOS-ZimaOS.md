@@ -144,7 +144,7 @@ volumes:
 
 ### Hybrid Homelab + Cloud Mode (Small Local Disk: Supabase + Cloudflare R2)
 
-The exact same `compose.yaml` can run on a small-disk CasaOS/ZimaOS mini-PC or VPS while offloading both metadata and files to external managed services—simply override environment variables without editing the YAML:
+The exact same `compose.yaml` can run on a small-disk CasaOS/ZimaOS mini-PC or VPS while offloading both metadata and files to external managed services - simply override environment variables without editing the YAML:
 
 ```ini
 APP_SECRET=<generate-64-char-random-secret>
@@ -186,7 +186,7 @@ When placing Vexel behind an HTTPS reverse proxy or Cloudflare Tunnel:
 
 Because SQLite runs in WAL mode inside `/data/db/vexel.sqlite` alongside `/data/blobs/` and `/data/config/secret.key`:
 
-1. **Automatic Built-In SQLite Snapshots (Zero-Config):** By default (`SQLITE_BACKUP_ENABLED=true`), Vexel's housekeeping worker automatically executes an online, non-blocking `VACUUM INTO` snapshot every `24` hours (`SQLITE_BACKUP_INTERVAL_HOURS`) into `/data/backups/vexel-YYYYMMDD-HHMMSS-SSS.sqlite` (atomically renamed, `0600` permissions) and retains the newest `7` rolling snapshots (`SQLITE_BACKUP_RETENTION_COUNT`). Sync `/data/backups/`, `/data/blobs/`, and `/data/config/secret.key` off-box with `rclone`, `restic`, or `rsync`—never copy live `-wal`/`-shm` files directly while the container is running.
+1. **Automatic Built-In SQLite Snapshots (Zero-Config):** By default (`SQLITE_BACKUP_ENABLED=true`), Vexel's housekeeping worker automatically executes an online, non-blocking `VACUUM INTO` snapshot every `24` hours (`SQLITE_BACKUP_INTERVAL_HOURS`) into `/data/backups/vexel-YYYYMMDD-HHMMSS-SSS.sqlite` (atomically renamed, `0600` permissions) and retains the newest `7` rolling snapshots (`SQLITE_BACKUP_RETENTION_COUNT`). Sync `/data/backups/`, `/data/blobs/`, and `/data/config/secret.key` off-box with `rclone`, `restic`, or `rsync` - never copy live `-wal`/`-shm` files directly while the container is running.
 2. **Cold Snapshot Alternative:** Stop the container briefly (`docker compose stop vexel` triggers `PRAGMA wal_checkpoint(TRUNCATE)` cleanly) and archive the entire `/data` volume.
 3. **Restoring from a Snapshot:** Stop the container, remove any stale `/data/db/vexel.sqlite-wal` and `-shm` files, copy the desired `/data/backups/vexel-*.sqlite` file to `/data/db/vexel.sqlite`, and start the container (`docker compose up -d`). On boot, `ThumbnailService.recoverPendingJobs()` automatically resumes any thumbnail jobs that were interrupted during a crash.
 

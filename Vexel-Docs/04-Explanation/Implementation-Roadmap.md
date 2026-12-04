@@ -4,7 +4,7 @@ description: Strict sequential phase execution plan and acceptance criteria for 
 type: explanation
 quadrant: explanation
 status: active
-updated: 2026-12-03
+updated: 2026-12-05
 tags:
   - vexel/explanation
   - vexel/roadmap
@@ -20,7 +20,7 @@ related:
 # Phased Implementation Roadmap
 
 > [!warning] Strict Sequential Execution Rule
-> Work through these phases **strictly in order**. Complete and verify the backend phases before starting frontend implementation. Do not treat backend completion as frontend completion. Deployment acceptance comes after the UI gates.
+> Work through these phases **strictly in order**. Complete and verify the backend phases before starting frontend implementation. Complete desktop UI/UX (Phase 4), **mobile & portrait UI/UX (Phase 5)**, and **codebase optimization plus full-stack frontend & backend unit/integration testing (Phase 6)** before running production **deployment (Phase 7)**. Do not treat backend completion as frontend completion.
 
 > [!important] Status Definitions
 > - **Implemented:** The behavior exists in checked-in source.
@@ -35,9 +35,10 @@ related:
 | 1 - Core backend | Implemented; automated acceptance tests are passing. |
 | 2 - Upload backend | Implemented; automated upload and quota tests are passing. |
 | 3 - Sharing, cloud, and admin backend | Implemented; automated security, repository, adapter, thumbnail, and admin tests are passing. S3 adapter tests use an in-memory S3-compatible server, not a live cloud provider. |
-| 4 - Frontend UI/UX | Core features implemented. `/setup`, auth, `/drive` (My Files, Starred, Shared Links, Trash), Optimistic UI with automatic rollback across Drive/Shares/Guest/Settings mutations, internal drag-and-drop (`@dnd-kit`), browser-safe keyboard shortcuts (including `Ctrl/Cmd + C`/`X`), chunked uploads, previews (image, PDF, video, audio, text, Office), `/s/:token` public share, and shared `WorkspaceSettingsDialog` (including role-gated Admin panels) are implemented; browser E2E, >500 MB soak, and 5,000+ node benchmark verification remain. |
-| 4.5 - Code & architecture optimization | Implemented and verified. Deep-module & seam cleanup (`stream-response.ts`, batched `copyNodes` workspace budget, parallel `moveNodes` conflict checks), frontend code-splitting (`DriveWorkspaceShell.js` reduced from `107.19 kB` to `30.86 kB` / `9.96 kB` gzip) + `memo(DriveTileCard)`, security & dialect-isolation audit (zero violations), and Astryx purity hardening (`20` -> `13` findings, `fail: 0`). |
-| 5 - Deployment | Dockerfile and Compose configurations exist; deployment, multi-architecture, memory, and WAL-under-restart acceptance remain unverified. |
+| 4 - Frontend UI/UX (Desktop & Core) | Core features implemented. `/setup`, auth, `/drive` (My Files, Starred, Shared Links, Trash), Optimistic UI with automatic rollback across Drive/Shares/Guest/Settings mutations, internal drag-and-drop (`@dnd-kit`), browser-safe keyboard shortcuts (including `Ctrl/Cmd + C`/`X`), chunked uploads, previews (image, PDF, video, audio, text, Office), `/s/:token` public share, `DriveDetailsPane`, and shared `WorkspaceSettingsDialog` (including role-gated Admin panels) are implemented; browser E2E, >500 MB soak, and 5,000+ node benchmark verification remain. |
+| 5 - Mobile & Portrait Touch UX | Core responsive/touch adaptations implemented (`DriveMobileBottomNav`, responsive `AppShell` drawer, collapsible mobile search, 2-column portrait Tile Grid, compact 2-line Phone List, `DriveDetailsOverlay` Drawer/BottomSheet, coarse-pointer tap-to-open & disabled marquee/DnD, safe-area upload tray, collapsed-by-default preview thumbnail rails below `768px`). Live browser E2E viewport verification (`390×844` and `768×1024`) remains pending. |
+| 6 - Codebase optimization & full-stack testing | Implemented and passing automated gates. Deep-module & seam cleanup (`stream-response.ts`, batched `copyNodes`, parallel `moveNodes`), frontend code-splitting + native CSS Grid (`<= 120` tiles) + `memo(DriveTileCard)`, View Transitions card-origin polish, security & dialect-isolation audit, Astryx purity check (`fail: 0`), and full-stack frontend + backend `bun test` (`130 pass, 0 fail`) pass. |
+| 7 - Production deployment & operations | Dockerfile and Compose configurations exist; deployment, multi-architecture, memory, and WAL-under-restart acceptance run **only after** Phases 5 and 6 gates pass. |
 
 ```mermaid
 flowchart LR
@@ -45,8 +46,9 @@ flowchart LR
     P1 --> P2["Phase 2: Upload Backend"]
     P2 --> P3["Phase 3: Sharing, Cloud & Admin Backend"]
     P3 --> P4["Phase 4: Frontend UI/UX"]
-    P4 --> P45["Phase 4.5: Code & Architecture Optimization"]
-    P45 --> P5["Phase 5: Deployment & Operations"]
+    P4 --> P5["Phase 5: Mobile & Portrait Touch UX"]
+    P5 --> P6["Phase 6: Optimization & Full-Stack Testing"]
+    P6 --> P7["Phase 7: Production Deployment & Operations"]
 ```
 
 ---
@@ -135,22 +137,46 @@ flowchart LR
 
 ---
 
-## Phase 4.5: Code & Architecture Optimization
+## Phase 5: Mobile & Portrait Touch UX Optimization
 
 ### Scope
+- Complete responsive mobile and portrait tablet UI/UX **before** final codebase optimization and production deployment.
+- Implement the responsive breakpoints, safe-area (`100dvh`, `env(safe-area-inset-*)`) rules, and touch-first ergonomics defined in [[Mobile-and-Portrait-UI-UX]].
+- Adapt `DriveWorkspaceShell`, `DriveSidebar`, `DriveSelectionBar`, and `UploadQueueCard` for Phone Portrait (`< 640px` bottom navigation + slide-over account/storage drawer + expandable search) and Portrait Tablet (`640px - 1023px` slide-over drawer).
+- Refactor `DriveFileList` and `DriveTileGrid` for portrait viewports (compact 2-line file rows on `< 640px`, 2-column portrait tile grid, `>= 44×44px` coarse-pointer hit targets, tap-to-open vs. checkbox/long-press multi-select, and disabling marquee/DnD drag on touch pointers).
+- Adapt `ShareDialog`, `FolderPickerDialog`, `WorkspaceSettingsDialog` (collapsible top tab switcher on `< 768px`), `/s/:token` public share pages, and `FilePreviewModal` (pinch-to-zoom, swipe navigation, `playsInline` video, and collapsed-by-default PDF/Office thumbnail rails on `< 768px`).
+
+### Acceptance Gate
+- [ ] Zero horizontal page overflow (`scrollWidth <= innerWidth`) across `/login`, `/drive` (List & Tiles), `/drive?tab=shared`, `/s/:token`, and `WorkspaceSettingsDialog` at `390×844` (Phone Portrait) and `768×1024` (Tablet Portrait) in a live browser E2E run.
+- [ ] All interactive touch controls satisfy `>= 44×44px` hit areas under `@media (pointer: coarse)` without breaking desktop hover/keyboard selection.
+- [ ] Touch vertical scrolling at `390×844` never triggers accidental drag-and-drop or marquee selection.
+- [ ] `FilePreviewModal` renders images, PDFs, range-streamed video/audio, and Office previews cleanly at `390×844`.
+- [x] All workspace gates (`bun run lint`, `bun run typecheck`, `bun test`, `bun run build`, and `bunx --cwd apps/web astryx doctor --built .`) pass with zero errors.
+
+---
+
+## Phase 6: Codebase Optimization & Full-Stack Testing (Frontend + Backend)
+
+### Scope
+- Perform whole-codebase optimization and comprehensive frontend + backend unit/integration testing **before** any production deployment.
 - **Deep-Module & Seam Cleanup:** Audit `apps/api`, `apps/web`, and `packages/shared` for duplicated logic, oversized components/services, and leaky module boundaries; extract focused helpers and enforce narrow, well-typed interfaces without speculative over-engineering.
-- **Frontend Bundle & Render Performance:** Optimize Vite code-splitting/chunk sizes, eliminate unnecessary React re-renders, verify TanStack Query cache keys and invalidation scopes, and confirm 60 FPS virtualization under large node sets.
+- **Frontend Bundle & Render Performance:** Optimize Vite code-splitting/chunk sizes, eliminate unnecessary React re-renders (including native CSS Grid for `<= 120` tile items and `memo(DriveTileCard)`), verify TanStack Query cache keys and invalidation scopes, and confirm 60 FPS virtualization under large node sets.
 - **Backend & Database Efficiency:** Review SQL query plans and composite index usage across SQLite WAL and PostgreSQL, ensure stream-first I/O with zero full-file buffering, and keep telemetry clean (`pino` structured logs only).
+- **Full-Stack Unit & Integration Testing (Frontend + Backend):** Execute and verify the entire `bun test` suite covering shared contracts (`packages/shared`), backend API/security/repository dual-dialect suites (`apps/api`), and frontend component/helper/layout suites (`apps/web`).
 - **Security & Design System Hardening:** Re-audit trust boundaries (`owner_id`, `ShareScope`, `Origin` CSRF checks, safe MIME disposition, atomic quota SQL) and resolve Astryx purity/accessibility warnings where practical.
 
 ### Acceptance Gate
-- [x] All modules across `apps/api`, `apps/web`, and `packages/shared` pass `bun run lint`, `bun run typecheck`, `bun test`, and `bun run build` with zero errors.
+- [x] Full-stack frontend and backend unit/integration test suites (`bun test`) pass with zero failures across `packages/shared`, `apps/api`, and `apps/web`.
+- [x] All modules across `apps/api`, `apps/web`, and `packages/shared` pass `bun run lint`, `bun run typecheck`, and `bun run build` with zero errors.
 - [x] `bunx --cwd apps/web astryx doctor --built .` reports zero failures (`fail: 0`) and clean component/token usage.
 - [x] Security audit checks (`[[Security-Audit-and-Verification]]`) and frontend chunk/render budgets are verified after optimization refactors.
 
-## Phase 5: Deployment & Operations
+---
+
+## Phase 7: Production Deployment & Operations
 
 ### Scope
+- Proceed to production deployment **only after** Phases 5 and 6 acceptance gates are green.
 - Maintain and verify the existing multi-stage `docker/Dockerfile`, root `compose.yaml`, and `docker/compose.cloud.yaml`; do not recreate files that already exist.
 - Verify the single-container SQLite/local deployment and the PostgreSQL/MinIO Compose stack from clean, explicitly prepared test data.
 - Verify graceful `SIGTERM`/`SIGINT` shutdown and SQLite WAL checkpoint behavior.
