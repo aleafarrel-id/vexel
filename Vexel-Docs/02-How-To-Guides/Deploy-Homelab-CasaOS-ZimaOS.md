@@ -33,9 +33,48 @@ related:
 
 ---
 
-## 1. Docker Compose Manifest (`compose.yaml`)
+## 1. Quick Deployment Options
 
-Import or run the canonical `compose.yaml` at the repository root directly in CasaOS, ZimaOS, Dockge, or Portainer:
+### Option A: Docker Desktop GUI ("Run a new container")
+
+When running `aleafarrel/vexel:1` (or `ghcr.io/aleafarrel-id/vexel:1`) directly from Docker Desktop's **Run a new container** dialog:
+
+1. Expand **Optional settings**.
+2. Fill in the fields as follows:
+
+| Field | Recommended Value | Notes |
+| :--- | :--- | :--- |
+| **Container name** | `vexel` | Any name you prefer. |
+| **Ports → Host port** | `8080` *(or `80`)* | Maps to container port `:8080/tcp`. Access Vexel at `http://localhost:8080` (or `http://localhost` for port `80`). |
+| **Volumes → Host path** | Local folder (e.g. `D:\vexel-data` or `~/vexel-data`) or volume `vexel_data` | Persistent storage for your database, blobs, thumbnails, `secret.key`, and backups. |
+| **Volumes → Container path** | **`/data`** | **Mandatory.** Never leave Container path blank, or data will not persist across container updates. |
+| **Environment variables** | *(Leave empty for local mode)* | Default `SQLite WAL + Local Disk` works immediately with zero extra variables. |
+
+3. Click **Run** and open `http://localhost:8080` (or `http://localhost` if you chose Host port `80`).
+
+### Option B: Docker CLI (`docker run`)
+
+```bash
+docker run -d \
+  --name vexel \
+  --restart unless-stopped \
+  -p 8080:8080 \
+  -v vexel_data:/data \
+  aleafarrel/vexel:1
+```
+
+### Option C: CasaOS / ZimaOS Custom App Install
+
+- **Via Compose Import (Recommended):** Open **App Store → Custom Install → Import**, paste [`compose.yaml`](../../compose.yaml), and click **Submit**.
+- **Via Manual Form:**
+  - **Docker Image:** `aleafarrel/vexel:1` (or `ghcr.io/aleafarrel-id/vexel:1`)
+  - **Web UI Port:** `8080` (HTTP)
+  - **Volume:** Host `/DATA/AppData/vexel` → Container **`/data`**
+  - **Environment Variables:** None required for local homelab mode.
+
+### Option D: Hardened Docker Compose (`compose.yaml`)
+
+Import or run the canonical `compose.yaml` at the repository root directly in CasaOS, ZimaOS, Dockge, or Portainer (`docker compose up -d`):
 
 ```yaml
 name: vexel

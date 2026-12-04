@@ -80,15 +80,48 @@ bun run dev:api
 bun run dev:web
 ```
 
-### Docker Compose (Verified on Docker Engine)
+### Docker Compose (Recommended — Zero Config)
 
-- **Homelab / CasaOS / ZimaOS (`SQLite WAL + Local Disk`, optional Supabase + R2 override):** [`compose.yaml`](compose.yaml)
+Run Vexel in seconds with SQLite WAL (with automated daily online backups) and local sharded storage:
+
+- **Prebuilt Multi-Arch Images (`linux/amd64` & `linux/arm64`):**
+  - **Docker Hub:** `aleafarrel/vexel:1` (or `:latest`)
+  - **GitHub Container Registry (GHCR):** `ghcr.io/aleafarrel-id/vexel:1`
+- **Homelab / CasaOS / ZimaOS Compose:** [`compose.yaml`](compose.yaml)
 - **Self-Hosted Cloud Stack (`PostgreSQL 17 + RustFS S3`):** [`docker/compose.cloud.yaml`](docker/compose.cloud.yaml)
-- **Prebuilt Image (GHCR):** `ghcr.io/aleafarrel-id/vexel:1`
 
 ```bash
 docker compose up -d
 ```
+
+Then open **`http://localhost:8080`** to create your first admin account.
+
+---
+
+### Docker Desktop GUI ("Run a new container")
+
+If you pull `aleafarrel/vexel:1` (or `aleafarrel/vexel:latest`) in **Docker Desktop** and click **Run**, expand **Optional settings** and fill only these fields:
+
+| Docker Desktop Field | What to Enter | Notes |
+| :--- | :--- | :--- |
+| **Container name** | `vexel` | Optional (any name works) |
+| **Ports → Host port** | `8080` *(or `80`)* | Maps to container port `:8080/tcp`. Open `http://localhost:8080` (or `http://localhost` if using port `80`). |
+| **Volumes → Host path** | Any local folder (e.g. `D:\vexel-data`) or named volume `vexel_data` | Stores your database, uploaded files, thumbnails, encryption key, and daily SQLite backups. |
+| **Volumes → Container path** | **`/data`** | **Required!** Without `/data`, your files and accounts are lost when the container is replaced. |
+| **Environment variables** | *(Leave empty for local mode)* | Zero-config defaults (`SQLite + Local Disk`) work out of the box over `http://localhost` or LAN IP. |
+
+> [!TIP]
+> **Using Docker CLI instead?** Run this single command:
+> ```bash
+> docker run -d --name vexel -p 8080:8080 -v vexel_data:/data --restart unless-stopped aleafarrel/vexel:1
+> ```
+
+---
+
+### CasaOS / ZimaOS / Small-Disk VPS
+
+- **CasaOS / ZimaOS:** Open **App Store → Custom Install → Import** and paste [`compose.yaml`](compose.yaml) (or set Image to `aleafarrel/vexel:1`, WebUI Port `8080`, and Volume `/DATA/AppData/vexel` → `/data`).
+- **Low-Storage Server (Supabase + Cloudflare R2):** Keep the same container and override `DB_DRIVER=postgres`, `DATABASE_URL`, `STORAGE_DRIVER=s3`, `S3_*`, and `APP_SECRET` — see [`Vexel-Docs/02-How-To-Guides/Deploy-Homelab-CasaOS-ZimaOS.md`](Vexel-Docs/02-How-To-Guides/Deploy-Homelab-CasaOS-ZimaOS.md) and [`Vexel-Docs/02-How-To-Guides/Deploy-Cloud-Postgres-S3.md`](Vexel-Docs/02-How-To-Guides/Deploy-Cloud-Postgres-S3.md).
 
 ---
 
