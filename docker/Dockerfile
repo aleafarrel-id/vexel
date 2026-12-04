@@ -2,8 +2,8 @@
 
 ARG BUN_VERSION=1.4.5
 
-# Stage 1: Install full workspace dependencies (including Vite/TypeScript) for building the SPA
-FROM oven/bun:${BUN_VERSION}-slim AS deps
+# Stage 1: Install full workspace dependencies (including Vite/TypeScript) on the native build host
+FROM --platform=$BUILDPLATFORM oven/bun:${BUN_VERSION}-slim AS deps
 WORKDIR /app
 
 COPY package.json bun.lock ./
