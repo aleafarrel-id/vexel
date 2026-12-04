@@ -41,6 +41,14 @@ function summarizePermanentDeletion(
   };
 }
 
+/**
+ * Restricts a `nodes` query to trash roots: rows whose parent is absent or still active.
+ * Columns are qualified explicitly so the correlated subquery never shadows the outer table.
+ */
+const TRASH_ROOT_ONLY_SQL = sql.raw(
+  'NOT EXISTS (SELECT 1 FROM "nodes" AS "trash_parent" WHERE "trash_parent"."id" = "nodes"."parent_id" AND "trash_parent"."deleted_at" IS NOT NULL)',
+);
+
 const UUID_ANY_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_SAFE_DATE_MS = 8_640_000_000_000_000;
 
@@ -300,6 +308,8 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
 
       if (params.trashed === true) {
         conditions.push(isNotNull(nodesSqlite.deletedAt));
+        // Show only trash roots: descendants of a trashed folder stay nested inside it.
+        conditions.push(TRASH_ROOT_ONLY_SQL);
       } else {
         conditions.push(isNull(nodesSqlite.deletedAt));
         if (params.starred === true) {
@@ -609,7 +619,18 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
 
       return db.transaction((tx): number => {
         let restoredTotal = 0;
-        for (const node of params.nodesToRestore) {
+        // Restore shallowest nodes first so descendants selected alongside an ancestor are
+        // restored in place (skipped below) instead of being detached to the drive root.
+        const ordered = [...params.nodesToRestore].sort((a, b) => a.path.length - b.path.length);
+        for (const snapshot of ordered) {
+          const [node] = tx
+            .select()
+            .from(nodesSqlite)
+            .where(and(eq(nodesSqlite.id, snapshot.id), eq(nodesSqlite.ownerId, params.ownerId)))
+            .limit(1)
+            .all();
+          if (!node || node.deletedAt === null) continue;
+
           let parentValid = false;
           if (node.parentId !== null) {
             const [parent] = tx
@@ -920,6 +941,8 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
 
       if (params.trashed === true) {
         conditions.push(isNotNull(nodesPg.deletedAt));
+        // Show only trash roots: descendants of a trashed folder stay nested inside it.
+        conditions.push(TRASH_ROOT_ONLY_SQL);
       } else {
         conditions.push(isNull(nodesPg.deletedAt));
         if (params.starred === true) {
@@ -1232,7 +1255,18 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
 
       return db.transaction(async (tx): Promise<number> => {
         let restoredTotal = 0;
-        for (const node of params.nodesToRestore) {
+        // Restore shallowest nodes first so descendants selected alongside an ancestor are
+        // restored in place (skipped below) instead of being detached to the drive root.
+        const ordered = [...params.nodesToRestore].sort((a, b) => a.path.length - b.path.length);
+        for (const snapshot of ordered) {
+          const [currentRow] = await tx
+            .select()
+            .from(nodesPg)
+            .where(and(eq(nodesPg.id, snapshot.id), eq(nodesPg.ownerId, params.ownerId)))
+            .limit(1);
+          if (!currentRow || currentRow.deletedAt === null) continue;
+          const node = mapPgNodeRow(currentRow);
+
           let parentValid = false;
           if (node.parentId !== null) {
             const [parent] = await tx

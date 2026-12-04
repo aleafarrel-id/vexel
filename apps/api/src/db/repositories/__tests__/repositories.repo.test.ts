@@ -433,6 +433,104 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
       expect(byDatePage2.items.length).toBeGreaterThanOrEqual(1);
     });
 
+    it("lists only trash roots and restores a trashed folder with its whole subtree in place", async () => {
+      const setup = await db.repos.users.createFirstAdminWithSession({
+        user: {
+          email: "trash-roots@vexel.local",
+          name: "Trash Owner",
+          passwordHash: "hash",
+          role: "ADMIN",
+          storageQuota: -1,
+        },
+        session: { tokenHash: "s-trash-roots", expiresAt: Date.now() + 60_000 },
+      });
+      if (!setup.ok) throw new Error("Setup failed");
+      const ownerId = setup.user.id;
+
+      const albumId = Bun.randomUUIDv7();
+      const nestedId = Bun.randomUUIDv7();
+      const trackId = Bun.randomUUIDv7();
+      const nestedTrackId = Bun.randomUUIDv7();
+      const looseFileId = Bun.randomUUIDv7();
+
+      await db.repos.nodes.createFolderNode({
+        id: albumId,
+        ownerId,
+        parentId: null,
+        type: "FOLDER",
+        name: "Album",
+        path: `/${albumId}/`,
+      });
+      await db.repos.nodes.createFolderNode({
+        id: nestedId,
+        ownerId,
+        parentId: albumId,
+        type: "FOLDER",
+        name: "Bonus",
+        path: `/${albumId}/${nestedId}/`,
+      });
+      for (const [id, parentId, path] of [
+        [trackId, albumId, `/${albumId}/${trackId}/`],
+        [nestedTrackId, nestedId, `/${albumId}/${nestedId}/${nestedTrackId}/`],
+        [looseFileId, null, `/${looseFileId}/`],
+      ] as const) {
+        await db.repos.nodes.insertFileNodeWithQuota({
+          id,
+          ownerId,
+          parentId,
+          type: "FILE",
+          name: `file-${id.slice(-6)}.mp3`,
+          path,
+          size: 10,
+          storageKey: `blobs/${id}`,
+        });
+      }
+
+      await db.repos.nodes.trashSubtrees({ ownerId, rootPaths: [`/${albumId}/`] });
+
+      // Trash exposes only the deleted folder; its 3 descendants stay nested inside it.
+      const trash = await db.repos.nodes.listNodes({
+        ownerId,
+        parentId: null,
+        trashed: true,
+        sortBy: "name",
+        sortDir: "asc",
+        limit: 50,
+      });
+      expect(trash.items.map((n) => n.id)).toEqual([albumId]);
+
+      // Selecting descendants together with their ancestor must not detach them to the root.
+      const selection = await db.repos.nodes.findManyByIdsForOwner(ownerId, [
+        trackId,
+        nestedTrackId,
+        nestedId,
+        albumId,
+      ]);
+      const restored = await db.repos.nodes.restoreSubtrees({
+        ownerId,
+        nodesToRestore: selection,
+      });
+      expect(restored).toBe(4);
+
+      const album = await db.repos.nodes.findByIdForOwner(ownerId, albumId);
+      const track = await db.repos.nodes.findByIdForOwner(ownerId, trackId);
+      const nestedTrack = await db.repos.nodes.findByIdForOwner(ownerId, nestedTrackId);
+      expect(album?.deletedAt).toBeNull();
+      expect(track?.parentId).toBe(albumId);
+      expect(track?.path).toBe(`/${albumId}/${trackId}/`);
+      expect(nestedTrack?.parentId).toBe(nestedId);
+      expect(nestedTrack?.path).toBe(`/${albumId}/${nestedId}/${nestedTrackId}/`);
+
+      const rootAfter = await db.repos.nodes.listNodes({
+        ownerId,
+        parentId: null,
+        sortBy: "name",
+        sortDir: "asc",
+        limit: 50,
+      });
+      expect(rootAfter.items.map((n) => n.id).sort()).toEqual([albumId, looseFileId].sort());
+    });
+
     it("permanently deletes only trashed items via permanentlyDeleteAllTrashed and refunds quota", async () => {
       const setup = await db.repos.users.createFirstAdminWithSession({
         user: {
