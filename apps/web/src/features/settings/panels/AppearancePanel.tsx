@@ -6,6 +6,7 @@ import { SelectableCard } from "@astryxdesign/core/SelectableCard";
 import { HStack, StackItem, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { Theme } from "@astryxdesign/core/theme";
+import { useRef } from "react";
 import { defaultThemeSlug, themes } from "../../../astryx-themes";
 import { DesktopIcon, ListIcon, MoonIcon, PaletteIcon, SunIcon } from "../../../lib/icons";
 import { type ThemePreference, useThemeStore } from "../../../stores/theme.store";
@@ -73,6 +74,17 @@ export function AppearancePanel() {
   const setPreference = useThemeStore((s) => s.setPreference);
   const viewMode = useViewStore((s) => s.viewMode);
   const setViewMode = useViewStore((s) => s.setViewMode);
+  const pointerOriginRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+
+  const resolveCardOrigin = (value: ThemePreference) => {
+    const el = document.querySelector(`[data-vexel-theme-choice="${value}"]`);
+    const rect = el?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return undefined;
+    return {
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    };
+  };
 
   return (
     <VStack gap={5} width="100%">
@@ -92,25 +104,40 @@ export function AppearancePanel() {
               {THEME_CHOICES.map((choice) => {
                 const isSelected = preference === choice.value;
                 return (
-                  <SelectableCard
+                  <VStack
                     key={choice.value}
-                    label={choice.label}
-                    isSelected={isSelected}
-                    padding={2}
-                    onChange={(selected) => {
-                      if (selected) setPreference(choice.value);
+                    data-vexel-theme-choice={choice.value}
+                    width="100%"
+                    onPointerDown={(event) => {
+                      const rect = event.currentTarget.getBoundingClientRect();
+                      pointerOriginRef.current = {
+                        x: rect.left + rect.width / 2,
+                        y: rect.top + rect.height / 2,
+                      };
                     }}
                   >
-                    <VStack gap={2} width="100%">
-                      <ThemePreviewMock scheme={choice.value} />
-                      <HStack vAlign="center" hAlign="center" gap={1.5}>
-                        <Icon icon={choice.icon} size="xsm" color="secondary" />
-                        <Text type="label" size="sm">
-                          {choice.label}
-                        </Text>
-                      </HStack>
-                    </VStack>
-                  </SelectableCard>
+                    <SelectableCard
+                      label={choice.label}
+                      isSelected={isSelected}
+                      padding={2}
+                      onChange={(selected) => {
+                        if (!selected) return;
+                        const origin = pointerOriginRef.current ?? resolveCardOrigin(choice.value);
+                        pointerOriginRef.current = null;
+                        setPreference(choice.value, origin);
+                      }}
+                    >
+                      <VStack gap={2} width="100%">
+                        <ThemePreviewMock scheme={choice.value} />
+                        <HStack vAlign="center" hAlign="center" gap={1.5}>
+                          <Icon icon={choice.icon} size="xsm" color="secondary" />
+                          <Text type="label" size="sm">
+                            {choice.label}
+                          </Text>
+                        </HStack>
+                      </VStack>
+                    </SelectableCard>
+                  </VStack>
                 );
               })}
             </Grid>

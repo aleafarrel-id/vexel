@@ -20,6 +20,7 @@ import {
   useTableSortable,
 } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { type NodeDto, type NodeSortField, type SortDirection, formatBytes } from "@vexel/shared";
 import {
@@ -261,7 +262,10 @@ export function DriveFileList({
     readonly inner: Ref<HTMLDivElement> | undefined;
     readonly merged: (node: HTMLDivElement | null) => void;
   } | null>(null);
-  const isSharingColumnVisible = showSharingColumn ?? !isTrashView;
+  const isPhoneViewport = useMediaQuery("(max-width: 639px)");
+  const isCompactViewport = useMediaQuery("(max-width: 1023px)");
+  const isCoarsePointer = useMediaQuery("(pointer: coarse)");
+  const isSharingColumnVisible = (showSharingColumn ?? !isTrashView) && !isCompactViewport;
   const activeDragIdSet = useMemo(() => new Set(activeDragIds), [activeDragIds]);
 
   const isListActive = viewMode === "list" && !isLoading && !error && items.length > 0;
@@ -462,44 +466,77 @@ export function DriveFileList({
           );
 
           return (
-            <HStack data-vexel-name-cell="" vAlign="center" hAlign="between" gap={2} width="100%">
-              <VStack data-vexel-truncate-wrap="" gap={0}>
-                {name}
-              </VStack>
-              {!isTrashView && node.isStarred && (
-                <VStack data-vexel-row-star="" vAlign="center" hAlign="center" aria-label="Starred">
-                  <Icon icon={StarSolidIcon} color="accent" size="xsm" />
+            <VStack data-vexel-name-cell-wrap="" gap={0.5} width="100%">
+              <HStack data-vexel-name-cell="" vAlign="center" hAlign="between" gap={2} width="100%">
+                <VStack data-vexel-truncate-wrap="" gap={0}>
+                  {name}
                 </VStack>
+                {!isTrashView && node.isStarred && (
+                  <VStack
+                    data-vexel-row-star=""
+                    vAlign="center"
+                    hAlign="center"
+                    aria-label="Starred"
+                  >
+                    <Icon icon={StarSolidIcon} color="accent" size="xsm" />
+                  </VStack>
+                )}
+              </HStack>
+              {isPhoneViewport && (
+                <HStack vAlign="center" gap={1.5} wrap="nowrap">
+                  <Text
+                    type="supporting"
+                    size="xsm"
+                    color="secondary"
+                    hasTabularNumbers
+                    maxLines={1}
+                  >
+                    {node.type === "FOLDER"
+                      ? `Folder · ${formatNodeDate(
+                          isTrashView && node.deletedAt ? node.deletedAt : node.updatedAt,
+                        )}`
+                      : `${formatBytes(node.size)} · ${formatNodeDate(
+                          isTrashView && node.deletedAt ? node.deletedAt : node.updatedAt,
+                        )}`}
+                  </Text>
+                  {!isTrashView && node.isShared && (
+                    <Icon icon={PeopleIcon} size="xsm" color="accent" label="Shared" />
+                  )}
+                </HStack>
               )}
-            </HStack>
+            </VStack>
           );
         },
       },
-      {
-        key: "updatedAt",
-        header: isTrashView ? "Deleted" : "Modified",
-        sortable: !isSearchActive,
-        width: proportional(0.75, { minWidth: 96 }),
-        renderCell: (node) => (
-          <Text type="supporting" hasTabularNumbers>
-            {formatNodeDate(isTrashView && node.deletedAt ? node.deletedAt : node.updatedAt)}
-          </Text>
-        ),
-      },
-      {
-        key: "size",
-        header: "File size",
-        sortable: !isSearchActive,
-        width: proportional(0.6, { minWidth: 96 }),
-        renderCell: (node) =>
-          node.type === "FOLDER" ? (
-            <Text type="supporting">-</Text>
-          ) : (
-            <Text type="supporting" hasTabularNumbers>
-              {formatBytes(node.size)}
-            </Text>
-          ),
-      },
+      ...(!isPhoneViewport
+        ? [
+            {
+              key: "updatedAt",
+              header: isTrashView ? "Deleted" : "Modified",
+              sortable: !isSearchActive,
+              width: proportional(0.75, { minWidth: 96 }),
+              renderCell: (node: NodeDto) => (
+                <Text type="supporting" hasTabularNumbers>
+                  {formatNodeDate(isTrashView && node.deletedAt ? node.deletedAt : node.updatedAt)}
+                </Text>
+              ),
+            } satisfies TableColumn<NodeDto>,
+            {
+              key: "size",
+              header: "File size",
+              sortable: !isSearchActive,
+              width: proportional(0.6, { minWidth: 96 }),
+              renderCell: (node: NodeDto) =>
+                node.type === "FOLDER" ? (
+                  <Text type="supporting">-</Text>
+                ) : (
+                  <Text type="supporting" hasTabularNumbers>
+                    {formatBytes(node.size)}
+                  </Text>
+                ),
+            } satisfies TableColumn<NodeDto>,
+          ]
+        : []),
       ...(isSharingColumnVisible
         ? [
             {
@@ -527,6 +564,7 @@ export function DriveFileList({
     [
       activeDragIdSet,
       isDndEnabled,
+      isPhoneViewport,
       isSearchActive,
       isSharingColumnVisible,
       isTrashView,
@@ -585,6 +623,7 @@ export function DriveFileList({
   });
 
   const toggleRowSelection = selection.toggleItem;
+  const hasSelection = selection.selectedCount > 0;
 
   const rowClickPlugin = useMemo<TablePlugin<NodeDto>>(
     () => ({
@@ -613,13 +652,33 @@ export function DriveFileList({
               if (target instanceof Element && target.closest(INTERACTIVE_ROW_TARGET_SELECTOR)) {
                 return;
               }
+              if (isCoarsePointer && !hasSelection) {
+                if (!isTrashView) {
+                  if (item.type === "FOLDER") {
+                    onOpenFolder(item);
+                  } else {
+                    onOpenFile(item);
+                  }
+                } else {
+                  toggleRowSelection(item.id);
+                }
+                return;
+              }
               toggleRowSelection(item.id, { shiftKey: event.shiftKey });
             },
           },
         };
       },
     }),
-    [isDndEnabled, toggleRowSelection],
+    [
+      hasSelection,
+      isCoarsePointer,
+      isDndEnabled,
+      isTrashView,
+      onOpenFile,
+      onOpenFolder,
+      toggleRowSelection,
+    ],
   );
 
   const virtualScrollPlugin = useMemo<TablePlugin<NodeDto>>(
@@ -678,13 +737,20 @@ export function DriveFileList({
 
   const plugins = useMemo(
     () => ({
-      columnResize: columnResizePlugin,
+      ...(isPhoneViewport ? {} : { columnResize: columnResizePlugin }),
       selection: selectionPlugin,
       sort: sortPlugin,
       rowClick: rowClickPlugin,
       virtualScroll: virtualScrollPlugin,
     }),
-    [columnResizePlugin, rowClickPlugin, selectionPlugin, sortPlugin, virtualScrollPlugin],
+    [
+      columnResizePlugin,
+      isPhoneViewport,
+      rowClickPlugin,
+      selectionPlugin,
+      sortPlugin,
+      virtualScrollPlugin,
+    ],
   );
 
   if (isLoading) {

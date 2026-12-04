@@ -3,7 +3,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { HStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { ListIcon, RetryIcon, TilesIcon } from "../../../lib/icons";
+import { DetailsPaneIcon, ListIcon, RetryIcon, TilesIcon } from "../../../lib/icons";
 import type { DriveViewMode } from "../../../stores/view.store";
 
 export interface DriveViewBarProps {
@@ -13,6 +13,8 @@ export interface DriveViewBarProps {
   readonly hasMoreItems?: boolean | undefined;
   readonly isRefreshing: boolean;
   readonly onRefresh: () => void;
+  readonly isDetailsOpen?: boolean;
+  readonly onToggleDetails?: () => void;
 }
 
 /**
@@ -26,6 +28,8 @@ export function DriveViewBar({
   hasMoreItems = false,
   isRefreshing,
   onRefresh,
+  isDetailsOpen = false,
+  onToggleDetails,
 }: DriveViewBarProps) {
   const countLabel =
     itemCount === null
@@ -75,6 +79,25 @@ export function DriveViewBar({
           icon={<Icon icon={RetryIcon} size="sm" color="secondary" />}
           onClick={onRefresh}
         />
+
+        {onToggleDetails && (
+          <Button
+            variant={isDetailsOpen ? "secondary" : "ghost"}
+            size="sm"
+            isIconOnly
+            label={isDetailsOpen ? "Hide details pane" : "Show details pane"}
+            tooltip={isDetailsOpen ? "Hide details pane" : "Details"}
+            aria-pressed={isDetailsOpen}
+            icon={
+              <Icon
+                icon={DetailsPaneIcon}
+                size="sm"
+                color={isDetailsOpen ? "accent" : "secondary"}
+              />
+            }
+            onClick={onToggleDetails}
+          />
+        )}
       </HStack>
     </HStack>
   );

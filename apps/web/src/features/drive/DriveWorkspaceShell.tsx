@@ -4,9 +4,11 @@ import { Button } from "@astryxdesign/core/Button";
 import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
+import { IconButton } from "@astryxdesign/core/IconButton";
 import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import {
   DndContext,
   type DragEndEvent,
@@ -39,7 +41,9 @@ import { FolderGlyph } from "../../components/FolderGlyph";
 import { ApiClientError } from "../../lib/api-client";
 import {
   ChevronRightIcon,
+  CloseIcon,
   FolderIcon,
+  MenuIcon,
   PlusIcon,
   SearchIcon,
   TrashIcon,
@@ -63,6 +67,7 @@ import { useSystemStatus, useSystemStorage } from "../../lib/queries/system.quer
 import { useAppToast } from "../../lib/toast";
 import { useAuthStore } from "../../stores/auth.store";
 import { useViewStore } from "../../stores/view.store";
+import { DriveDetailsDockedPanel, DriveDetailsOverlay } from "./browser/DriveDetailsPane";
 import { DriveDragOverlayPill, DroppableBreadcrumbTarget } from "./browser/DriveDndPrimitives";
 import { DriveFileList } from "./browser/DriveFileList";
 import { DriveSelectionBar } from "./browser/DriveSelectionBar";
@@ -80,6 +85,7 @@ import { useMarqueeSelection } from "./browser/use-marquee-selection";
 import { flattenUniqueNodes } from "./browser/virtual-layout";
 import { ConfirmDeleteDialog, CreateFolderDialog, RenameNodeDialog } from "./dialogs/DriveDialogs";
 import type { FolderPickerMode } from "./dialogs/FolderPickerDialog";
+import { DriveMobileBottomNav } from "./layout/DriveMobileBottomNav";
 import { DriveSidebar } from "./layout/DriveSidebar";
 import { DRIVE_DESTINATIONS, type DriveDestinationId } from "./layout/drive-destinations";
 import { resolveStorageMeter } from "./layout/storage-meter";
@@ -158,7 +164,7 @@ function CreateActionMenu({
 }
 
 const KEEP_SELECTION_CLICK_SELECTOR =
-  '[data-vexel-node-row], [data-vexel-selection-bar], [data-vexel-view-bar], [data-vexel-upload-tray], thead, button, a, input, label, [role="checkbox"], [role="menu"], [role="dialog"]';
+  '[data-vexel-node-row], [data-vexel-selection-bar], [data-vexel-view-bar], [data-vexel-details-pane], [data-vexel-upload-tray], thead, button, a, input, label, [role="checkbox"], [role="menu"], [role="dialog"]';
 
 /**
  * Authenticated Drive workspace orchestrating sidebar navigation,
@@ -189,7 +195,15 @@ export function DriveWorkspaceShell() {
   const [hasMountedPicker, setHasMountedPicker] = useState(false);
   const [hasMountedPreview, setHasMountedPreview] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [activeDragIds, setActiveDragIds] = useState<readonly string[]>([]);
+  const isCompactViewport = useMediaQuery("(max-width: 1023px)");
+  const isPhoneViewport = useMediaQuery("(max-width: 639px)");
+  const isCoarsePointer = useMediaQuery("(pointer: coarse)");
+  const isTouchOrCompact = isCoarsePointer || isCompactViewport;
+  const isNarrowDetailsViewport = useMediaQuery("(max-width: 1024px)");
 
   const navigate = useNavigate();
   const showToast = useAppToast();
@@ -317,7 +331,8 @@ export function DriveWorkspaceShell() {
     containerRef: canvasRef,
     marqueeBoxRef,
     selection,
-    isEnabled: isNodeView && activeItems.length > 0 && activeDragIds.length === 0,
+    isEnabled:
+      isNodeView && !isTouchOrCompact && activeItems.length > 0 && activeDragIds.length === 0,
   });
 
   const { isDragOver, dropzoneHandlers } = useDriveDropzone({
@@ -363,7 +378,7 @@ export function DriveWorkspaceShell() {
   // optimistic mutations (star, move, trash, restore, delete) settle in background.
   const isMutating = isCopying;
 
-  const isInternalDndEnabled = isNodeView && !isCopying;
+  const isInternalDndEnabled = isNodeView && !isCopying && !isTouchOrCompact;
   const canDropOnSidebarMyFiles =
     isTrashView || selectedId !== "my-files" || isSearchActive || currentFolderId !== null;
   const suppressClickAfterDragRef = useRef(false);
@@ -547,6 +562,8 @@ export function DriveWorkspaceShell() {
     });
     setSearchInput("");
     setDebouncedSearch("");
+    setIsMobileSearchOpen(false);
+    setIsMobileNavOpen(false);
     selection.clearSelection();
   };
 
@@ -910,6 +927,34 @@ export function DriveWorkspaceShell() {
     onCreateFolder: () => setIsCreateFolderOpen(true),
   });
 
+  const detailsPaneSharedProps = {
+    onClose: () => setIsDetailsOpen(false),
+    selectedNodes: selection.selectedNodes,
+    destination: activeDestination,
+    breadcrumbs,
+    isSearchActive,
+    isTrashView,
+    isStarredView: selectedId === "starred",
+    isMutating,
+    isDownloading,
+    onOpenNode: (node: NodeDto) => {
+      if (node.type === "FOLDER") {
+        handleOpenFolder(node);
+      } else {
+        handleOpenFile(node);
+      }
+    },
+    onShare: (node: NodeDto) => setSharingNodeId(node.id),
+    onDownload: () => void handleDownloadSelected(),
+    onMoveTo: () => setFolderPickerMode("move"),
+    onCopyTo: () => setFolderPickerMode("copy"),
+    onToggleStar: handleToggleStarSelected,
+    onRename: (node: NodeDto) => setRenamingNode(node),
+    onMoveToTrash: handleRequestMoveSelectedToTrash,
+    onRestore: handleRestoreSelected,
+    onPermanentDelete: () => setDeletingNodes(selection.selectedNodes),
+  };
+
   return (
     <DndContext
       sensors={dndSensors}
@@ -921,6 +966,12 @@ export function DriveWorkspaceShell() {
       <AppShell
         data-vexel-workspace-shell=""
         contentPadding={0}
+        mobileNav={{
+          breakpoint: "lg",
+          hasToggle: false,
+          isOpen: isMobileNavOpen,
+          onOpenChange: setIsMobileNavOpen,
+        }}
         sideNav={
           <DriveSidebar
             instanceName={instanceName}
@@ -930,10 +981,17 @@ export function DriveWorkspaceShell() {
             onSelectDestination={handleSelectDestination}
             storageMeter={storageMeter}
             isLoggingOut={isLoggingOut}
-            onOpenSettings={() => setIsSettingsOpen(true)}
-            onSignOut={handleSignOut}
+            onOpenSettings={() => {
+              setIsMobileNavOpen(false);
+              setIsSettingsOpen(true);
+            }}
+            onSignOut={() => {
+              setIsMobileNavOpen(false);
+              handleSignOut();
+            }}
             isDndEnabled={isInternalDndEnabled}
             canDropOnMyFiles={canDropOnSidebarMyFiles}
+            isDrawerMode={isCompactViewport}
           />
         }
       >
@@ -941,52 +999,129 @@ export function DriveWorkspaceShell() {
           <Layout
             height="fill"
             header={
-              <LayoutHeader label="Workspace toolbar" padding={4}>
-                <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
-                  {breadcrumbs.length > 0 ? (
-                    <VStack data-vexel-drive-breadcrumbs="" gap={0}>
-                      <Breadcrumbs
-                        label="Folder path"
-                        separator={<Icon icon={ChevronRightIcon} size="sm" color="secondary" />}
-                      >
-                        <BreadcrumbItem onClick={() => handleNavigateFolder(null)}>
-                          <DroppableBreadcrumbTarget
-                            dropId={DROP_ROOT_ID}
-                            isDisabled={!isInternalDndEnabled}
+              <LayoutHeader label="Workspace toolbar" padding={isPhoneViewport ? 3 : 4}>
+                <VStack gap={2} width="100%">
+                  <HStack
+                    data-vexel-toolbar-row=""
+                    hAlign="between"
+                    vAlign="center"
+                    gap={2}
+                    wrap="nowrap"
+                    width="100%"
+                  >
+                    <HStack data-vexel-toolbar-lead="" vAlign="center" gap={2} wrap="nowrap">
+                      {isCompactViewport && (
+                        <IconButton
+                          variant="ghost"
+                          size="sm"
+                          label="Open navigation menu"
+                          icon={<Icon icon={MenuIcon} size="md" />}
+                          onClick={() => setIsMobileNavOpen(true)}
+                        />
+                      )}
+                      {breadcrumbs.length > 0 ? (
+                        <VStack data-vexel-drive-breadcrumbs="" gap={0}>
+                          <Breadcrumbs
+                            label="Folder path"
+                            separator={<Icon icon={ChevronRightIcon} size="sm" color="secondary" />}
                           >
-                            My Files
-                          </DroppableBreadcrumbTarget>
-                        </BreadcrumbItem>
-                        {breadcrumbs.map((crumb, index) => {
-                          const isLast = index === breadcrumbs.length - 1;
-                          return (
-                            <BreadcrumbItem
-                              key={crumb.id}
-                              isCurrent={isLast}
-                              onClick={isLast ? undefined : () => handleNavigateFolder(crumb.id)}
-                            >
-                              {isLast ? (
-                                crumb.name
-                              ) : (
-                                <DroppableBreadcrumbTarget
-                                  dropId={toDropFolderId(crumb.id)}
-                                  isDisabled={!isInternalDndEnabled}
-                                >
-                                  {crumb.name}
-                                </DroppableBreadcrumbTarget>
-                              )}
+                            <BreadcrumbItem onClick={() => handleNavigateFolder(null)}>
+                              <DroppableBreadcrumbTarget
+                                dropId={DROP_ROOT_ID}
+                                isDisabled={!isInternalDndEnabled}
+                              >
+                                My Files
+                              </DroppableBreadcrumbTarget>
                             </BreadcrumbItem>
-                          );
-                        })}
-                      </Breadcrumbs>
-                    </VStack>
-                  ) : (
-                    <Heading level={1}>{activeDestination.label}</Heading>
-                  )}
+                            {breadcrumbs.map((crumb, index) => {
+                              const isLast = index === breadcrumbs.length - 1;
+                              return (
+                                <BreadcrumbItem
+                                  key={crumb.id}
+                                  isCurrent={isLast}
+                                  onClick={
+                                    isLast ? undefined : () => handleNavigateFolder(crumb.id)
+                                  }
+                                >
+                                  {isLast ? (
+                                    crumb.name
+                                  ) : (
+                                    <DroppableBreadcrumbTarget
+                                      dropId={toDropFolderId(crumb.id)}
+                                      isDisabled={!isInternalDndEnabled}
+                                    >
+                                      {crumb.name}
+                                    </DroppableBreadcrumbTarget>
+                                  )}
+                                </BreadcrumbItem>
+                              );
+                            })}
+                          </Breadcrumbs>
+                        </VStack>
+                      ) : (
+                        <Heading level={1} maxLines={1}>
+                          {activeDestination.label}
+                        </Heading>
+                      )}
+                    </HStack>
 
-                  <HStack vAlign="center" gap={2} wrap="wrap">
-                    {selectedId === "my-files" && (
-                      <VStack ref={searchHostRef} gap={0}>
+                    <HStack data-vexel-toolbar-actions="" vAlign="center" gap={2} wrap="nowrap">
+                      {selectedId === "my-files" &&
+                        (isPhoneViewport ? (
+                          <IconButton
+                            variant={isMobileSearchOpen || isSearchActive ? "secondary" : "ghost"}
+                            size="sm"
+                            label={isMobileSearchOpen ? "Hide search" : "Search files"}
+                            aria-pressed={isMobileSearchOpen}
+                            icon={<Icon icon={SearchIcon} size="sm" />}
+                            onClick={() => setIsMobileSearchOpen((prev) => !prev)}
+                          />
+                        ) : (
+                          <VStack ref={searchHostRef} gap={0}>
+                            <TextInput
+                              type="search"
+                              size="md"
+                              label="Search files"
+                              isLabelHidden
+                              placeholder="Search files…"
+                              startIcon={SearchIcon}
+                              hasClear
+                              value={searchInput}
+                              onChange={setSearchInput}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  e.currentTarget.blur();
+                                }
+                              }}
+                              width={220}
+                            />
+                          </VStack>
+                        ))}
+                      {isTrashView && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          label="Empty trash"
+                          icon={<Icon icon={TrashIcon} size="sm" />}
+                          isDisabled={
+                            listQuery.isFetching || Boolean(activeError) || isEmptyingTrash
+                          }
+                          onClick={handleRequestEmptyTrash}
+                        />
+                      )}
+                      {selectedId === "my-files" && (
+                        <CreateActionMenu
+                          onCreateFolder={() => setIsCreateFolderOpen(true)}
+                          onUploadFiles={() => fileInputRef.current?.click()}
+                          onUploadFolder={() => folderInputRef.current?.click()}
+                        />
+                      )}
+                    </HStack>
+                  </HStack>
+
+                  {isPhoneViewport && isMobileSearchOpen && selectedId === "my-files" && (
+                    <HStack vAlign="center" gap={2} width="100%">
+                      <VStack ref={searchHostRef} data-vexel-mobile-search-input="" gap={0}>
                         <TextInput
                           type="search"
                           size="md"
@@ -999,36 +1134,30 @@ export function DriveWorkspaceShell() {
                           onChange={setSearchInput}
                           onKeyDown={(e) => {
                             if (e.key === "Escape") {
-                              e.currentTarget.blur();
+                              setIsMobileSearchOpen(false);
                             }
                           }}
-                          width={220}
+                          width="100%"
                         />
                       </VStack>
-                    )}
-                    {isTrashView && (
-                      <Button
-                        variant="secondary"
+                      <IconButton
+                        variant="ghost"
                         size="sm"
-                        label="Empty trash"
-                        icon={<Icon icon={TrashIcon} size="sm" />}
-                        isDisabled={listQuery.isFetching || Boolean(activeError) || isEmptyingTrash}
-                        onClick={handleRequestEmptyTrash}
+                        label="Close search"
+                        icon={<Icon icon={CloseIcon} size="sm" />}
+                        onClick={() => {
+                          setSearchInput("");
+                          setDebouncedSearch("");
+                          setIsMobileSearchOpen(false);
+                        }}
                       />
-                    )}
-                    {selectedId === "my-files" && (
-                      <CreateActionMenu
-                        onCreateFolder={() => setIsCreateFolderOpen(true)}
-                        onUploadFiles={() => fileInputRef.current?.click()}
-                        onUploadFolder={() => folderInputRef.current?.click()}
-                      />
-                    )}
-                  </HStack>
-                </HStack>
+                    </HStack>
+                  )}
+                </VStack>
               </LayoutHeader>
             }
             content={
-              <LayoutContent padding={4} isScrollable={false}>
+              <LayoutContent padding={isPhoneViewport ? 3 : 4} isScrollable={false}>
                 {isNodeView ? (
                   <VStack
                     ref={canvasRef}
@@ -1048,6 +1177,8 @@ export function DriveWorkspaceShell() {
                           isStarredView={selectedId === "starred"}
                           isDownloading={isDownloading}
                           isMutating={isMutating}
+                          isDetailsOpen={isDetailsOpen}
+                          onToggleDetails={() => setIsDetailsOpen((prev) => !prev)}
                           onShare={() => {
                             const first = selection.selectedNodes[0];
                             if (first) setSharingNodeId(first.id);
@@ -1077,6 +1208,8 @@ export function DriveWorkspaceShell() {
                           onRefresh={() => {
                             void (isSearchActive ? searchQuery.refetch() : listQuery.refetch());
                           }}
+                          isDetailsOpen={isDetailsOpen}
+                          onToggleDetails={() => setIsDetailsOpen((prev) => !prev)}
                         />
                       )}
                     </VStack>
@@ -1129,8 +1262,22 @@ export function DriveWorkspaceShell() {
                 )}
               </LayoutContent>
             }
+            end={
+              isNodeView && !isNarrowDetailsViewport ? (
+                <DriveDetailsDockedPanel isOpen={isDetailsOpen} {...detailsPaneSharedProps} />
+              ) : undefined
+            }
+            footer={
+              isPhoneViewport ? (
+                <DriveMobileBottomNav
+                  selectedId={selectedId}
+                  onSelectDestination={handleSelectDestination}
+                />
+              ) : undefined
+            }
           />
         </VStack>
+        {isNodeView && <DriveDetailsOverlay isOpen={isDetailsOpen} {...detailsPaneSharedProps} />}
         <DragOverlay dropAnimation={null}>
           {activeDragNodes.length > 0 ? <DriveDragOverlayPill nodes={activeDragNodes} /> : null}
         </DragOverlay>

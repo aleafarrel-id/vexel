@@ -496,6 +496,21 @@
 /* ==========================================================================
    Responsive & Reduced Motion
    ========================================================================== */
+@media (max-width: 639px) {
+  [data-vexel-pdf-toolbar] {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  [data-vexel-pdf-toolbar]::-webkit-scrollbar {
+    display: none;
+  }
+
+  [data-vexel-preview-controls] {
+    max-width: calc(100vw - var(--spacing-4));
+  }
+}
+
 @media (max-width: 520px) {
   [data-vexel-audio-art] {
     width: 13.5rem;

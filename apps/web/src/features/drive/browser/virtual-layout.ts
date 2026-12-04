@@ -4,6 +4,7 @@ export const TILE_MIN_WIDTH_PX = 184; // 11.5rem at 16px root
 export const TILE_GAP_PX = 12; // var(--spacing-3)
 export const LIST_DEFAULT_ROW_HEIGHT_PX = 53;
 export const TILE_ESTIMATED_ROW_HEIGHT_PX = 188;
+export const TILE_VIRTUALIZE_THRESHOLD = 120;
 export const LIST_VIRTUALIZE_THRESHOLD = 80;
 export const LIST_WINDOW_OVERSCAN = 8;
 export const LIST_WINDOW_STEP = 6; // Even step preserves row parity on surviving rows
@@ -76,8 +77,10 @@ export function computeStableListWindow(params: {
 }
 
 /**
- * Computes the responsive grid column count matching
- * `repeat(auto-fill, minmax(11.5rem, 1fr))` with `gap: var(--spacing-3)`.
+ * Computes the responsive grid column count:
+ * - Extra narrow (`< 330px`): 1 column
+ * - Phone portrait (`330px - 539px`): 2 compact columns so thumbnails remain scannable.
+ * - Tablet & Desktop (`>= 540px`): dynamic columns matching `minmax(11.5rem, 1fr)`.
  */
 export function computeTileColumnCount(
   containerWidthPx: number,
@@ -87,7 +90,13 @@ export function computeTileColumnCount(
   if (!Number.isFinite(containerWidthPx) || containerWidthPx <= 0) {
     return 1;
   }
-  return Math.max(1, Math.floor((containerWidthPx + gapPx) / (minTileWidthPx + gapPx)));
+  if (containerWidthPx < 330) {
+    return 1;
+  }
+  if (containerWidthPx < 540) {
+    return 2;
+  }
+  return Math.max(2, Math.floor((containerWidthPx + gapPx) / (minTileWidthPx + gapPx)));
 }
 
 /**

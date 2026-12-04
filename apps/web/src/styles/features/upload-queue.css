@@ -67,6 +67,14 @@
   }
 }
 
+@media (max-width: 639px) {
+  [data-vexel-upload-tray] {
+    inset-inline: var(--spacing-2);
+    inset-block-end: calc(var(--spacing-16) + env(safe-area-inset-bottom, 0px));
+    max-width: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-vexel-upload-tray],
   [data-vexel-upload-progress="active"] [role="progressbar"]::after {

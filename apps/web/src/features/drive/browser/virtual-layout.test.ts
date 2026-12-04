@@ -101,6 +101,7 @@ describe("computeTileColumnCount", () => {
   test("computes responsive grid column counts with minimum of 1", () => {
     expect(computeTileColumnCount(0)).toBe(1);
     expect(computeTileColumnCount(200)).toBe(1);
+    expect(computeTileColumnCount(360)).toBe(2);
     expect(computeTileColumnCount(400)).toBe(2);
     expect(computeTileColumnCount(800)).toBe(4);
   });

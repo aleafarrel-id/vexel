@@ -5,6 +5,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type NodeDto, formatBytes } from "@vexel/shared";
@@ -15,6 +16,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import { NodePreview } from "../../../components/NodePreview";
@@ -25,6 +27,7 @@ import type { DriveSelectionController } from "./use-drive-selection";
 import {
   TILE_ESTIMATED_ROW_HEIGHT_PX,
   TILE_GAP_PX,
+  TILE_VIRTUALIZE_THRESHOLD,
   computeTileColumnCount,
   shouldPrefetchNextPage,
 } from "./virtual-layout";
@@ -73,6 +76,8 @@ const DriveTileCard = memo(function DriveTileCard({
   isDndEnabled,
   isDropDisabled,
   isSelected,
+  isCoarsePointer,
+  hasSelection,
   onToggleSelect,
   onSetSelected,
   onOpenFolder,
@@ -83,6 +88,8 @@ const DriveTileCard = memo(function DriveTileCard({
   readonly isDndEnabled: boolean;
   readonly isDropDisabled: boolean;
   readonly isSelected: boolean;
+  readonly isCoarsePointer: boolean;
+  readonly hasSelection: boolean;
   readonly onToggleSelect: (id: string, options?: { readonly shiftKey?: boolean }) => void;
   readonly onSetSelected: (id: string, selected: boolean) => void;
   readonly onOpenFolder: (folder: NodeDto) => void;
@@ -125,6 +132,18 @@ const DriveTileCard = memo(function DriveTileCard({
 
   const handleTileClick = (event: MouseEvent<HTMLElement>) => {
     if (event.target instanceof Element && event.target.closest(INTERACTIVE_TILE_TARGET_SELECTOR)) {
+      return;
+    }
+    if (isCoarsePointer && !hasSelection) {
+      if (!isTrashView) {
+        if (isFolder) {
+          onOpenFolder(node);
+        } else {
+          onOpenFile(node);
+        }
+      } else {
+        onToggleSelect(node.id);
+      }
       return;
     }
     onToggleSelect(node.id, { shiftKey: event.shiftKey });
@@ -240,29 +259,60 @@ export function DriveTileGrid({
 }: DriveTileGridProps) {
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null);
   const [columnCount, setColumnCount] = useState(4);
+  const isCoarsePointer = useMediaQuery("(pointer: coarse)");
+  const isPhoneViewport = useMediaQuery("(max-width: 639px)");
+  const hasSelection = selection.selectedCount > 0;
+  const isVirtualized = items.length > TILE_VIRTUALIZE_THRESHOLD;
+  const hasMeasuredColsRef = useRef(false);
+  const resizeRafRef = useRef<number | null>(null);
   const activeDragIdSet = useMemo(() => new Set(activeDragIds), [activeDragIds]);
 
   useEffect(() => {
-    if (!scrollEl) return;
-    const syncColumns = () => {
-      setColumnCount(computeTileColumnCount(scrollEl.clientWidth));
+    if (!scrollEl || !isVirtualized) return;
+    const applyColumns = () => {
+      const next = computeTileColumnCount(scrollEl.clientWidth);
+      setColumnCount((prev) => (prev === next ? prev : next));
     };
-    syncColumns();
-    const observer = new ResizeObserver(syncColumns);
-    observer.observe(scrollEl);
-    return () => observer.disconnect();
-  }, [scrollEl]);
 
-  const rowCount = Math.ceil(items.length / columnCount);
+    if (!hasMeasuredColsRef.current) {
+      hasMeasuredColsRef.current = true;
+      applyColumns();
+    }
+
+    const observer = new ResizeObserver(() => {
+      if (resizeRafRef.current !== null) return;
+      resizeRafRef.current = window.requestAnimationFrame(() => {
+        resizeRafRef.current = null;
+        applyColumns();
+      });
+    });
+    observer.observe(scrollEl);
+    return () => {
+      observer.disconnect();
+      if (resizeRafRef.current !== null) {
+        window.cancelAnimationFrame(resizeRafRef.current);
+        resizeRafRef.current = null;
+      }
+    };
+  }, [isVirtualized, scrollEl]);
+
+  const rowCount = isVirtualized ? Math.ceil(items.length / columnCount) : 0;
+  const estimatedRowHeight = isPhoneViewport ? 168 : TILE_ESTIMATED_ROW_HEIGHT_PX;
 
   const rowVirtualizer = useVirtualizer({
     count: rowCount,
     getScrollElement: () => scrollEl,
-    estimateSize: () => TILE_ESTIMATED_ROW_HEIGHT_PX,
+    estimateSize: () => estimatedRowHeight,
     gap: TILE_GAP_PX,
     overscan: 4,
     initialRect: { width: 960, height: 720 },
   });
+
+  useEffect(() => {
+    if (isVirtualized && columnCount > 0) {
+      rowVirtualizer.measure();
+    }
+  }, [columnCount, isVirtualized, rowVirtualizer]);
 
   // Reset scroll offset when navigating folders, tabs, or changing sort order.
   useEffect(() => {
@@ -271,11 +321,12 @@ export function DriveTileGrid({
     }
   }, [scrollEl, scrollResetKey]);
 
-  const virtualRows = rowVirtualizer.getVirtualItems();
+  const virtualRows = isVirtualized ? rowVirtualizer.getVirtualItems() : [];
   const lastVisibleRowIndex = virtualRows[virtualRows.length - 1]?.index;
 
   useEffect(() => {
     if (
+      isVirtualized &&
       onLoadMore &&
       shouldPrefetchNextPage({
         lastVisibleIndex: lastVisibleRowIndex,
@@ -287,46 +338,82 @@ export function DriveTileGrid({
     ) {
       onLoadMore();
     }
-  }, [hasNextPage, isFetchingNextPage, lastVisibleRowIndex, onLoadMore, rowCount]);
+  }, [hasNextPage, isFetchingNextPage, isVirtualized, lastVisibleRowIndex, onLoadMore, rowCount]);
+
+  useEffect(() => {
+    if (isVirtualized || !scrollEl || !hasNextPage || isFetchingNextPage || !onLoadMore) {
+      return;
+    }
+    const handleScroll = () => {
+      if (scrollEl.scrollTop + scrollEl.clientHeight >= scrollEl.scrollHeight - 320) {
+        onLoadMore();
+      }
+    };
+    handleScroll();
+    scrollEl.addEventListener("scroll", handleScroll, { passive: true });
+    return () => scrollEl.removeEventListener("scroll", handleScroll);
+  }, [hasNextPage, isFetchingNextPage, isVirtualized, onLoadMore, scrollEl]);
 
   return (
     <VStack ref={setScrollEl} data-vexel-drive-tiles-scroll="" gap={3} width="100%" isScrollable>
-      <VStack data-vexel-tiles-stage="" width="100%" height={rowVirtualizer.getTotalSize()}>
-        {virtualRows.map((virtualRow) => {
-          const rowStart = virtualRow.index * columnCount;
-          const rowItems = items.slice(rowStart, rowStart + columnCount);
-          const rowStyle = {
-            transform: `translateY(${virtualRow.start}px)`,
-            "--vexel-tile-cols": String(columnCount),
-          } as CSSProperties;
+      {!isVirtualized ? (
+        <VStack data-vexel-drive-tiles="" width="100%">
+          {items.map((node) => (
+            <DriveTileCard
+              key={node.id}
+              node={node}
+              isTrashView={isTrashView}
+              isDndEnabled={isDndEnabled}
+              isDropDisabled={isTrashView || activeDragIdSet.has(node.id)}
+              isSelected={selection.isItemSelected(node.id)}
+              isCoarsePointer={isCoarsePointer}
+              hasSelection={hasSelection}
+              onToggleSelect={selection.toggleItem}
+              onSetSelected={selection.setItemSelected}
+              onOpenFolder={onOpenFolder}
+              onOpenFile={onOpenFile}
+            />
+          ))}
+        </VStack>
+      ) : (
+        <VStack data-vexel-tiles-stage="" width="100%" height={rowVirtualizer.getTotalSize()}>
+          {virtualRows.map((virtualRow) => {
+            const rowStart = virtualRow.index * columnCount;
+            const rowItems = items.slice(rowStart, rowStart + columnCount);
+            const rowStyle = {
+              transform: `translateY(${virtualRow.start}px)`,
+              "--vexel-tile-cols": String(columnCount),
+            } as CSSProperties;
 
-          return (
-            <VStack
-              key={virtualRow.key}
-              ref={rowVirtualizer.measureElement}
-              data-index={virtualRow.index}
-              data-vexel-tiles-row=""
-              width="100%"
-              style={rowStyle}
-            >
-              {rowItems.map((node) => (
-                <DriveTileCard
-                  key={node.id}
-                  node={node}
-                  isTrashView={isTrashView}
-                  isDndEnabled={isDndEnabled}
-                  isDropDisabled={isTrashView || activeDragIdSet.has(node.id)}
-                  isSelected={selection.isItemSelected(node.id)}
-                  onToggleSelect={selection.toggleItem}
-                  onSetSelected={selection.setItemSelected}
-                  onOpenFolder={onOpenFolder}
-                  onOpenFile={onOpenFile}
-                />
-              ))}
-            </VStack>
-          );
-        })}
-      </VStack>
+            return (
+              <VStack
+                key={virtualRow.key}
+                data-index={virtualRow.index}
+                data-vexel-tiles-row=""
+                width="100%"
+                style={rowStyle}
+              >
+                {rowItems.map((node) => (
+                  <DriveTileCard
+                    key={node.id}
+                    node={node}
+                    isTrashView={isTrashView}
+                    isDndEnabled={isDndEnabled}
+                    isDropDisabled={isTrashView || activeDragIdSet.has(node.id)}
+                    isSelected={selection.isItemSelected(node.id)}
+                    isCoarsePointer={isCoarsePointer}
+                    hasSelection={hasSelection}
+                    onToggleSelect={selection.toggleItem}
+                    onSetSelected={selection.setItemSelected}
+                    onOpenFolder={onOpenFolder}
+                    onOpenFile={onOpenFile}
+                  />
+                ))}
+              </VStack>
+            );
+          })}
+        </VStack>
+      )}
 
       {isFetchingNextPage && (
         <HStack data-vexel-load-more-row="" hAlign="center" vAlign="center" paddingBlock={3}>

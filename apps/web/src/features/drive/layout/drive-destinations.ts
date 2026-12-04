@@ -69,6 +69,18 @@ const DATE_FORMATTER = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
 });
 
+const DATE_TIME_FORMATTER = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
+
 export function formatNodeDate(timestampMs: number): string {
   return DATE_FORMATTER.format(timestampMs);
+}
+
+export function formatNodeDateTime(timestampMs: number): string {
+  return DATE_TIME_FORMATTER.format(timestampMs);
 }

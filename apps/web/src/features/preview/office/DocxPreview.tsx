@@ -54,7 +54,9 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
   const [pageInput, setPageInput] = useState("1");
   const [zoomPercent, setZoomPercent] = useState(100);
   const [zoomInput, setZoomInput] = useState("100%");
-  const [showThumbnails, setShowThumbnails] = useState(true);
+  const [showThumbnails, setShowThumbnails] = useState(
+    () => typeof window === "undefined" || window.innerWidth >= 768,
+  );
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [loadPercent, setLoadPercent] = useState<number | null>(null);
   const [loadStageLabel, setLoadStageLabel] = useState("Loading document…");

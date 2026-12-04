@@ -9,6 +9,7 @@ import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
 import {
   CloseIcon,
   CopyIcon,
+  DetailsPaneIcon,
   DownloadIcon,
   MoveIcon,
   RenameIcon,
@@ -25,6 +26,8 @@ export interface DriveSelectionBarProps {
   readonly isStarredView?: boolean;
   readonly isDownloading: boolean;
   readonly isMutating: boolean;
+  readonly isDetailsOpen?: boolean;
+  readonly onToggleDetails?: () => void;
   readonly onShare: () => void;
   readonly onDownload: () => void;
   readonly onMoveTo: () => void;
@@ -48,7 +51,7 @@ interface ToolbarAction {
   readonly onClick: () => void;
 }
 
-const RESERVED_RIGHT_WIDTH = 176;
+const RESERVED_RIGHT_WIDTH = 276;
 const OVERFLOW_TRIGGER_WIDTH = 40;
 const ACTION_GAP_PX = 4;
 
@@ -64,6 +67,8 @@ export function DriveSelectionBar({
   isStarredView = false,
   isDownloading,
   isMutating,
+  isDetailsOpen = false,
+  onToggleDetails,
   onShare,
   onDownload,
   onMoveTo,
@@ -93,6 +98,8 @@ export function DriveSelectionBar({
   }, []);
 
   const count = selectedNodes.length;
+  const isCompactBar = barWidth < 540;
+  const effectiveReservedRightWidth = isCompactBar ? 132 : RESERVED_RIGHT_WIDTH;
   const allStarred = selectedNodes.every((node) => node.isStarred);
   const canShare = count === 1;
   const canRename = count === 1;
@@ -220,7 +227,7 @@ export function DriveSelectionBar({
   ]);
 
   const { visibleActions, overflowActions } = useMemo(() => {
-    const budgetWithoutOverflow = Math.max(0, barWidth - RESERVED_RIGHT_WIDTH);
+    const budgetWithoutOverflow = Math.max(0, barWidth - effectiveReservedRightWidth);
     const totalNeeded = actions.reduce(
       (sum, item, idx) => sum + item.estimatedWidth + (idx > 0 ? ACTION_GAP_PX : 0),
       0,
@@ -249,7 +256,7 @@ export function DriveSelectionBar({
     }
 
     return { visibleActions: visible, overflowActions: overflow };
-  }, [actions, barWidth]);
+  }, [actions, barWidth, effectiveReservedRightWidth]);
 
   const overflowMenuItems = useMemo<DropdownMenuOption[]>(
     () =>
@@ -294,13 +301,34 @@ export function DriveSelectionBar({
           )}
         </HStack>
 
-        <Button
-          variant="secondary"
-          size="sm"
-          label={`${count} selected`}
-          icon={<Icon icon={CloseIcon} size="sm" />}
-          onClick={onClearSelection}
-        />
+        <HStack vAlign="center" gap={1.5} wrap="nowrap">
+          <Button
+            variant="secondary"
+            size="sm"
+            label={isCompactBar ? `${count}` : `${count} selected`}
+            tooltip={`${count} selected (clear)`}
+            icon={<Icon icon={CloseIcon} size="sm" />}
+            onClick={onClearSelection}
+          />
+          {onToggleDetails && (
+            <Button
+              variant={isDetailsOpen ? "secondary" : "ghost"}
+              size="sm"
+              isIconOnly={isCompactBar}
+              label="Details"
+              tooltip={isDetailsOpen ? "Hide details pane" : "Show details pane"}
+              aria-pressed={isDetailsOpen}
+              icon={
+                <Icon
+                  icon={DetailsPaneIcon}
+                  size="sm"
+                  color={isDetailsOpen ? "accent" : undefined}
+                />
+              }
+              onClick={onToggleDetails}
+            />
+          )}
+        </HStack>
       </HStack>
     </Card>
   );

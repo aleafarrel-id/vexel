@@ -93,6 +93,7 @@ export interface DriveSidebarProps {
   readonly onSignOut: () => void;
   readonly isDndEnabled?: boolean | undefined;
   readonly canDropOnMyFiles?: boolean | undefined;
+  readonly isDrawerMode?: boolean | undefined;
 }
 
 export function DriveSidebar({
@@ -107,8 +108,10 @@ export function DriveSidebar({
   onSignOut,
   isDndEnabled = false,
   canDropOnMyFiles = false,
+  isDrawerMode = false,
 }: DriveSidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(readStoredSidebarCollapsed);
+  const effectiveCollapsed = isDrawerMode ? false : isCollapsed;
   const [hasSidebarToggled, setHasSidebarToggled] = useState(false);
   const [sidebarAnimationWidth, setSidebarAnimationWidth] = useState(DEFAULT_SIDEBAR_WIDTH);
 
@@ -131,28 +134,40 @@ export function DriveSidebar({
   return (
     // Keep resizing bounded while expanded; only the explicit toggle enables collapse.
     <SideNav
-      data-vexel-sidebar-collapsed={isCollapsed}
+      data-vexel-sidebar-collapsed={effectiveCollapsed}
       data-vexel-sidebar-has-toggled={hasSidebarToggled}
       style={sidebarStyle}
-      collapsible={{
-        isCollapsed,
-        onCollapsedChange: handleSidebarCollapsedChange,
-        hasButton: false,
-      }}
-      resizable={{
-        defaultWidth: DEFAULT_SIDEBAR_WIDTH,
-        minWidth: SIDEBAR_MIN_WIDTH,
-        maxWidth: SIDEBAR_MAX_WIDTH,
-        autoSaveId: SIDEBAR_RESIZE_AUTO_SAVE_ID,
-        onWidthChange: setSidebarAnimationWidth,
-      }}
+      collapsible={
+        isDrawerMode
+          ? undefined
+          : {
+              isCollapsed: effectiveCollapsed,
+              onCollapsedChange: handleSidebarCollapsedChange,
+              hasButton: false,
+            }
+      }
+      resizable={
+        isDrawerMode
+          ? undefined
+          : {
+              defaultWidth: DEFAULT_SIDEBAR_WIDTH,
+              minWidth: SIDEBAR_MIN_WIDTH,
+              maxWidth: SIDEBAR_MAX_WIDTH,
+              autoSaveId: SIDEBAR_RESIZE_AUTO_SAVE_ID,
+              onWidthChange: setSidebarAnimationWidth,
+            }
+      }
       header={
         <VStack paddingBlock={3}>
           <SideNavHeading heading={instanceName} icon={<BrandLogo size={26} />} />
         </VStack>
       }
       topContent={
-        isCollapsed ? (
+        isDrawerMode ? (
+          <HStack hAlign="start" vAlign="center" paddingInline={4} paddingBlock={1}>
+            <Text type="label">{accountDisplayName}</Text>
+          </HStack>
+        ) : effectiveCollapsed ? (
           <HStack hAlign="center" paddingBlock={1}>
             <Button
               variant="ghost"
@@ -179,7 +194,7 @@ export function DriveSidebar({
       }
       footer={
         <VStack gap={3} padding={2}>
-          <SidebarStorageSection isCollapsed={isCollapsed} meter={storageMeter} />
+          <SidebarStorageSection isCollapsed={effectiveCollapsed} meter={storageMeter} />
           <SideNavSection title="Account" isHeaderHidden>
             <VStack gap={2}>
               <SideNavItem
