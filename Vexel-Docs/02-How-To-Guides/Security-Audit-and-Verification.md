@@ -4,7 +4,7 @@ description: Step-by-step verification recipes for IDOR resistance, XSS preventi
 type: how-to
 quadrant: how-to
 status: active
-updated: 2026-12-01
+updated: 2026-12-04
 tags:
   - vexel/howto
   - vexel/security
@@ -15,11 +15,12 @@ aliases:
 related:
   - "[[00-Home]]"
   - "[[Security-and-Access-Control]]"
+  - "[[Security-Audit-Report]]"
 ---
 
 # How to Run Security, IDOR & Quota Verification
 
-Use this playbook alongside `.agents/skills/security-review/SKILL.md` before marking backend security milestones (Phases 1 and 3) or deployment hardening (Phase 5) complete.
+Use this playbook alongside `.agents/skills/security-review/SKILL.md` before marking backend security milestones (Phases 1 and 3) or deployment hardening (Phase 5) complete. For the latest full-stack source and infrastructure assessment findings, see [[Security-Audit-Report|Full-Stack Security Audit Report]].
 
 ---
 

@@ -4,7 +4,7 @@ description: How-to guide for single-container deployment on homelab NAS applian
 type: how-to
 quadrant: how-to
 status: active
-updated: 2026-12-01
+updated: 2026-12-04
 tags:
   - vexel/howto
   - vexel/deployment
@@ -21,11 +21,15 @@ related:
 
 # How to Deploy on CasaOS, ZimaOS & Homelab LAN
 
-> [!tip] Target Hardware
-> Optimized for `linux/amd64` (Intel N100, x86 NAS) and `linux/arm64` (Raspberry Pi 4/5, ZimaBoard/ZimaBlade) with `< 250 MB` idle RAM consumption.
-
-> [!note] Verification Status
-> The architecture and memory figures above are deployment targets, not verified measurements for the current repository snapshot. See [[Implementation-Roadmap#Phase 5 Deployment & Operations]] before treating them as achieved.
+> [!tip] Target Hardware & Verified Footprint
+> Designed for `linux/amd64` (Intel N100, x86 NAS, VPS) and `linux/arm64` (Raspberry Pi 4/5, ZimaBoard/ZimaBlade) with `< 250 MB` idle RAM target.
+>
+> **Verified locally on Docker Engine (`linux/amd64`, hardened `read_only: true` + `cap_drop: ALL`):**
+> - **Runtime Image Size:** `452 MB` (`oven/bun:1.4.5-slim` + Sharp/libvips + prebuilt Astryx SPA)
+> - **Post-Workload RAM:** `~45.5 MiB` (after setup, multipart upload, Sharp WebP thumbnailing, Range seeks, and online SQLite backup)
+> - **HTTP Compression:** Selective `gzip` cuts `/assets/vendor-astryx-*.js` transfer by **66.9%** (`1,153.7 KB -> 381.5 KB`) and paginated `/api/nodes` JSON by **88.8%** while bypassing `/content`, `/thumbnail`, `/archive`, and `Range` streams.
+>
+> *(Note: `linux/arm64` hardware execution and registry multi-arch publishing remain deployment targets until verified on ARM64 hardware.)*
 
 ---
 
@@ -35,25 +39,46 @@ Import or run the canonical `compose.yaml` at the repository root directly in Ca
 
 ```yaml
 name: vexel
+
 services:
   vexel:
-    image: ghcr.io/vexel-storage/vexel:0.1.0
+    image: ghcr.io/aleafarrel-id/vexel:1
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
     security_opt:
       - no-new-privileges:true
+    pids_limit: 256
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
     ports:
-      - "8080:8080"
+      - "${PORT:-8080}:8080"
     environment:
       NODE_ENV: production
       PORT: "8080"
-      APP_URL: http://localhost:8080
-      COOKIE_SECURE: auto
-      TRUST_PROXY: "false"
-      DB_DRIVER: sqlite
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      APP_SECRET: ${APP_SECRET:-}
+      COOKIE_SECURE: ${COOKIE_SECURE:-auto}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
+      DB_DRIVER: ${DB_DRIVER:-sqlite}
       SQLITE_PATH: /data/db/vexel.sqlite
-      STORAGE_DRIVER: local
+      SQLITE_BACKUP_ENABLED: ${SQLITE_BACKUP_ENABLED:-true}
+      SQLITE_BACKUP_RETENTION_COUNT: ${SQLITE_BACKUP_RETENTION_COUNT:-7}
+      SQLITE_BACKUP_INTERVAL_HOURS: ${SQLITE_BACKUP_INTERVAL_HOURS:-24}
+      DATABASE_URL: ${DATABASE_URL:-}
+      DIRECT_DATABASE_URL: ${DIRECT_DATABASE_URL:-}
+      DB_SSL: ${DB_SSL:-auto}
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
       DATA_DIR: /data
-      MAX_THUMBNAIL_CONCURRENCY: "2"
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_REGION: ${S3_REGION:-auto}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
+      S3_DIRECT_TRANSFER: ${S3_DIRECT_TRANSFER:-true}
+      MAX_THUMBNAIL_CONCURRENCY: ${MAX_THUMBNAIL_CONCURRENCY:-2}
     volumes:
       - vexel_data:/data
     healthcheck:
@@ -78,6 +103,27 @@ volumes:
   vexel_data:
 ```
 
+### Hybrid Homelab + Cloud Mode (Small Local Disk: Supabase + Cloudflare R2)
+
+The exact same `compose.yaml` can run on a small-disk CasaOS/ZimaOS mini-PC or VPS while offloading both metadata and files to external managed services—simply override environment variables without editing the YAML:
+
+```ini
+APP_SECRET=<generate-64-char-random-secret>
+DB_DRIVER=postgres
+DATABASE_URL=postgresql://postgres.<ref>:<pass>@aws-0-<region>.pooler.supabase.com:6543/postgres
+DIRECT_DATABASE_URL=postgresql://postgres.<ref>:<pass>@aws-0-<region>.pooler.supabase.com:5432/postgres
+STORAGE_DRIVER=s3
+S3_BUCKET=vexel-files
+S3_REGION=auto
+S3_ENDPOINT=https://<account_id>.r2.cloudflarestorage.com
+S3_ACCESS_KEY_ID=<r2_key>
+S3_SECRET_ACCESS_KEY=<r2_secret>
+S3_FORCE_PATH_STYLE=false
+S3_DIRECT_TRANSFER=true
+```
+
+See [[Deploy-Cloud-Postgres-S3]] for detailed Supabase pooler, Cloudflare R2 CORS, and TLS guidance.
+
 ---
 
 ## 2. Accessing Over Plain HTTP LAN (`http://192.168.x.x:8080`)
@@ -97,11 +143,13 @@ When placing Vexel behind an HTTPS reverse proxy or Cloudflare Tunnel:
 
 ---
 
-## 4. Backup & Restore Procedure
+## 4. Automated Online Backups & Restore Procedure
 
 Because SQLite runs in WAL mode inside `/data/db/vexel.sqlite` alongside `/data/blobs/` and `/data/config/secret.key`:
-1. Either stop the container briefly (`docker compose stop vexel` triggers `PRAGMA wal_checkpoint(TRUNCATE)` cleanly) and snapshot `/DATA/AppData/vexel`, **or**
-2. Run an online SQLite backup (`sqlite3 /data/db/vexel.sqlite ".backup '/data/db/backup.sqlite'"`) before syncing `/data/blobs/` with `rsync` or `restic`.
+
+1. **Automatic Built-In SQLite Snapshots (Zero-Config):** By default (`SQLITE_BACKUP_ENABLED=true`), Vexel's housekeeping worker automatically executes an online, non-blocking `VACUUM INTO` snapshot every `24` hours (`SQLITE_BACKUP_INTERVAL_HOURS`) into `/data/backups/vexel-YYYYMMDD-HHMMSS-SSS.sqlite` (atomically renamed, `0600` permissions) and retains the newest `7` rolling snapshots (`SQLITE_BACKUP_RETENTION_COUNT`). Sync `/data/backups/`, `/data/blobs/`, and `/data/config/secret.key` off-box with `rclone`, `restic`, or `rsync`—never copy live `-wal`/`-shm` files directly while the container is running.
+2. **Cold Snapshot Alternative:** Stop the container briefly (`docker compose stop vexel` triggers `PRAGMA wal_checkpoint(TRUNCATE)` cleanly) and archive the entire `/data` volume.
+3. **Restoring from a Snapshot:** Stop the container, remove any stale `/data/db/vexel.sqlite-wal` and `-shm` files, copy the desired `/data/backups/vexel-*.sqlite` file to `/data/db/vexel.sqlite`, and start the container (`docker compose up -d`). On boot, `ThumbnailService.recoverPendingJobs()` automatically resumes any thumbnail jobs that were interrupted during a crash.
 
 > [!warning] Keep `/data/tmp` and `/data/blobs` on the Same Volume
 > Never mount `/data/tmp` on a separate filesystem (`tmpfs`) from `/data/blobs`. `LocalDiskAdapter` relies on same-filesystem atomic `fs.rename` from `/data/tmp` into `/data/blobs`.

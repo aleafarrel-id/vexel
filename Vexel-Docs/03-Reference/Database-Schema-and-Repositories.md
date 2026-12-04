@@ -4,7 +4,7 @@ description: Complete 7-table schema specification, index requirements, Material
 type: reference
 quadrant: reference
 status: active
-updated: 2026-11-28
+updated: 2026-12-04
 tags:
   - vexel/reference
   - vexel/database
@@ -107,9 +107,13 @@ Unified file and folder hierarchy table.
 - `idx_nodes_owner_name` on `(owner_id, name)` - User-scoped search.
 - `idx_nodes_owner_starred` *(Partial index: `WHERE is_starred = true/1 AND deleted_at IS NULL`)* on `(owner_id, updated_at)` - Compact Starred view queries without indexing non-starred rows.
 - `idx_nodes_deleted_at` *(Partial index: `WHERE deleted_at IS NOT NULL`)* on `(deleted_at)` - Compact Trash listing and hourly retention purge.
+- `idx_nodes_pending_thumbnails` *(Partial index: `WHERE thumbnail_status = 'PENDING' AND deleted_at IS NULL`)* on `(updated_at)` - Instant startup recovery of crash-interrupted thumbnail jobs (`ThumbnailService.recoverPendingJobs()`).
 
-**Partial Index on `upload_sessions`:**
-- `idx_upload_sessions_active_expires` *(Partial index: `WHERE status = 'ACTIVE'`)* on `(expires_at)` - Fast stale-upload garbage collection without scanning completed/aborted history.
+**Additional Performance Indexes (`shares`, `upload_sessions`, `invites`):**
+- `idx_shares_created_by_node_id` on `shares(created_by, node_id)` - Composite lookup used on every folder listing (`findActiveSharedNodeIds`) and per-node share listing (`listByNodeId`).
+- `idx_upload_sessions_active_expires` *(Partial index: `WHERE status = 'ACTIVE'`)* on `upload_sessions(expires_at)` - Active upload expiry lookup.
+- `idx_upload_sessions_expires_at` on `upload_sessions(expires_at)` - Fast hourly housekeeping purge across all upload session statuses (`ACTIVE`, `COMPLETED`, `ABORTED`).
+- `idx_invites_expires_at` on `invites(expires_at)` - Fast hourly housekeeping purge of expired registration and password-reset invites.
 
 > [!tip] Materialized Path Invariants
 > - Root-level node `R` has `parent_id = NULL` and `path = '/<R.id>/'`.
@@ -194,14 +198,17 @@ Admin-generated invite tokens and SMTP-free one-time password reset tokens.
 
 On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listener**:
 1. Inspect `env.DB_DRIVER` (`sqlite` vs `postgres`).
-2. **SQLite WAL Mode:** Ensure parent directory exists and execute:
+2. **SQLite WAL Mode & Automated Online Backups:** Ensure parent directory exists and execute:
    ```sql
    PRAGMA journal_mode = WAL;
    PRAGMA synchronous = NORMAL;
    PRAGMA foreign_keys = ON;
    PRAGMA busy_timeout = 5000;
    PRAGMA temp_store = MEMORY;
+   PRAGMA cache_size = -16000;     -- 16 MiB page cache
+   PRAGMA mmap_size = 67108864;    -- 64 MiB memory-mapped reads (file-backed DBs)
    ```
+   When `SQLITE_BACKUP_ENABLED=true` (the default for file-backed SQLite), `HousekeepingJob` invokes `db.backup()` (using native SQLite `VACUUM INTO` -> atomic rename -> `0600` mode) into `<DATA_DIR>/backups/vexel-YYYYMMDD-HHMMSS-SSS.sqlite` at most once every `SQLITE_BACKUP_INTERVAL_HOURS` (default `24`) and prunes older snapshots beyond `SQLITE_BACKUP_RETENTION_COUNT` (default `7`). On clean shutdown (`SIGINT`/`SIGTERM`), `db.close()` executes `PRAGMA wal_checkpoint(TRUNCATE);`.
 3. **PostgreSQL Production Pooling & Multi-Replica Migrations:**
    - **Startup Retry:** Retry initial database connection up to 5 times with exponential backoff so containerized stacks tolerate cold-starting PostgreSQL containers.
    - **Pooler-Safe Client (`postgres.js`):** Configure `prepare: false` (required for Supavisor / PgBouncer transaction-mode poolers), bounded `max: DB_POOL_MAX` (default `10`), `idle_timeout: 20`, `connect_timeout: 10`, and `ssl` resolved via `DB_SSL` (`auto` | `require` | `disable`).
@@ -229,7 +236,7 @@ On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listene
   - `listChildrenForShare(ownerId, parentId)` - Returns active (`deleted_at IS NULL`) direct children ordered deterministically (folders first, case-insensitive name, ID tie-break).
   - `insertFileNodeWithQuota(input)` - Used by `UploadService.completeUpload()` to atomically verify sibling conflict, increment `users.storage_used` conditionally against `storage_quota`, and insert the `FILE` node in one transaction.
   - `permanentlyDeleteAllTrashed(ownerId)` - Atomically removes all trashed items for `ownerId`, returns blob/thumbnail keys to delete from storage, and refunds `users.storage_used`.
-  - `getAdminNodeStats()`, `updateThumbnailState()` (active-only update for `ThumbnailService`), and `listExpiredTrashedRoots(cutoffMs)` (leveraging partial index `idx_nodes_deleted_at` for hourly `HousekeepingJob`).
+  - `getAdminNodeStats()`, `updateThumbnailState()` (active-only update for `ThumbnailService`), `listPendingThumbnails()` (startup crash recovery leveraging partial index `idx_nodes_pending_thumbnails`), and `listExpiredTrashedRoots(cutoffMs)` (leveraging partial index `idx_nodes_deleted_at` for hourly `HousekeepingJob`).
 - **`InviteRepository` (`invite.repo.ts`):**
   - `listByType(type)` and `deleteById(id)` supporting `/api/admin/invites`.
 - **`ShareRepository` (`share.repo.ts`):**

@@ -4,7 +4,7 @@ description: Mandatory security controls covering authentication, CSRF Origin en
 type: reference
 quadrant: reference
 status: active
-updated: 2026-12-03
+updated: 2026-12-04
 tags:
   - vexel/reference
   - vexel/security
@@ -33,6 +33,7 @@ related:
 | **Invite / Reset Tokens** | 32-byte CSPRNG `base64url` | Store `SHA-256` hex digest in `invites.token_hash`; return raw URL once to Admin. |
 | **Public Share Token** | 24-byte (32-char) CSPRNG `base64url` | High-entropy capability URL (`/s/:token`). |
 | **Share Unlock Cookie** | `HMAC-SHA256` (`APP_SECRET`) | Payload `<shareId>.<pwdHashSha256Prefix8>.<exp>` signed with `APP_SECRET` (`Path=/api`, `HttpOnly`, `SameSite=Lax`) so changing a share's password immediately invalidates existing unlock cookies without matching the constant `$argon2id` PHC header! |
+| **Share Mid-Stream Seek Cookie** | `HMAC-SHA256` (`APP_SECRET`) | Payload `<shareId>.<nodeId>.<exp>` (`vexel_seek_<shareId>`, `Path=/api/s`, `HttpOnly`, `SameSite=Lax`, 2h TTL) issued after a counted download so media seeking (`Range: bytes>0`) works smoothly without allowing unauthenticated `Range: bytes=1-` bypasses of `maxDownloads`. |
 
 ---
 
@@ -76,9 +77,10 @@ Every repository query **must** include `eq(nodes.ownerId, currentUser.id)` dire
 2. If `share.expiresAt !== null && share.expiresAt <= Date.now()` -> `410 SHARE_EXPIRED`.
 3. If `share.maxDownloads !== null && share.downloadCount >= share.maxDownloads` (on download) -> `410 SHARE_DOWNLOAD_LIMIT_REACHED`.
 4. If `share.passwordHash !== null`, verify HMAC signature, `shareId`, `pwdHashSha256Prefix8` (8-char SHA-256 base64url digest of the full Argon2id hash), and expiry on `vexel_share_<share.id>` cookie; if missing/invalid -> `401 SHARE_PASSWORD_REQUIRED`.
-5. Load `rootSharedNode`; if `!rootSharedNode || rootSharedNode.deletedAt !== null` -> `404 SHARE_NOT_FOUND`.
+5. Load `rootSharedNode` and its owner; if `!rootSharedNode || rootSharedNode.deletedAt !== null || !owner?.isActive` -> `404 SHARE_NOT_FOUND` (suspending a user immediately disables all of their public share links and guest `EDITOR` uploads).
 6. If `requiredPermission === 'EDITOR' && share.permission !== 'EDITOR'` -> `403 FORBIDDEN`.
-7. **Subtree Containment Check** on any `:nodeId` or `parentId`:
+7. Guest upload continuation endpoints (`/api/uploads/:id/*`) authenticate share tokens strictly via the `X-Share-Token` header (never URL query strings).
+8. **Subtree Containment Check** on any `:nodeId` or `parentId`:
    ```typescript
    const isWithinScope =
      targetNode.ownerId === rootSharedNode.ownerId &&
@@ -110,6 +112,9 @@ Content-Disposition: attachment; filename="<ascii_fallback>"; filename*=UTF-8''<
 X-Content-Type-Options: nosniff
 Content-Security-Policy: default-src 'none'; sandbox
 ```
+- Client-supplied `mimeType` is validated against RFC 6838 syntax (`MIME_TYPE_REGEX`) at upload initialization, and active document/script attachment MIME types (`text/html`, `image/svg+xml`, `application/javascript`, `text/xml`, etc.) are normalized to `application/octet-stream` for defense-in-depth across S3 presigned redirects.
+- Both server-side `ThumbnailService` (`sharp`) and client-side audio album-art `blob:` URL extraction (`audio-metadata.ts`) verify binary raster magic bytes (`detectRasterImageMagicBytes()`) before decoding or constructing object URLs, blocking disguised SVG/HTML payloads.
+- SPA HTML responses emit `Content-Security-Policy` (`default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`, dynamically including configured S3 direct-transfer origins) with theme initialization served from `/theme-init.js`, and emit `Strict-Transport-Security` when served over HTTPS (`resolveCookieSecure === true`).
 
 ### 4.2 Node Name Sanitization (`packages/shared/src/sanitize.ts`)
 Reject (with `400 VALIDATION_ERROR`) any file or folder name that:
@@ -125,7 +130,9 @@ Reject (with `400 VALIDATION_ERROR`) any file or folder name that:
 To prevent parallel upload completions from exceeding a user's `storage_quota`:
 1. At `POST /api/uploads/init`, reject early if `user.storageQuota !== -1 && user.storageUsed + declaredTotalSize > user.storageQuota`.
 2. At `POST /api/uploads/:uploadId/complete`, atomically claim the `ACTIVE` upload session (`UPDATE upload_sessions SET status = 'COMPLETED' WHERE id = :id AND status = 'ACTIVE'`) before finalizing storage so concurrent retries cannot double-complete or delete a live blob, then measure **actual** stored byte size (`actualSize` from `LocalDiskAdapter` stream counter or `S3CompatibleAdapter` `HeadObject`).
-3. Execute an **atomic conditional SQL update**:
+3. Execute an **atomic conditional SQL transaction** (`insertFileNodeWithQuota`):
+   - When `storage_plan_bytes > 0`, verify global `SUM(storage_used) + actualSize <= storage_plan_bytes` inside the same transaction (serialized by SQLite's writer lock or PostgreSQL `pg_advisory_xact_lock`).
+   - Execute the per-user conditional update:
    ```sql
    UPDATE users
    SET storage_used = storage_used + :actualSize,
@@ -133,7 +140,8 @@ To prevent parallel upload completions from exceeding a user's `storage_quota`:
    WHERE id = :ownerId
      AND (storage_quota = -1 OR storage_used + :actualSize <= storage_quota);
    ```
-4. If affected rows === `0`, immediately `storageAdapter.delete(storageKey)` and return `413 QUOTA_EXCEEDED`.
+4. If affected rows === `0` (or global plan cap is exceeded), immediately `storageAdapter.delete(storageKey)` and return `413 QUOTA_EXCEEDED`.
+5. Compute-heavy and sensitive routes are additionally bounded by sliding-window rate limits (`/api/auth/login` IP + per-email hash, `/api/auth/change-password`, `/api/nodes/copy`, `/api/nodes/archive`, `/api/nodes/:id/thumbnail`, `/api/s/:token/unlock`, `/api/s/:token/archive`) and operational caps (`MAX_COPY_NODES = 2_000`, `MAX_ARCHIVE_FILES = 5_000`).
 
 > [!note] Direct-upload quota preflight
 > The quota check at upload initialization uses the declared size but does not reserve bytes for that session. For direct S3 uploads, the actual size is only available after multipart completion, so bytes may already have reached the provider before a maximum-size or quota rejection. The atomic completion update prevents the user's recorded quota from being exceeded; it does not provide a generic S3 bucket-capacity limit.

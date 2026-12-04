@@ -122,8 +122,8 @@ vexel/
 ├── .dockerignore                               # Minimal hardened build context exclusions
 ├── docker/
 │   ├── Dockerfile                              # Multi-stage Bun slim image and non-root runtime
-│   ├── compose.cloud.yaml                      # Full self-hosted Cloud stack (Vexel + Postgres 17 + MinIO)
-│   └── compose.dev-infra.yaml                  # Standalone Postgres 17 + MinIO for local cloud-mode dev
+│   ├── compose.cloud.yaml                      # Full self-hosted Cloud stack (Vexel + Postgres 17 + RustFS S3)
+│   └── compose.dev-infra.yaml                  # Standalone Postgres 17 + RustFS S3 for local cloud-mode dev
 ├── .env.example
 ├── biome.json
 ├── tsconfig.base.json
@@ -200,23 +200,31 @@ TRUST_PROXY=false                   # Set true behind Caddy, Nginx, Traefik, or 
 # === DATABASE ===
 DB_DRIVER=sqlite                    # sqlite | postgres
 SQLITE_PATH=./data/db/vexel.sqlite  # Used when DB_DRIVER=sqlite (/data/db/vexel.sqlite in Docker)
-DATABASE_URL=                       # Required when DB_DRIVER=postgres (e.g. postgresql://...)
+DATABASE_URL=                       # Required when DB_DRIVER=postgres (e.g. Supabase Transaction Pooler port 6543)
+DIRECT_DATABASE_URL=                # Optional Session-mode URL for migrations (e.g. Supabase Session Pooler port 5432)
+DB_POOL_MAX=10                      # Max Postgres pool connections (default 10)
+DB_SSL=auto                         # auto | require | disable (auto enables TLS for Supabase, Neon, Railway, Render)
 
 # === STORAGE ===
 STORAGE_DRIVER=local                # local | s3
-DATA_DIR=./data                     # Root directory for local blobs, tmp uploads, db, and secret.key (/data in Docker)
+DATA_DIR=./data                     # Root directory for local blobs, tmp uploads, db, backups, and secret.key (/data in Docker)
 
-# === S3 / R2 / SUPABASE / MINIO (Required when STORAGE_DRIVER=s3) ===
+# === S3 / R2 / SUPABASE / RUSTFS / MINIO (Required when STORAGE_DRIVER=s3) ===
 S3_BUCKET=
 S3_REGION=auto                      # 'auto' for Cloudflare R2
 S3_ENDPOINT=                        # e.g. https://<account_id>.r2.cloudflarestorage.com
+S3_PUBLIC_ENDPOINT=                 # Optional browser-facing endpoint for Presigned GET/PUT URLs
 S3_ACCESS_KEY_ID=
 S3_SECRET_ACCESS_KEY=
-S3_FORCE_PATH_STYLE=false           # true for MinIO & Supabase Storage; false for R2 & AWS S3
+S3_FORCE_PATH_STYLE=false           # true for RustFS, MinIO & Supabase Storage; false for R2 & AWS S3
 S3_DIRECT_TRANSFER=true             # true enables browser <-> bucket Presigned PUT/GET URLs
+S3_KEY_PREFIX=                      # Optional key prefix (e.g. vexel-prod) to share one bucket cleanly
 
 # === LIMITS & WORKERS ===
-UPLOAD_CHUNK_SIZE_BYTES=5242880     # 5 MB default chunk size (min 5 MB for S3 Multipart compatibility)
+UPLOAD_CHUNK_SIZE_BYTES=5242880     # 5 MiB default chunk size (min 5 MiB for S3 Multipart compatibility)
 MAX_THUMBNAIL_CONCURRENCY=2         # Bounded sharp concurrency for low-power CPUs
 TRASH_RETENTION_DAYS=30             # Days before trashed nodes are permanently purged
+SQLITE_BACKUP_ENABLED=true          # Automatic online SQLite VACUUM INTO backups in <DATA_DIR>/backups
+SQLITE_BACKUP_RETENTION_COUNT=7     # Rolling SQLite snapshot count (1-90)
+SQLITE_BACKUP_INTERVAL_HOURS=24     # Minimum hours between automatic SQLite snapshots (1-168)
 ```

@@ -3,7 +3,7 @@ title: Vexel Documentation Hub
 description: Single Source of Truth (SSOT) Map of Content for Engineers and AI Coding Agents building Vexel.
 type: moc
 status: active
-updated: 2026-11-28
+updated: 2026-12-04
 tags:
   - vexel/moc
   - vexel/ssot
@@ -48,6 +48,7 @@ flowchart TD
 
     Exp --> E1["Vision-and-Architecture-Overview"]
     Exp --> E2["Implementation-Roadmap"]
+    Exp --> E3["Security-Audit-Report"]
 
     ADR --> A1["ADR-0001-Dual-Dialect-Database-Seam"]
     ADR --> A2["ADR-0002-Managed-Blob-Storage-and-Materialized-Path"]
@@ -55,7 +56,7 @@ flowchart TD
     ADR --> A4["ADR-0004-Capability-Share-Links-and-Session-Auth"]
     ADR --> A5["ADR-0005-Astryx-Design-System-and-Fluid-UI"]
 
-    class Arch,Glossary,T1,H1,H2,H3,R1,R2,R3,R4,R5,R6,E1,E2,A1,A2,A3,A4,A5 internal-link;
+    class Arch,Glossary,T1,H1,H2,H3,R1,R2,R3,R4,R5,R6,E1,E2,E3,A1,A2,A3,A4,A5 internal-link;
 ```
 
 ---
@@ -86,9 +87,10 @@ Exact schemas, interfaces, API endpoints, security rules, and UI design tokens.
 - [[UI-UX-and-Astryx-Design-System|UI/UX Specification, Astryx Workflow & Fluid Motion Standards]]
 
 ### 4. Explanation *(Understanding-Oriented)*
-Architectural rationale, trade-offs, and phased execution strategy.
+Architectural rationale, trade-offs, security assessments, and phased execution strategy.
 - [[Vision-and-Architecture-Overview|Product Vision, Core Principles & Deep Module Design]]
 - [[Implementation-Roadmap|Phased Implementation Roadmap & Acceptance Gates]]
+- [[Security-Audit-Report|Full-Stack Security Audit Report (Backend, Frontend & Infrastructure)]]
 
 ### 5. Architecture Decision Records *(Immutable Decisions)*
 Settled decisions that engineers and AI agents must **not** re-litigate without an explicit superseding ADR.
