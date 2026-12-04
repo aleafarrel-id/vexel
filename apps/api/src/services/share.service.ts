@@ -25,6 +25,47 @@ export function shareUnlockCookieName(shareId: string): string {
   return `vexel_share_${shareId}`;
 }
 
+/** Short-lived seek cookie name binding an already-counted download to a specific `(shareId, nodeId)`. */
+export function shareSeekCookieName(shareId: string): string {
+  return `vexel_seek_${shareId}`;
+}
+
+const SHARE_SEEK_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+const MAX_PUBLIC_PROXY_FULL_BYTES = 64 * 1024 * 1024; // 64 MiB preview cap for ?proxy=1 on S3
+const MAX_PUBLIC_PROXY_RANGE_BYTES = 2 * 1024 * 1024; // 2 MiB metadata/text Range probe cap
+
+export function signShareSeekCookie(shareId: string, nodeId: string, appSecret: string): string {
+  const expMs = Date.now() + SHARE_SEEK_TTL_MS;
+  const payload = `${shareId}.${nodeId}.${expMs}`;
+  const sig = createHmac("sha256", appSecret).update(payload).digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+export function verifyShareSeekCookie(
+  cookieValue: string | undefined,
+  shareId: string,
+  nodeId: string,
+  appSecret: string,
+): boolean {
+  if (!cookieValue) return false;
+  try {
+    const parts = cookieValue.split(".");
+    if (parts.length !== 4) return false;
+    const [cShareId, cNodeId, cExpStr, cSig] = parts as [string, string, string, string];
+    if (cShareId !== shareId || cNodeId !== nodeId) return false;
+    const expMs = Number.parseInt(cExpStr, 10);
+    if (!Number.isFinite(expMs) || Date.now() > expMs) return false;
+    const payload = `${shareId}.${nodeId}.${expMs}`;
+    const expected = createHmac("sha256", appSecret).update(payload).digest("base64url");
+    const sigBuf = Buffer.from(cSig, "utf8");
+    const expBuf = Buffer.from(expected, "utf8");
+    if (sigBuf.byteLength !== expBuf.byteLength) return false;
+    return timingSafeEqual(sigBuf, expBuf);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Derives an 8-char base64url fingerprint of the full Argon2id password hash.
  * Using a digest instead of a raw prefix avoids matching the constant `$argon2i` PHC header,
@@ -338,6 +379,11 @@ export class ShareService {
       throw new AppError("SHARE_NOT_FOUND", 404, "The shared item is no longer available.");
     }
 
+    const owner = await this.repos.users.findById(rootNode.ownerId);
+    if (!owner || !owner.isActive) {
+      throw new AppError("SHARE_NOT_FOUND", 404, "The shared item is no longer available.");
+    }
+
     if (params.requiredPermission === "EDITOR" && share.permission !== "EDITOR") {
       throw new AppError("FORBIDDEN", 403, "This share link does not allow editing.");
     }
@@ -369,6 +415,11 @@ export class ShareService {
 
     const rootNode = await this.repos.nodes.findById(share.nodeId);
     if (!rootNode || rootNode.deletedAt !== null) {
+      throw new AppError("SHARE_NOT_FOUND", 404, "The shared item is no longer available.");
+    }
+
+    const owner = await this.repos.users.findById(rootNode.ownerId);
+    if (!owner || !owner.isActive) {
       throw new AppError("SHARE_NOT_FOUND", 404, "The shared item is no longer available.");
     }
 
@@ -528,8 +579,12 @@ export class ShareService {
       forceDownload: boolean;
       forceProxy?: boolean | undefined;
       rangeHeader?: string | undefined;
+      seekCookieValue?: string | undefined;
     },
-  ): Promise<StreamContentOutcome> {
+  ): Promise<{
+    readonly outcome: StreamContentOutcome;
+    readonly seekCookieValue?: string | undefined;
+  }> {
     const node = await this.repos.nodes.findById(nodeId);
     if (!node || node.deletedAt !== null) {
       throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
@@ -553,9 +608,23 @@ export class ShareService {
       throw new AppError("FORBIDDEN", 403, "Downloading is not allowed for this share link.");
     }
 
+    // Permit ?proxy=1 on S3 direct-transfer public shares only for bounded in-app previews
+    // (Office <= 32 MiB, PDF <= 64 MiB, or small Range probes <= 2 MiB) to prevent egress abuse.
+    const parsedProbeRange =
+      params.rangeHeader && node.size > 0
+        ? parseHttpByteRange(params.rangeHeader, node.size)
+        : null;
+    const isBoundedRangeProbe =
+      parsedProbeRange !== null &&
+      parsedProbeRange.end - parsedProbeRange.start + 1 <= MAX_PUBLIC_PROXY_RANGE_BYTES;
+    const allowProxyOnS3 =
+      Boolean(params.forceProxy) &&
+      !params.forceDownload &&
+      (node.size <= MAX_PUBLIC_PROXY_FULL_BYTES || isBoundedRangeProbe);
+
     // Presigned redirect (S3 direct transfer)
     if (
-      !params.forceProxy &&
+      !allowProxyOnS3 &&
       this.storage.supportsPresignedUrls &&
       this.storage.getPresignedDownloadUrl
     ) {
@@ -575,7 +644,9 @@ export class ShareService {
         inline: !params.forceDownload,
         expiresInSec: 300,
       });
-      return { kind: "redirect", url, headers: { "Cache-Control": "private, no-store" } };
+      return {
+        outcome: { kind: "redirect", url, headers: { "Cache-Control": "private, no-store" } },
+      };
     }
 
     const stat = await this.storage.stat(node.storageKey);
@@ -583,9 +654,16 @@ export class ShareService {
 
     const parsedRange = parseHttpByteRange(params.rangeHeader, stat.size);
 
-    // Count full GETs and initial byte-range requests (start === 0) atomically;
-    // mid-stream video/audio seek requests (start > 0) do not burn download cap.
-    if (!parsedRange || parsedRange.start === 0) {
+    // Prevent maxDownloads bypass via direct `Range: bytes=1-` requests:
+    // uncounted mid-stream seeks (start > 0) require a signed seek cookie issued after
+    // a counted initial request for this exact (shareId, nodeId).
+    const isAuthorizedMidStreamSeek =
+      parsedRange !== null &&
+      parsedRange.start > 0 &&
+      verifyShareSeekCookie(params.seekCookieValue, ctx.share.id, node.id, this.appSecret);
+
+    let issuedSeekCookie: string | undefined;
+    if (!isAuthorizedMidStreamSeek) {
       const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
       if (!allowed) {
         throw new AppError(
@@ -594,6 +672,7 @@ export class ShareService {
           "This share link has reached its download limit.",
         );
       }
+      issuedSeekCookie = signShareSeekCookie(ctx.share.id, node.id, this.appSecret);
     }
 
     const streamResult = await this.storage.getStream({
@@ -613,9 +692,15 @@ export class ShareService {
     if (parsedRange) {
       headers["Content-Range"] =
         `bytes ${parsedRange.start}-${parsedRange.end}/${streamResult.size}`;
-      return { kind: "stream", status: 206, stream: streamResult.stream, headers };
+      return {
+        outcome: { kind: "stream", status: 206, stream: streamResult.stream, headers },
+        seekCookieValue: issuedSeekCookie,
+      };
     }
-    return { kind: "stream", status: 200, stream: streamResult.stream, headers };
+    return {
+      outcome: { kind: "stream", status: 200, stream: streamResult.stream, headers },
+      seekCookieValue: issuedSeekCookie,
+    };
   }
 
   async streamShareThumbnail(

@@ -1,10 +1,5 @@
 import { zValidator } from "@hono/zod-validator";
-import {
-  CompleteUploadSchema,
-  InitUploadSchema,
-  UUID_V7_REGEX,
-  UploadShareTokenQuerySchema,
-} from "@vexel/shared";
+import { CompleteUploadSchema, InitUploadSchema, UUID_V7_REGEX } from "@vexel/shared";
 import { type Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import { z } from "zod";
@@ -86,14 +81,9 @@ export function createUploadsRoutes(deps: UploadsRouteDeps) {
       .get(
         "/:uploadId/part-url/:partNumber",
         zValidator("param", PartParamSchema, zodHook),
-        zValidator("query", UploadShareTokenQuerySchema, zodHook),
         async (c) => {
           const { uploadId, partNumber } = c.req.valid("param");
-          const { shareToken } = c.req.valid("query");
-          const actor = await resolveUploadActor(
-            c,
-            shareToken ?? c.req.header("x-share-token") ?? undefined,
-          );
+          const actor = await resolveUploadActor(c, c.req.header("x-share-token") ?? undefined);
 
           const result = await uploadService.getPartUrl({
             uploadId,
@@ -108,14 +98,9 @@ export function createUploadsRoutes(deps: UploadsRouteDeps) {
       .put(
         "/:uploadId/part/:partNumber",
         zValidator("param", PartParamSchema, zodHook),
-        zValidator("query", UploadShareTokenQuerySchema, zodHook),
         async (c) => {
           const { uploadId, partNumber } = c.req.valid("param");
-          const { shareToken } = c.req.valid("query");
-          const actor = await resolveUploadActor(
-            c,
-            shareToken ?? c.req.header("x-share-token") ?? undefined,
-          );
+          const actor = await resolveUploadActor(c, c.req.header("x-share-token") ?? undefined);
 
           if (!c.req.raw.body) {
             return c.json(
@@ -149,16 +134,11 @@ export function createUploadsRoutes(deps: UploadsRouteDeps) {
       .post(
         "/:uploadId/complete",
         zValidator("param", UploadIdParamSchema, zodHook),
-        zValidator("query", UploadShareTokenQuerySchema, zodHook),
         zValidator("json", CompleteUploadSchema, zodHook),
         async (c) => {
           const { uploadId } = c.req.valid("param");
-          const { shareToken } = c.req.valid("query");
           const input = c.req.valid("json");
-          const actor = await resolveUploadActor(
-            c,
-            shareToken ?? c.req.header("x-share-token") ?? undefined,
-          );
+          const actor = await resolveUploadActor(c, c.req.header("x-share-token") ?? undefined);
           const settings = await repos.settings.getAll();
 
           const node = await uploadService.completeUpload({
@@ -173,25 +153,16 @@ export function createUploadsRoutes(deps: UploadsRouteDeps) {
         },
       )
       // DELETE /api/uploads/:uploadId - abort
-      .delete(
-        "/:uploadId",
-        zValidator("param", UploadIdParamSchema, zodHook),
-        zValidator("query", UploadShareTokenQuerySchema, zodHook),
-        async (c) => {
-          const { uploadId } = c.req.valid("param");
-          const { shareToken } = c.req.valid("query");
-          const actor = await resolveUploadActor(
-            c,
-            shareToken ?? c.req.header("x-share-token") ?? undefined,
-          );
+      .delete("/:uploadId", zValidator("param", UploadIdParamSchema, zodHook), async (c) => {
+        const { uploadId } = c.req.valid("param");
+        const actor = await resolveUploadActor(c, c.req.header("x-share-token") ?? undefined);
 
-          await uploadService.abortUpload({
-            uploadId,
-            ownerId: actor.ownerId,
-            shareId: actor.shareCtx?.share.id ?? null,
-          });
-          return c.json({ success: true as const }, 200);
-        },
-      )
+        await uploadService.abortUpload({
+          uploadId,
+          ownerId: actor.ownerId,
+          shareId: actor.shareCtx?.share.id ?? null,
+        });
+        return c.json({ success: true as const }, 200);
+      })
   );
 }

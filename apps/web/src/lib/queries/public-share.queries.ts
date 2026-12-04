@@ -54,8 +54,15 @@ export async function downloadPublicShareArchive(
   const blob = await res.blob();
   const disposition = res.headers.get("Content-Disposition") ?? "";
   const match = /filename\*=UTF-8''([^;]+)|filename="([^"]+)"/i.exec(disposition);
-  const rawName = match?.[1] ? decodeURIComponent(match[1]) : match?.[2];
-  const fileName = rawName || "vexel-share.zip";
+  let rawName = match?.[2];
+  if (match?.[1]) {
+    try {
+      rawName = decodeURIComponent(match[1]);
+    } catch {
+      rawName = match[2];
+    }
+  }
+  const fileName = (rawName ?? "vexel-share.zip").replace(/[/\\]/g, "_");
 
   const objectUrl = URL.createObjectURL(blob);
   try {

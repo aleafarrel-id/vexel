@@ -41,11 +41,17 @@ export function RegisterPage() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [inviteToken, setInviteToken] = useState(inviteParam);
+  const [hadUrlInvite, setHadUrlInvite] = useState(() => inviteParam.length > 0);
   const [fieldErrors, setFieldErrors] = useState<RegisterFieldErrors>({});
 
   useEffect(() => {
     if (inviteParam) {
       setInviteToken(inviteParam);
+      setHadUrlInvite(true);
+      // Strip one-time invite token from browser address bar & history once captured
+      if (typeof window !== "undefined" && window.location.search.includes("invite=")) {
+        window.history.replaceState(null, "", window.location.pathname);
+      }
     }
   }, [inviteParam]);
 
@@ -56,7 +62,7 @@ export function RegisterPage() {
 
   const registrationMode = systemStatus?.registrationMode ?? "OPEN";
   const isInviteRequired = registrationMode === "INVITE_ONLY";
-  const showInviteField = isInviteRequired || inviteParam.length > 0;
+  const showInviteField = isInviteRequired || hadUrlInvite;
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

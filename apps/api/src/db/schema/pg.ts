@@ -123,6 +123,9 @@ export const nodesPg = pgTable(
       .on(t.ownerId)
       .where(sql`${t.isStarred} = true AND ${t.deletedAt} IS NULL`),
     index("idx_nodes_deleted_at").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`),
+    index("idx_nodes_pending_thumbnails")
+      .on(t.updatedAt)
+      .where(sql`${t.thumbnailStatus} = 'PENDING' AND ${t.deletedAt} IS NULL`),
     check("chk_nodes_type", sql`${t.type} IN ('FILE', 'FOLDER')`),
     check("chk_nodes_size", sql`${t.size} >= 0`),
     check(
@@ -160,6 +163,7 @@ export const sharesPg = pgTable(
     uniqueIndex("shares_token_unique").on(t.token),
     index("idx_shares_node_id").on(t.nodeId),
     index("idx_shares_created_by").on(t.createdBy),
+    index("idx_shares_created_by_node_id").on(t.createdBy, t.nodeId),
     check("chk_shares_permission", sql`${t.permission} IN ('VIEWER', 'EDITOR')`),
     check("chk_shares_download_count", sql`${t.downloadCount} >= 0`),
     check("chk_shares_max_downloads", sql`${t.maxDownloads} IS NULL OR ${t.maxDownloads} > 0`),
@@ -200,6 +204,7 @@ export const uploadSessionsPg = pgTable(
     index("idx_upload_sessions_owner_id").on(t.ownerId),
     index("idx_upload_sessions_share_id").on(t.shareId),
     index("idx_upload_sessions_active_expires").on(t.expiresAt).where(sql`${t.status} = 'ACTIVE'`),
+    index("idx_upload_sessions_expires_at").on(t.expiresAt),
     check("chk_upload_sessions_status", sql`${t.status} IN ('ACTIVE', 'COMPLETED', 'ABORTED')`),
     check(
       "chk_upload_sessions_dimensions",
@@ -243,6 +248,7 @@ export const invitesPg = pgTable(
     uniqueIndex("invites_token_hash_unique").on(t.tokenHash),
     index("idx_invites_created_by").on(t.createdBy),
     index("idx_invites_target_user_id").on(t.targetUserId),
+    index("idx_invites_expires_at").on(t.expiresAt),
     check("chk_invites_type", sql`${t.type} IN ('REGISTRATION_INVITE', 'PASSWORD_RESET')`),
     check("chk_invites_uses", sql`${t.maxUses} > 0 AND ${t.usedCount} >= 0`),
   ],

@@ -1,4 +1,4 @@
-import { isThumbnailableMime } from "@vexel/shared";
+import { detectRasterImageMagicBytes, isThumbnailableMime } from "@vexel/shared";
 import type { Logger } from "pino";
 import sharp from "sharp";
 import type { Repositories } from "../db";
@@ -98,6 +98,10 @@ export class ThumbnailService {
     readonly nodeId: string;
     readonly sourceBytes: Uint8Array;
   }): Promise<{ readonly thumbnailStatus: "READY"; readonly thumbnailKey: string }> {
+    if (!detectRasterImageMagicBytes(params.sourceBytes)) {
+      throw new AppError("VALIDATION_ERROR", 400, "Invalid or unsupported thumbnail image format.");
+    }
+
     const thumbKey = `thumbs/${params.nodeId}.webp`;
     let webpBuffer: Buffer;
     try {
@@ -148,6 +152,48 @@ export class ThumbnailService {
     }
 
     return { thumbnailStatus: "READY", thumbnailKey: thumbKey };
+  }
+
+  /**
+   * Re-enqueues active FILE nodes that were left in `PENDING` state across a
+   * hard process restart (`SIGKILL` / power loss). Non-thumbnailable or
+   * keyless rows are transitioned to `FAILED` so they do not linger forever.
+   */
+  public async recoverPendingJobs(limit = 500): Promise<number> {
+    if (this.stopped) return 0;
+    const pendingNodes = await this.repos.nodes.listPendingThumbnails(limit);
+    let recovered = 0;
+
+    for (const node of pendingNodes) {
+      if (this.stopped) break;
+      if (!node.storageKey || !node.mimeType || !isThumbnailableMime(node.mimeType)) {
+        await this.repos.nodes
+          .updateThumbnailState({
+            ownerId: node.ownerId,
+            nodeId: node.id,
+            thumbnailStatus: "FAILED",
+          })
+          .catch(() => undefined);
+        continue;
+      }
+
+      if (
+        this.enqueue({
+          nodeId: node.id,
+          ownerId: node.ownerId,
+          storageKey: node.storageKey,
+          mimeType: node.mimeType,
+        })
+      ) {
+        recovered += 1;
+      }
+    }
+
+    if (recovered > 0) {
+      this.logger.info({ recovered }, "Recovered pending thumbnail jobs on startup");
+    }
+
+    return recovered;
   }
 
   /**
@@ -208,6 +254,15 @@ export class ThumbnailService {
         knownSize: stat.size,
       });
       const sourceBytes = await readBoundedStream(stream, MAX_THUMBNAIL_SOURCE_BYTES);
+
+      if (!detectRasterImageMagicBytes(sourceBytes)) {
+        await this.repos.nodes.updateThumbnailState({
+          ownerId: job.ownerId,
+          nodeId: job.nodeId,
+          thumbnailStatus: "FAILED",
+        });
+        return;
+      }
 
       const webpBuffer = await sharp(sourceBytes, {
         limitInputPixels: MAX_INPUT_PIXELS,

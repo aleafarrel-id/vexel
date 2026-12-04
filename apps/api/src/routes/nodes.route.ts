@@ -12,20 +12,54 @@ import {
   StarNodeRequestSchema,
 } from "@vexel/shared";
 import { Hono } from "hono";
+import type { AppEnv } from "../config/env";
 import type { Repositories } from "../db";
 import { createRequireAuth } from "../middleware/auth.middleware";
+import {
+  type SlidingWindowRateLimiter,
+  createRateLimitMiddleware,
+} from "../middleware/rate-limit.middleware";
 import { zodHook } from "../middleware/validate";
 import type { NodeService } from "../services/node.service";
 import type { HonoAppBindings } from "../types/context";
 import { createZipArchiveResponse, sendStreamOutcome } from "./stream-response";
 
 export interface NodesRouteDeps {
+  readonly env: AppEnv;
   readonly repos: Repositories;
   readonly nodeService: NodeService;
+  readonly rateLimiter: SlidingWindowRateLimiter;
 }
 
 export function createNodesRoutes(deps: NodesRouteDeps) {
   const requireAuth = createRequireAuth(deps.repos);
+
+  const copyRateLimit = createRateLimitMiddleware({
+    limiter: deps.rateLimiter,
+    env: deps.env,
+    keyPrefix: "nodes-copy",
+    maxRequests: 20,
+    windowMs: 5 * 60 * 1000,
+    extraKey: (c) => c.get("user")?.id ?? "",
+  });
+
+  const archiveRateLimit = createRateLimitMiddleware({
+    limiter: deps.rateLimiter,
+    env: deps.env,
+    keyPrefix: "nodes-archive",
+    maxRequests: 15,
+    windowMs: 5 * 60 * 1000,
+    extraKey: (c) => c.get("user")?.id ?? "",
+  });
+
+  const thumbnailUploadRateLimit = createRateLimitMiddleware({
+    limiter: deps.rateLimiter,
+    env: deps.env,
+    keyPrefix: "nodes-thumb-put",
+    maxRequests: 60,
+    windowMs: 5 * 60 * 1000,
+    extraKey: (c) => c.get("user")?.id ?? "",
+  });
 
   return new Hono<HonoAppBindings>()
     .use("*", requireAuth)
@@ -65,12 +99,17 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
       const result = await deps.nodeService.moveNodes(user.id, input);
       return c.json(result, 200);
     })
-    .post("/copy", zValidator("json", CopyNodesRequestSchema, zodHook), async (c) => {
-      const user = c.get("user");
-      const input = c.req.valid("json");
-      const result = await deps.nodeService.copyNodes(user.id, input);
-      return c.json(result, 201);
-    })
+    .post(
+      "/copy",
+      copyRateLimit,
+      zValidator("json", CopyNodesRequestSchema, zodHook),
+      async (c) => {
+        const user = c.get("user");
+        const input = c.req.valid("json");
+        const result = await deps.nodeService.copyNodes(user.id, input);
+        return c.json(result, 201);
+      },
+    )
     .patch(
       "/:id/star",
       zValidator("param", NodeIdParamSchema, zodHook),
@@ -134,34 +173,44 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
       const outcome = await deps.nodeService.streamFileThumbnail(user.id, id);
       return sendStreamOutcome(c, outcome);
     })
-    .put("/:id/thumbnail", zValidator("param", NodeIdParamSchema, zodHook), async (c) => {
-      const user = c.get("user");
-      const { id } = c.req.valid("param");
-      const body = c.req.raw.body;
-      if (!body) {
-        return c.json(
-          { error: { code: "VALIDATION_ERROR", message: "Thumbnail body cannot be empty." } },
-          400,
-        );
-      }
-      const rawLength = c.req.header("content-length");
-      const parsedLength = rawLength ? Number.parseInt(rawLength, 10) : undefined;
-      const result = await deps.nodeService.saveVideoThumbnail({
-        ownerId: user.id,
-        nodeId: id,
-        stream: body,
-        contentLength: Number.isFinite(parsedLength) ? parsedLength : undefined,
-      });
-      return c.json(result, 200);
-    })
-    .post("/archive", zValidator("json", BatchNodeIdsRequestSchema, zodHook), async (c) => {
-      const user = c.get("user");
-      const { nodeIds } = c.req.valid("json");
-      const { stream, archiveFileName } = await deps.nodeService.createArchiveZipStream({
-        ownerId: user.id,
-        nodeIds,
-      });
+    .put(
+      "/:id/thumbnail",
+      thumbnailUploadRateLimit,
+      zValidator("param", NodeIdParamSchema, zodHook),
+      async (c) => {
+        const user = c.get("user");
+        const { id } = c.req.valid("param");
+        const body = c.req.raw.body;
+        if (!body) {
+          return c.json(
+            { error: { code: "VALIDATION_ERROR", message: "Thumbnail body cannot be empty." } },
+            400,
+          );
+        }
+        const rawLength = c.req.header("content-length");
+        const parsedLength = rawLength ? Number.parseInt(rawLength, 10) : undefined;
+        const result = await deps.nodeService.saveVideoThumbnail({
+          ownerId: user.id,
+          nodeId: id,
+          stream: body,
+          contentLength: Number.isFinite(parsedLength) ? parsedLength : undefined,
+        });
+        return c.json(result, 200);
+      },
+    )
+    .post(
+      "/archive",
+      archiveRateLimit,
+      zValidator("json", BatchNodeIdsRequestSchema, zodHook),
+      async (c) => {
+        const user = c.get("user");
+        const { nodeIds } = c.req.valid("json");
+        const { stream, archiveFileName } = await deps.nodeService.createArchiveZipStream({
+          ownerId: user.id,
+          nodeIds,
+        });
 
-      return createZipArchiveResponse(stream, archiveFileName);
-    });
+        return createZipArchiveResponse(stream, archiveFileName);
+      },
+    );
 }

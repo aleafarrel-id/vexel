@@ -39,6 +39,7 @@ export function ResetPasswordPage() {
   const tokenParam = search.token?.trim() ?? "";
 
   const [tokenInput, setTokenInput] = useState(tokenParam);
+  const [hasUrlToken, setHasUrlToken] = useState(() => tokenParam.length > 0);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<ResetFieldErrors>({});
@@ -46,6 +47,11 @@ export function ResetPasswordPage() {
   useEffect(() => {
     if (tokenParam) {
       setTokenInput(tokenParam);
+      setHasUrlToken(true);
+      // Strip sensitive one-time reset token from the browser address bar and history
+      if (typeof window !== "undefined" && window.location.search.includes("token=")) {
+        window.history.replaceState(null, "", window.location.pathname);
+      }
     }
   }, [tokenParam]);
 
@@ -59,8 +65,7 @@ export function ResetPasswordPage() {
     reset: resetMutation,
   } = useResetPassword();
 
-  const resolvedToken = extractTokenInput(tokenParam || tokenInput);
-  const hasUrlToken = tokenParam.length > 0;
+  const resolvedToken = extractTokenInput(tokenInput || tokenParam);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

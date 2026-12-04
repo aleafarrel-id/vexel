@@ -47,6 +47,9 @@ export const EnvSchema = z
       .default(MIN_S3_PART_SIZE_BYTES),
     MAX_THUMBNAIL_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
     TRASH_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+    SQLITE_BACKUP_ENABLED: BooleanStringSchema.default("true"),
+    SQLITE_BACKUP_RETENTION_COUNT: z.coerce.number().int().min(1).max(90).default(7),
+    SQLITE_BACKUP_INTERVAL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
   })
   .superRefine((env, ctx) => {
     if (env.DB_DRIVER === "postgres" && !env.DATABASE_URL) {

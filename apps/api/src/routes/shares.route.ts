@@ -21,7 +21,11 @@ import {
   createRateLimitMiddleware,
 } from "../middleware/rate-limit.middleware";
 import { zodHook } from "../middleware/validate";
-import { type ShareService, shareUnlockCookieName } from "../services/share.service";
+import {
+  type ShareService,
+  shareSeekCookieName,
+  shareUnlockCookieName,
+} from "../services/share.service";
 import type { HonoAppBindings } from "../types/context";
 import { createZipArchiveResponse, sendStreamOutcome } from "./stream-response";
 
@@ -51,6 +55,15 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
     env,
     keyPrefix: "share-unlock",
     maxRequests: 5,
+    windowMs: 5 * 60 * 1000,
+    extraKey: (c) => c.req.param("token") ?? "",
+  });
+
+  const shareArchiveRateLimit = createRateLimitMiddleware({
+    limiter: rateLimiter,
+    env,
+    keyPrefix: "share-archive",
+    maxRequests: 15,
     windowMs: 5 * 60 * 1000,
     extraKey: (c) => c.req.param("token") ?? "",
   });
@@ -162,17 +175,43 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         const forceDownload = download === "1" || download === "true";
         const forceProxy = proxy === "1" || proxy === "true";
 
+        // Download-limit enforcement runs inside `streamShareFile` so valid HMAC-signed
+        // mid-stream Range seeks (`start > 0`) for an already-counted stream succeed even at cap.
         const ctx = await shareService.resolveShareAccess({
           token,
           requiredPermission: "VIEWER",
           getUnlockCookie: (shareId) => getCookie(c, shareUnlockCookieName(shareId)),
-          checkDownloadLimit: true,
+          checkDownloadLimit: false,
         });
-        const outcome = await shareService.streamShareFile(ctx, nodeId, {
+        const { outcome, seekCookieValue } = await shareService.streamShareFile(ctx, nodeId, {
           forceDownload,
           forceProxy,
           rangeHeader: c.req.header("range"),
+          seekCookieValue: getCookie(c, shareSeekCookieName(ctx.share.id)),
         });
+
+        if (seekCookieValue) {
+          const isSecure = resolveCookieSecure({
+            cookieSecureEnv: env.COOKIE_SECURE,
+            appUrl: env.APP_URL,
+            trustProxy: env.TRUST_PROXY,
+            forwardedProtoHeader: c.req.header("x-forwarded-proto"),
+          });
+          setCookie(c, shareSeekCookieName(ctx.share.id), seekCookieValue, {
+            httpOnly: true,
+            sameSite: "Lax",
+            secure: isSecure,
+            maxAge: 2 * 60 * 60,
+            path: "/api/s",
+          });
+          const response = sendStreamOutcome(c, outcome);
+          // Attach Set-Cookie when sendStreamOutcome returns a raw Response (stream mode)
+          const setCookieVal = c.res.headers.get("Set-Cookie");
+          if (setCookieVal && !response.headers.has("Set-Cookie")) {
+            response.headers.append("Set-Cookie", setCookieVal);
+          }
+          return response;
+        }
 
         return sendStreamOutcome(c, outcome);
       },
@@ -193,9 +232,10 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         return sendStreamOutcome(c, outcome);
       },
     )
-    // POST /api/s/:token/archive - stream ZIP archive of shared folder or selected descendants
+    // POST /api/s/:token/archive - rate-limited streaming ZIP archive of shared folder or selected descendants
     .post(
       "/:token/archive",
+      shareArchiveRateLimit,
       zValidator("param", TokenParamSchema, zodHook),
       zValidator("json", ShareArchiveRequestSchema, zodHook),
       async (c) => {

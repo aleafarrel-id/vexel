@@ -1,3 +1,4 @@
+import { detectRasterImageMagicBytes } from "@vexel/shared";
 import { parseBuffer, selectCover } from "music-metadata";
 
 export interface AudioTrackMetadata {
@@ -74,8 +75,13 @@ export async function extractAudioMetadata(params: {
     if (cover && cover.data.byteLength > 0) {
       const safeBytes = new Uint8Array(cover.data.byteLength);
       safeBytes.set(cover.data);
-      const blob = new Blob([safeBytes], { type: cover.format || "image/jpeg" });
-      coverUrl = URL.createObjectURL(blob);
+      // Verify raster magic bytes strictly so crafted ID3/Vorbis cover tags (e.g. text/html or SVG)
+      // can never produce an active same-origin `blob:` document.
+      const verifiedMime = detectRasterImageMagicBytes(safeBytes);
+      if (verifiedMime) {
+        const blob = new Blob([safeBytes], { type: verifiedMime });
+        coverUrl = URL.createObjectURL(blob);
+      }
     }
 
     return {

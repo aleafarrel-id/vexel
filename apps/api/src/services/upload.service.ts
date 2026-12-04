@@ -88,9 +88,16 @@ export class UploadService {
       );
     }
 
-    // Early quota check against owner_id (authoritative atomic check runs at completion)
+    // Early quota & account-active check against owner_id (authoritative atomic check runs at completion)
     const owner = await this.repos.users.findById(ownerId);
     if (!owner) throw new AppError("UNAUTHORIZED", 401, "Account not found.");
+    if (!owner.isActive) {
+      throw new AppError(
+        "ACCOUNT_SUSPENDED",
+        403,
+        "This account has been suspended. Contact your administrator.",
+      );
+    }
     if (owner.storageQuota !== -1 && owner.storageUsed + input.totalSize > owner.storageQuota) {
       throw new AppError(
         "QUOTA_EXCEEDED",
@@ -434,12 +441,7 @@ export class UploadService {
       );
     }
 
-    try {
-      await this.assertWithinWorkspacePlan(actualSize);
-    } catch (err) {
-      await cleanupOrphanedBlob();
-      throw err;
-    }
+    const workspacePlanBytes = await this.repos.settings.get("storage_plan_bytes");
 
     // Re-verify destination folder still exists and remains within ShareScope
     let parentPath = "/";
@@ -464,7 +466,7 @@ export class UploadService {
       parentPath = parent.path;
     }
 
-    // Single atomic DB transaction: sibling name conflict + conditional quota increment + node insert
+    // Single atomic DB transaction: sibling conflict + global workspace plan + user quota + node insert
     const nodeId = Bun.randomUUIDv7();
     const shouldGenerateThumb = Boolean(
       this.thumbnailService && isThumbnailableMime(session.mimeType),
@@ -481,10 +483,18 @@ export class UploadService {
       storageKey: session.storageKey,
       thumbnailStatus: shouldGenerateThumb ? "PENDING" : "NONE",
       checksumSha256: checksumSha256 ?? null,
+      workspacePlanBytes: workspacePlanBytes > 0 ? workspacePlanBytes : undefined,
     });
 
     if (!insertOutcome.ok) {
       await cleanupOrphanedBlob();
+      if (insertOutcome.reason === "WORKSPACE_QUOTA_EXCEEDED") {
+        throw new AppError(
+          "QUOTA_EXCEEDED",
+          413,
+          "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
+        );
+      }
       if (insertOutcome.reason === "QUOTA_EXCEEDED") {
         throw new AppError(
           "QUOTA_EXCEEDED",

@@ -673,7 +673,7 @@ describe("Admin Console, Bounded Sharp ThumbnailService & HousekeepingJob Integr
 
     // Run housekeeping cycle
     const summary = await housekeepingJob.runOnce(now);
-    expect(summary).toEqual({
+    expect(summary).toMatchObject({
       skipped: false,
       expiredSessionsDeleted: 1,
       expiredInvitesDeleted: 1,
@@ -681,6 +681,7 @@ describe("Admin Console, Bounded Sharp ThumbnailService & HousekeepingJob Integr
       trashedNodesPurged: 2, // OldFolder + old.png
       freedBytes: 600,
     });
+    expect(summary.backupCreatedPath).toBeString();
 
     // Verify storage blobs & thumbnails purged, stale upload removed, quota refunded, fresh trash preserved
     expect(await storage.stat(oldBlobKey)).toBeNull();

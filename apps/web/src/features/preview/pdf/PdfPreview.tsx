@@ -6,7 +6,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import type { NodeDto } from "@vexel/shared";
+import { type NodeDto, formatBytes } from "@vexel/shared";
 import * as pdfjsLib from "pdfjs-dist";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -39,6 +39,8 @@ const MAX_ZOOM_PERCENT = 300;
 const ZOOM_STEP_PERCENT = 15;
 const ZOOM_PRESETS = [50, 75, 100, 125, 150, 200, 250] as const;
 const THUMB_TARGET_WIDTH = 92;
+/** Upper bound for in-memory client PDF preview (64 MiB) to prevent browser tab OOM. */
+const MAX_PDF_PREVIEW_BYTES = 64 * 1024 * 1024;
 
 function clampZoomPercent(raw: number): number {
   return Math.min(MAX_ZOOM_PERCENT, Math.max(MIN_ZOOM_PERCENT, Math.round(raw)));
@@ -50,6 +52,12 @@ async function fetchPdfBytesWithProgress(
   signal: AbortSignal,
   onProgress: (percent: number) => void,
 ): Promise<Uint8Array> {
+  if (expectedTotalBytes > MAX_PDF_PREVIEW_BYTES) {
+    throw new Error(
+      `This PDF exceeds the ${formatBytes(MAX_PDF_PREVIEW_BYTES)} preview limit. Download it to view locally.`,
+    );
+  }
+
   const res = await fetch(contentUrl, {
     credentials: "include",
     signal,
@@ -59,10 +67,20 @@ async function fetchPdfBytesWithProgress(
   }
 
   const headerLen = Number(res.headers.get("content-length") ?? 0);
+  if (headerLen > MAX_PDF_PREVIEW_BYTES) {
+    throw new Error(
+      `This PDF exceeds the ${formatBytes(MAX_PDF_PREVIEW_BYTES)} preview limit. Download it to view locally.`,
+    );
+  }
   const totalBytes = headerLen > 0 ? headerLen : expectedTotalBytes;
 
   if (!res.body) {
     const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.byteLength > MAX_PDF_PREVIEW_BYTES) {
+      throw new Error(
+        `This PDF exceeds the ${formatBytes(MAX_PDF_PREVIEW_BYTES)} preview limit. Download it to view locally.`,
+      );
+    }
     onProgress(100);
     return buf;
   }
@@ -76,8 +94,14 @@ async function fetchPdfBytesWithProgress(
       const { done, value } = await reader.read();
       if (done) break;
       if (!value || value.byteLength === 0) continue;
-      chunks.push(value);
       loaded += value.byteLength;
+      if (loaded > MAX_PDF_PREVIEW_BYTES) {
+        await reader.cancel();
+        throw new Error(
+          `This PDF exceeds the ${formatBytes(MAX_PDF_PREVIEW_BYTES)} preview limit. Download it to view locally.`,
+        );
+      }
+      chunks.push(value);
       if (totalBytes > 0) {
         onProgress(Math.min(99, Math.round((loaded / totalBytes) * 100)));
       }

@@ -26,10 +26,17 @@ const candidateStaticDirs = [
 const publicDir = candidateStaticDirs.find((dir) => existsSync(resolve(dir, "index.html")));
 
 if (publicDir) {
-  app.use("/assets/*", async (c, next) => {
+  app.use("/*", async (c, next) => {
     await next();
-    if (c.res.status === 200 && !c.res.headers.has("Cache-Control")) {
+    if (c.res.status !== 200 || c.res.headers.has("Cache-Control")) return;
+    if (c.req.path.startsWith("/assets/")) {
       c.res.headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    } else if (
+      c.req.path === "/" ||
+      c.req.path === "/index.html" ||
+      c.res.headers.get("Content-Type")?.toLowerCase().startsWith("text/html")
+    ) {
+      c.res.headers.set("Cache-Control", "no-cache");
     }
   });
   app.use("/*", serveStatic({ root: publicDir }));
@@ -58,7 +65,10 @@ const server = Bun.serve({
   fetch: app.fetch,
 });
 
-housekeepingJob.start();
+housekeepingJob.start({ initialDelayMs: 10_000 });
+void thumbnailService.recoverPendingJobs().catch((err: unknown) => {
+  logger.warn({ err }, "Failed to recover pending thumbnail jobs on startup");
+});
 
 logger.info(
   {

@@ -1,4 +1,112 @@
 /**
+ * Strict RFC 6838 MIME type token syntax (`type/subtype` without parameters or control chars).
+ */
+export const MIME_TYPE_REGEX =
+  /^[a-z0-9][a-z0-9!#$&^_.+-]{0,126}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/i;
+
+/**
+ * Active document/script MIME types normalized to `application/octet-stream` when served
+ * as attachments so browsers and S3-compatible providers never execute them as active content.
+ */
+export const DANGEROUS_ATTACHMENT_MIME_TYPES: ReadonlySet<string> = new Set([
+  "text/html",
+  "application/xhtml+xml",
+  "image/svg+xml",
+  "text/xml",
+  "application/xml",
+  "application/javascript",
+  "text/javascript",
+]);
+
+/**
+ * Normalizes a client-supplied MIME string (stripping parameters after `;`) and validates
+ * it against RFC 6838 syntax. Returns `null` if malformed.
+ */
+export function normalizeMimeType(mimeType: string | null | undefined): string | null {
+  if (!mimeType) return null;
+  const primary = mimeType.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (!primary || !MIME_TYPE_REGEX.test(primary)) {
+    return null;
+  }
+  return primary;
+}
+
+export type RasterImageMimeType =
+  | "image/jpeg"
+  | "image/png"
+  | "image/gif"
+  | "image/webp"
+  | "image/avif";
+
+/**
+ * Inspects leading binary magic bytes to verify an untrusted buffer is strictly one of the
+ * 5 supported raster image formats (JPEG, PNG, GIF, WebP, AVIF). Rejects SVG/XML, HTML,
+ * PDF, TIFF, and unknown payloads before passing bytes to native decoders (`sharp`) or `blob:` URLs.
+ */
+export function detectRasterImageMagicBytes(bytes: Uint8Array): RasterImageMimeType | null {
+  if (bytes.byteLength < 12) return null;
+
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return "image/png";
+  }
+
+  // GIF: GIF87a / GIF89a
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return "image/gif";
+  }
+
+  // WebP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+
+  // AVIF (ISO BMFF): ....ftyp followed by avif / avis / mif1+avif compatible brand
+  if (bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    const brandEnd = Math.min(bytes.byteLength, 32);
+    let boxStr = "";
+    for (let i = 8; i < brandEnd; i += 1) {
+      boxStr += String.fromCharCode(bytes[i] ?? 0);
+    }
+    if (boxStr.includes("avif") || boxStr.includes("avis")) {
+      return "image/avif";
+    }
+  }
+
+  return null;
+}
+
+/**
  * Strict allowlist of raster image MIME types eligible for server-side WebP thumbnailing.
  * Explicitly excludes `image/svg+xml` to eliminate SSRF/XXE/librsvg DoS vectors.
  */
@@ -77,11 +185,7 @@ export function resolveContentDisposition(params: {
   fileName: string;
   forceDownload?: boolean;
 }): ContentDispositionResult {
-  const normalizedMime = (params.mimeType ?? "application/octet-stream")
-    .split(";")[0]
-    ?.trim()
-    .toLowerCase();
-  const effectiveMime = normalizedMime || "application/octet-stream";
+  const effectiveMime = normalizeMimeType(params.mimeType) ?? "application/octet-stream";
 
   const canServeInline = !params.forceDownload && SAFE_INLINE_MIME_TYPES.has(effectiveMime);
   const dispositionType = canServeInline ? "inline" : "attachment";
@@ -91,7 +195,11 @@ export function resolveContentDisposition(params: {
   const contentDispositionHeader = `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`;
 
   const safeContentType =
-    effectiveMime === "text/plain" ? "text/plain; charset=utf-8" : effectiveMime;
+    dispositionType === "attachment" && DANGEROUS_ATTACHMENT_MIME_TYPES.has(effectiveMime)
+      ? "application/octet-stream"
+      : effectiveMime === "text/plain"
+        ? "text/plain; charset=utf-8"
+        : effectiveMime;
 
   const securityHeaders: Record<string, string> = {
     "X-Content-Type-Options": "nosniff",

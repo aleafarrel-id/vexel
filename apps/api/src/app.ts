@@ -5,11 +5,12 @@ import type { AppEnv } from "./config/env";
 import { resolveAppSecret } from "./config/secret";
 import type { DatabaseContext } from "./db";
 import { HousekeepingJob } from "./jobs/housekeeping.job";
+import { createCompressionMiddleware } from "./middleware/compress.middleware";
 import { createCsrfMiddleware } from "./middleware/csrf.middleware";
 import {
   createErrorHandler,
+  createSecurityHeadersMiddleware,
   notFoundHandler,
-  securityHeadersMiddleware,
 } from "./middleware/error.middleware";
 import { SlidingWindowRateLimiter } from "./middleware/rate-limit.middleware";
 import { createAdminRoutes } from "./routes/admin.route";
@@ -57,6 +58,9 @@ export function createApp(deps: AppDependencies) {
     storage: deps.storage,
     logger,
     trashRetentionDays: deps.env.TRASH_RETENTION_DAYS,
+    backupDatabase: deps.db.backup
+      ? (options) => deps.db.backup?.(options) ?? Promise.resolve(null)
+      : undefined,
   });
 
   const authService = new AuthService(deps.db.repos);
@@ -72,7 +76,8 @@ export function createApp(deps: AppDependencies) {
 
   const baseApp = new Hono<HonoAppBindings>();
 
-  baseApp.use("*", securityHeadersMiddleware);
+  baseApp.use("*", createSecurityHeadersMiddleware(deps.env));
+  baseApp.use("*", createCompressionMiddleware());
 
   // Build the allowed-origin set from FRONTEND_URL + any extra ALLOWED_ORIGINS.
   // We reflect the matched origin back (instead of a wildcard) so credentials work
@@ -137,8 +142,10 @@ export function createApp(deps: AppDependencies) {
     .route(
       "/api/nodes",
       createNodesRoutes({
+        env: deps.env,
         repos: deps.db.repos,
         nodeService,
+        rateLimiter,
       }),
     )
     .route("/api/shares", shareRoutes.ownerRoutes)

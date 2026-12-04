@@ -476,19 +476,20 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
     expect(svgRes.headers.get("content-disposition")).toStartWith("attachment;");
     expect(svgRes.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
 
-    // Range seek (start > 0) does NOT burn download quota
-    const rangeMid = await app.request(
-      `${APP_ORIGIN}/api/s/${share.token}/nodes/${mediaChild.id}/content`,
-      { headers: { Range: "bytes=5-9" } },
-    );
-    expect(rangeMid.status).toBe(206);
-    expect(await rangeMid.text()).toBe("56789");
-
-    // Download #2 succeeds
+    // Download #2 succeeds and issues a signed mid-stream seek cookie for this file
     const dl2 = await app.request(
       `${APP_ORIGIN}/api/s/${share.token}/nodes/${mediaChild.id}/content?download=1`,
     );
     expect(dl2.status).toBe(200);
+    const seekCookie = extractCookiePair(dl2.headers.get("set-cookie"));
+
+    // Authorized mid-stream Range seek (start > 0) with seek cookie succeeds without burning extra quota
+    const rangeMid = await app.request(
+      `${APP_ORIGIN}/api/s/${share.token}/nodes/${mediaChild.id}/content`,
+      { headers: { Range: "bytes=5-9", Cookie: seekCookie } },
+    );
+    expect(rangeMid.status).toBe(206);
+    expect(await rangeMid.text()).toBe("56789");
 
     // Download #3 exceeds maxDownloads=2 -> 410 SHARE_DOWNLOAD_LIMIT_REACHED
     const dl3 = await app.request(
@@ -834,22 +835,28 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
 
     const guestPart = UploadedPartDtoSchema.parse(
       await (
-        await app.request(
-          `${APP_ORIGIN}/api/uploads/${guestSession.uploadId}/part/1?shareToken=${editorShare.token}`,
-          {
-            method: "PUT",
-            headers: { Cookie: unlockCookie, Origin: APP_ORIGIN },
-            body: new TextEncoder().encode("hello world!"),
+        await app.request(`${APP_ORIGIN}/api/uploads/${guestSession.uploadId}/part/1`, {
+          method: "PUT",
+          headers: {
+            Cookie: unlockCookie,
+            Origin: APP_ORIGIN,
+            "X-Share-Token": editorShare.token,
           },
-        )
+          body: new TextEncoder().encode("hello world!"),
+        })
       ).json(),
     );
 
     const guestComplete = await app.request(
-      `${APP_ORIGIN}/api/uploads/${guestSession.uploadId}/complete?shareToken=${editorShare.token}`,
+      `${APP_ORIGIN}/api/uploads/${guestSession.uploadId}/complete`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: unlockCookie, Origin: APP_ORIGIN },
+        headers: {
+          "Content-Type": "application/json",
+          Cookie: unlockCookie,
+          Origin: APP_ORIGIN,
+          "X-Share-Token": editorShare.token,
+        },
         body: JSON.stringify({ parts: [guestPart] }),
       },
     );

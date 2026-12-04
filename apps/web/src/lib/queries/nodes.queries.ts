@@ -129,8 +129,16 @@ export async function downloadNodesArchive(nodeIds: string[]): Promise<void> {
   }
   const blob = await res.blob();
   const disposition = res.headers.get("content-disposition") ?? "";
-  const match = /filename="([^"]+)"/i.exec(disposition);
-  const fileName = match?.[1] ?? "vexel-download.zip";
+  const match = /filename\*=UTF-8''([^;]+)|filename="([^"]+)"/i.exec(disposition);
+  let rawName = match?.[2];
+  if (match?.[1]) {
+    try {
+      rawName = decodeURIComponent(match[1]);
+    } catch {
+      rawName = match[2];
+    }
+  }
+  const fileName = (rawName ?? "vexel-download.zip").replace(/[/\\]/g, "_");
 
   const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement("a");

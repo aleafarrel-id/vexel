@@ -1,25 +1,39 @@
 import { z } from "zod";
 import { UUID_V7_REGEX } from "../ids";
+import { normalizeMimeType } from "../mime";
 import { ValidatedNodeNameSchema } from "./node.schema";
 
 // ---------------------------------------------------------------------------
-// Upload init & share-token query
+// Upload init
 // ---------------------------------------------------------------------------
+
+export const ValidatedMimeTypeSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(255)
+  .transform((val, ctx) => {
+    const normalized = normalizeMimeType(val);
+    if (!normalized) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Invalid MIME type format.",
+      });
+      return z.NEVER;
+    }
+    return normalized;
+  });
 
 export const InitUploadSchema = z.object({
   parentId: z.string().regex(UUID_V7_REGEX, "Invalid parent folder ID.").nullable(),
   fileName: ValidatedNodeNameSchema,
-  mimeType: z.string().trim().min(1).max(255),
+  mimeType: ValidatedMimeTypeSchema,
   /** Client-declared total bytes used for init-time limits and multipart part-count calculation. */
   totalSize: z.number().int().positive(),
   /** Optional share token for guest EDITOR uploads into a shared folder. */
   shareToken: z.string().min(1).max(128).optional(),
 });
 export type InitUploadRequest = z.infer<typeof InitUploadSchema>;
-
-export const UploadShareTokenQuerySchema = z.object({
-  shareToken: z.string().min(1).max(128).optional(),
-});
 
 // ---------------------------------------------------------------------------
 // Complete multipart

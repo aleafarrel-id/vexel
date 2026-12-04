@@ -123,7 +123,15 @@ export interface PermanentDeleteOutcome {
 
 export type InsertFileNodeOutcome =
   | { readonly ok: true; readonly node: NodeRow }
-  | { readonly ok: false; readonly reason: "NAME_CONFLICT" | "QUOTA_EXCEEDED" };
+  | {
+      readonly ok: false;
+      readonly reason: "NAME_CONFLICT" | "QUOTA_EXCEEDED" | "WORKSPACE_QUOTA_EXCEEDED";
+    };
+
+export type InsertFileNodeWithQuotaInput = NewNodeInput & {
+  /** Optional global workspace capacity cap enforced atomically inside the insert transaction. */
+  readonly workspacePlanBytes?: number | undefined;
+};
 
 export interface AdminNodeStats {
   readonly totalFiles: number;
@@ -162,8 +170,9 @@ export interface NodeRepository {
     name: string;
     excludeNodeId?: string | undefined;
   }): Promise<boolean>;
+  listActiveSiblingNames(ownerId: string, parentId: string | null): Promise<string[]>;
   createFolderNode(input: NewNodeInput): Promise<NodeRow>;
-  insertFileNodeWithQuota(input: NewNodeInput): Promise<InsertFileNodeOutcome>;
+  insertFileNodeWithQuota(input: InsertFileNodeWithQuotaInput): Promise<InsertFileNodeOutcome>;
   renameNode(params: {
     ownerId: string;
     nodeId: string;
@@ -211,6 +220,7 @@ export interface NodeRepository {
     now?: number | undefined;
   }): Promise<boolean>;
   listExpiredTrashedRoots(cutoffMs: number, limit?: number): Promise<ExpiredTrashedNodeRef[]>;
+  listPendingThumbnails(limit?: number): Promise<NodeRow[]>;
 }
 
 function buildNextCursor(
@@ -378,6 +388,18 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
       return Boolean(conflict);
     },
 
+    async listActiveSiblingNames(ownerId, parentId) {
+      const parentPredicate =
+        parentId === null ? isNull(nodesSqlite.parentId) : eq(nodesSqlite.parentId, parentId);
+      const rows = await db
+        .select({ name: nodesSqlite.name })
+        .from(nodesSqlite)
+        .where(
+          and(eq(nodesSqlite.ownerId, ownerId), isNull(nodesSqlite.deletedAt), parentPredicate),
+        );
+      return rows.map((r) => r.name);
+    },
+
     async createFolderNode(input) {
       const now = input.createdAt ?? Date.now();
       const [created] = await db
@@ -436,6 +458,19 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
         }
 
         if (fileSize > 0) {
+          if (input.workspacePlanBytes !== undefined && input.workspacePlanBytes > 0) {
+            const [totals] = tx
+              .select({
+                totalUsed: sql<number>`COALESCE(SUM(${usersSqlite.storageUsed}), 0)`,
+              })
+              .from(usersSqlite)
+              .all();
+            const currentTotalUsed = Number(totals?.totalUsed ?? 0);
+            if (currentTotalUsed + fileSize > input.workspacePlanBytes) {
+              return { ok: false, reason: "WORKSPACE_QUOTA_EXCEEDED" };
+            }
+          }
+
           const quotaUpdate = tx
             .update(usersSqlite)
             .set({
@@ -808,6 +843,21 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
         .orderBy(asc(nodesSqlite.deletedAt), asc(nodesSqlite.id))
         .limit(limit);
     },
+
+    async listPendingThumbnails(limit = 500) {
+      return db
+        .select()
+        .from(nodesSqlite)
+        .where(
+          and(
+            eq(nodesSqlite.type, "FILE"),
+            eq(nodesSqlite.thumbnailStatus, "PENDING"),
+            isNull(nodesSqlite.deletedAt),
+          ),
+        )
+        .orderBy(asc(nodesSqlite.updatedAt), asc(nodesSqlite.id))
+        .limit(limit);
+    },
   };
 }
 
@@ -966,6 +1016,16 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
       return Boolean(conflict);
     },
 
+    async listActiveSiblingNames(ownerId, parentId) {
+      const parentPredicate =
+        parentId === null ? isNull(nodesPg.parentId) : eq(nodesPg.parentId, parentId);
+      const rows = await db
+        .select({ name: nodesPg.name })
+        .from(nodesPg)
+        .where(and(eq(nodesPg.ownerId, ownerId), isNull(nodesPg.deletedAt), parentPredicate));
+      return rows.map((r) => r.name);
+    },
+
     async createFolderNode(input) {
       const now = input.createdAt ?? Date.now();
       const [created] = await db
@@ -1022,6 +1082,20 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         }
 
         if (fileSize > 0) {
+          if (input.workspacePlanBytes !== undefined && input.workspacePlanBytes > 0) {
+            // Serialize concurrent workspace-cap updates across replicas via transaction-scoped advisory lock
+            await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('vexel_workspace_quota'))`);
+            const [totals] = await tx
+              .select({
+                totalUsed: sql<string>`COALESCE(SUM(${usersPg.storageUsed}), 0)::text`,
+              })
+              .from(usersPg);
+            const currentTotalUsed = Number(totals?.totalUsed ?? 0);
+            if (currentTotalUsed + fileSize > input.workspacePlanBytes) {
+              return { ok: false, reason: "WORKSPACE_QUOTA_EXCEEDED" };
+            }
+          }
+
           const quotaUpdate = await tx
             .update(usersPg)
             .set({
@@ -1386,6 +1460,22 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         .where(and(isNotNull(nodesPg.deletedAt), lte(nodesPg.deletedAt, toPgDate(cutoffMs))))
         .orderBy(asc(nodesPg.deletedAt), asc(nodesPg.id))
         .limit(limit);
+    },
+
+    async listPendingThumbnails(limit = 500) {
+      const rows = await db
+        .select()
+        .from(nodesPg)
+        .where(
+          and(
+            eq(nodesPg.type, "FILE"),
+            eq(nodesPg.thumbnailStatus, "PENDING"),
+            isNull(nodesPg.deletedAt),
+          ),
+        )
+        .orderBy(asc(nodesPg.updatedAt), asc(nodesPg.id))
+        .limit(limit);
+      return rows.map(mapPgNodeRow);
     },
   };
 }

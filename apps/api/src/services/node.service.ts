@@ -22,6 +22,11 @@ import { AppError } from "../errors/app-error";
 import type { ByteRange, StorageAdapter } from "../storage/adapter";
 import type { ThumbnailService } from "./thumbnail.service";
 
+/** Maximum total nodes (files + folders) allowed in a single recursive `POST /api/nodes/copy` request. */
+export const MAX_COPY_NODES = 2_000;
+/** Maximum total file entries allowed in a single streaming ZIP archive request. */
+export const MAX_ARCHIVE_FILES = 5_000;
+
 export function toNodeDto(row: NodeRow, options?: { readonly isShared?: boolean }): NodeDto {
   return {
     id: row.id,
@@ -144,6 +149,13 @@ export function buildArchiveZipStream(params: {
   const fileEntries = allSubtreeNodes.filter(
     (n): n is NodeRow & { storageKey: string } => n.type === "FILE" && n.storageKey !== null,
   );
+  if (fileEntries.length > MAX_ARCHIVE_FILES) {
+    throw new AppError(
+      "VALIDATION_ERROR",
+      400,
+      `Archive exceeds the maximum limit of ${MAX_ARCHIVE_FILES} files.`,
+    );
+  }
 
   const archiveFileName =
     selectedRoots.length === 1 && selectedRoots[0]
@@ -568,18 +580,13 @@ export class NodeService {
     return { movedCount: moves.length };
   }
 
-  private async resolveCopyName(
-    ownerId: string,
-    parentId: string | null,
+  private resolveCopyNameFromSet(
+    existingLowerNames: Set<string>,
     originalName: string,
     isFolder: boolean,
-  ): Promise<string> {
-    const initialConflict = await this.repos.nodes.hasActiveSiblingConflict({
-      ownerId,
-      parentId,
-      name: originalName,
-    });
-    if (!initialConflict) {
+  ): string {
+    if (!existingLowerNames.has(originalName.toLowerCase())) {
+      existingLowerNames.add(originalName.toLowerCase());
       return originalName;
     }
 
@@ -592,12 +599,9 @@ export class NodeService {
       const suffix = attempt === 1 ? " (copy)" : ` (copy ${attempt})`;
       const maxStemLength = Math.max(1, MAX_NODE_NAME_LENGTH - suffix.length - ext.length);
       const candidate = `${rawStem.slice(0, maxStemLength)}${suffix}${ext}`;
-      const conflict = await this.repos.nodes.hasActiveSiblingConflict({
-        ownerId,
-        parentId,
-        name: candidate,
-      });
-      if (!conflict) {
+      const lower = candidate.toLowerCase();
+      if (!existingLowerNames.has(lower)) {
+        existingLowerNames.add(lower);
         return candidate;
       }
     }
@@ -615,9 +619,11 @@ export class NodeService {
     readonly parentId: string | null;
     readonly parentPath: string;
     readonly name: string;
+    readonly workspacePlanBytes?: number | undefined;
     readonly workspaceBudget?: { remainingBytes: number } | undefined;
   }): Promise<NodeRow> {
-    const { ownerId, source, parentId, parentPath, name, workspaceBudget } = params;
+    const { ownerId, source, parentId, parentPath, name, workspacePlanBytes, workspaceBudget } =
+      params;
     if (workspaceBudget && source.size > workspaceBudget.remainingBytes) {
       throw new AppError(
         "QUOTA_EXCEEDED",
@@ -666,10 +672,19 @@ export class NodeService {
       mimeType: source.mimeType,
       storageKey: newBlobKey,
       thumbnailStatus: "NONE",
+      workspacePlanBytes:
+        workspacePlanBytes !== undefined && workspacePlanBytes > 0 ? workspacePlanBytes : undefined,
     });
 
     if (!outcome.ok) {
       await this.storage.delete(newBlobKey).catch(() => undefined);
+      if (outcome.reason === "WORKSPACE_QUOTA_EXCEEDED") {
+        throw new AppError(
+          "QUOTA_EXCEEDED",
+          413,
+          "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
+        );
+      }
       if (outcome.reason === "QUOTA_EXCEEDED") {
         throw new AppError(
           "QUOTA_EXCEEDED",
@@ -778,7 +793,34 @@ export class NodeService {
       }
     }
 
-    // Check workspace storage plan capacity once per batch instead of per copied file.
+    // Snapshot all folder subtrees upfront to enforce MAX_COPY_NODES (prevents zero-quota folder amplification DoS)
+    const folderSources = rootSources.filter((s) => s.type === "FOLDER");
+    const subtreesByRootId = new Map<string, NodeRow[]>();
+    let plannedCopyNodeCount = rootSources.filter((s) => s.type === "FILE").length;
+    for (const folder of folderSources) {
+      const subtree = await this.repos.nodes.listActiveSubtreeNodes({
+        ownerId,
+        rootPaths: [folder.path],
+      });
+      plannedCopyNodeCount += subtree.length;
+      if (plannedCopyNodeCount > MAX_COPY_NODES) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          `Copy operation exceeds the maximum limit of ${MAX_COPY_NODES} items.`,
+        );
+      }
+      subtreesByRootId.set(folder.id, subtree);
+    }
+
+    // Fetch existing sibling names once for destination folder (eliminates up to 1,000 queries/item)
+    const existingSiblingNames = new Set(
+      (await this.repos.nodes.listActiveSiblingNames(ownerId, input.targetParentId)).map((n) =>
+        n.toLowerCase(),
+      ),
+    );
+
+    // Check workspace storage plan capacity once per batch (authoritative atomic check also runs per file in DB tx).
     const planBytes = await this.repos.settings.get("storage_plan_bytes");
     let workspaceBudget: { remainingBytes: number } | undefined;
     if (planBytes > 0) {
@@ -790,30 +832,21 @@ export class NodeService {
 
     for (const source of rootSources) {
       if (source.type === "FILE") {
-        const copyName = await this.resolveCopyName(
-          ownerId,
-          input.targetParentId,
-          source.name,
-          false,
-        );
+        const copyName = this.resolveCopyNameFromSet(existingSiblingNames, source.name, false);
         const copiedFile = await this.copySingleFile({
           ownerId,
           source,
           parentId: input.targetParentId,
           parentPath: targetParentPath,
           name: copyName,
+          workspacePlanBytes: planBytes,
           workspaceBudget,
         });
         copiedNodes.push(toNodeDto(copiedFile));
         continue;
       }
 
-      // Snapshot the active subtree BEFORE creating the copy root so copying a folder
-      // into its own parent doesn't re-read the newly created folder.
-      const subtree = await this.repos.nodes.listActiveSubtreeNodes({
-        ownerId,
-        rootPaths: [source.path],
-      });
+      const subtree = subtreesByRootId.get(source.id) ?? [];
 
       if (workspaceBudget) {
         const subtreeBytes = subtree.reduce(
@@ -829,7 +862,7 @@ export class NodeService {
         }
       }
 
-      const copyName = await this.resolveCopyName(ownerId, input.targetParentId, source.name, true);
+      const copyName = this.resolveCopyNameFromSet(existingSiblingNames, source.name, true);
       const newRootFolderId = Bun.randomUUIDv7();
       const newRootPath = `${targetParentPath}${newRootFolderId}/`;
       const createdRoot = await this.repos.nodes.createFolderNode({
@@ -870,6 +903,7 @@ export class NodeService {
             parentId: mappedParent.id,
             parentPath: mappedParent.path,
             name: descendant.name,
+            workspacePlanBytes: planBytes,
             workspaceBudget,
           });
         }

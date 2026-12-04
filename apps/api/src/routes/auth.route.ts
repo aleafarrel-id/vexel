@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import { getCookie } from "hono/cookie";
 import type { AppEnv } from "../config/env";
 import type { Repositories } from "../db";
+import { AppError } from "../errors/app-error";
 import { createRequireAuth } from "../middleware/auth.middleware";
 import {
   type SlidingWindowRateLimiter,
@@ -17,7 +18,12 @@ import {
   resolveClientIp,
 } from "../middleware/rate-limit.middleware";
 import { zodHook } from "../middleware/validate";
-import { type AuthService, SESSION_COOKIE_NAME, toPublicUser } from "../services/auth.service";
+import {
+  type AuthService,
+  SESSION_COOKIE_NAME,
+  hashOpaqueToken,
+  toPublicUser,
+} from "../services/auth.service";
 import type { HonoAppBindings } from "../types/context";
 import { clearSessionCookie, writeSessionCookie } from "./system.route";
 
@@ -47,6 +53,15 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
     windowMs: 5 * 60 * 1000,
   });
 
+  const changePasswordRateLimit = createRateLimitMiddleware({
+    limiter: deps.rateLimiter,
+    env: deps.env,
+    keyPrefix: "change-password",
+    maxRequests: 5,
+    windowMs: 5 * 60 * 1000,
+    extraKey: (c) => c.get("user")?.id ?? "",
+  });
+
   return new Hono<HonoAppBindings>()
     .post(
       "/register",
@@ -65,6 +80,22 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
     )
     .post("/login", authRateLimit, zValidator("json", LoginRequestSchema, zodHook), async (c) => {
       const input = c.req.valid("json");
+      // Secondary per-account bucket defends against distributed multi-IP credential stuffing
+      const emailLimit = deps.rateLimiter.consume({
+        key: `auth-email:${hashOpaqueToken(input.email)}`,
+        maxRequests: 20,
+        windowMs: 15 * 60 * 1000,
+      });
+      if (!emailLimit.allowed) {
+        c.header("Retry-After", emailLimit.retryAfterSec.toString());
+        throw new AppError(
+          "RATE_LIMITED",
+          429,
+          "Too many sign-in attempts for this account. Please wait a moment before trying again.",
+          { retryAfterSec: emailLimit.retryAfterSec },
+        );
+      }
+
       const result = await deps.authService.login(input, {
         ipAddress: resolveClientIp(c, deps.env),
         userAgent: c.req.header("user-agent"),
@@ -97,6 +128,7 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
     .post(
       "/change-password",
       requireAuth,
+      changePasswordRateLimit,
       zValidator("json", ChangePasswordRequestSchema, zodHook),
       async (c) => {
         const user = c.get("user");

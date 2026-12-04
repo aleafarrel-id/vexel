@@ -296,6 +296,7 @@ export class LocalDiskAdapter implements StorageAdapter {
           );
         }
 
+        const partHasher = new Bun.CryptoHasher("sha256");
         const reader = partFile.stream().getReader();
         try {
           while (true) {
@@ -303,12 +304,27 @@ export class LocalDiskAdapter implements StorageAdapter {
             if (done) break;
             if (value && value.byteLength > 0) {
               await outHandle.write(value);
+              partHasher.update(value);
               hasher.update(value);
               totalBytes += value.byteLength;
             }
           }
         } finally {
           reader.releaseLock();
+        }
+
+        const expectedEtag = `"${partHasher.digest("hex")}"`;
+        const providedEtag = part.etag.trim();
+        const normalizedProvided =
+          providedEtag.startsWith('"') && providedEtag.endsWith('"')
+            ? providedEtag
+            : `"${providedEtag}"`;
+        if (normalizedProvided !== expectedEtag) {
+          throw new AppError(
+            "UPLOAD_PART_MISMATCH",
+            400,
+            `Integrity mismatch for uploaded part ${part.partNumber}.`,
+          );
         }
       }
       await outHandle.sync();
