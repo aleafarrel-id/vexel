@@ -173,6 +173,32 @@ flowchart LR
 
 ---
 
+## Pre-Launch Mobile, Performance & Real-Device Review
+
+> [!note] Audit Baseline (2026-12-05)
+> The items below capture the pre-launch mobile UX, bundle/render performance, and real-device testing checklist, reconciled against the current repository state.
+
+### 1. Mobile Interaction, Viewport & WASM Memory
+- [x] **Disable desktop-only interactions on touch devices:** `use-marquee-selection.ts` ignores `pointerType === "touch"`, `@media (hover: none), (pointer: coarse)` adapts touch targets and disables hover-only affordances in `drive-browser.css`, and mobile overlays (`DriveDetailsOverlay`, `WorkspaceSettingsDialog`, `FolderPickerDialog`) use `Drawer` / `BottomSheet` instead of clipped floating menus.
+- [x] **Use `100dvh` and safe-area insets:** `drive-browser.css`, `auth.css`, `settings-dialog.css`, `file-preview.css`, and `upload-queue.css` use `100dvh` and `env(safe-area-inset-bottom, 0px)` for the bottom navigation bar and floating upload tray.
+- [x] **Lazy-load Office WASM & clean up on modal close:** `FilePreviewModal.tsx` lazy-loads `PdfPreview`, `DocxPreview`, `XlsxPreview`, `PptxPreview`, `VideoPreview`, and `AudioPreview` via `React.lazy()` + `Suspense`; `TextPreview` lazy-loads `prismjs`, `react-markdown`, and `mermaid` on demand; Office/PDF viewers invoke `.destroy()` on unmount.
+- [ ] **Verify portrait `/s/:token` Public Share ergonomics:** Audit `PublicShareWorkspace.tsx` (password prompt, long breadcrumbs, download action, and previewer) on real narrow portrait devices for thumb-reachable controls and zero horizontal overflow.
+
+### 2. Pre-Launch Code Optimization Priorities
+- [x] **Feature & previewer code-splitting in Vite:** Heavy previewers (`PdfPreview`, Office WASM viewers, `VideoPreview`, `AudioPreview`, `MarkdownRenderedPane`, `MermaidDiagramBlock`) and secondary modals (`WorkspaceSettingsDialog`, `ShareDialog`, `FolderPickerDialog`) are already code-split via `React.lazy()` + `Suspense`.
+- [x] **Lazy decoding for media grid thumbnails:** `NodePreview.tsx` sets `loading="lazy"` and `decoding="async"` on thumbnail `<img>` elements inside fixed-aspect containers to avoid layout shifts during virtual scrolling.
+- [ ] **Isolate high-frequency re-renders & chart splitting:** Audit `DriveWorkspaceShell.tsx` and `DriveFileList.tsx` Zustand selectors to ensure frequent `UploadQueueCard` progress updates never re-render the file list on mid-range mobile devices, and optionally lazy-load `StorageActivityChart.tsx`.
+- [ ] **Post-v1.0 backend maintenance (deferred):** Keep `node.repo.ts` and `node.service.ts` as-is for the initial v1.0 launch while all repository/API test suites are green; schedule incremental file splitting as a post-v1.0 maintenance task.
+
+### 3. Real-Device Acceptance Scenarios (Chrome Android & Safari iOS)
+Before public announcement, verify these four scenarios on physical **Chrome Android** and **Safari iOS** devices (in addition to DevTools emulation):
+- [ ] Multi-photo upload from the device gallery (including high-resolution photos and iOS `.HEIC` assets).
+- [ ] MP4 video duration seeking via HTTP `206 Partial Content`.
+- [ ] Repeatedly opening and closing larger (`> 5–10 MB`) WASM Office documents on Safari iOS without tab memory reloads.
+- [ ] File downloads and password-protected `/s/:token` public share links inside mobile in-app browsers (WhatsApp / Instagram).
+
+---
+
 ## Phase 7: Production Deployment & Operations
 
 ### Scope
