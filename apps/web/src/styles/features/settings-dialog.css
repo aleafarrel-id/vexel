@@ -1,7 +1,7 @@
 /* ==========================================================================
    Workspace Settings Dialog (Two-Pane Astryx Shell, Container-Query Rows)
    ========================================================================== */
-dialog:has([data-vexel-settings-shell]) {
+dialog:has([data-vexel-settings-shell]:not([data-vexel-settings-shell="mobile"])) {
   width: min(1060px, calc(100vw - 2rem)) !important;
   max-width: min(1060px, calc(100vw - 2rem)) !important;
 }
@@ -10,6 +10,33 @@ dialog:has([data-vexel-settings-shell]) {
   height: min(760px, calc(100dvh - 2rem));
   width: 100%;
   overflow: hidden;
+}
+
+[data-vexel-settings-shell="mobile"] {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+[data-vexel-settings-mobile-body] {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+[data-vexel-settings-mobile-rail] {
+  flex-shrink: 0;
+  width: 3.375rem;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  border-inline-end: 1px solid var(--color-border);
+  background-color: color-mix(in srgb, var(--color-background-card) 55%, transparent);
+}
+
+[data-vexel-settings-mobile-rail]::-webkit-scrollbar {
+  display: none;
 }
 
 [data-vexel-settings-nav] {
@@ -73,19 +100,41 @@ dialog:has([data-vexel-settings-shell]) {
   max-width: 28rem;
 }
 
+[data-vexel-settings-row-copy] {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 [data-vexel-settings-row-control] {
   flex-shrink: 0;
+  max-width: 100%;
 }
 
 @container settings-panel (max-width: 480px) {
   [data-vexel-settings-row-line] {
     flex-direction: column;
     align-items: stretch;
-    gap: var(--spacing-2);
+    gap: var(--spacing-2-5, var(--spacing-2));
   }
 
   [data-vexel-settings-row-text] {
     max-width: none;
+  }
+
+  [data-vexel-settings-row-control] {
+    width: 100%;
+  }
+
+  [data-vexel-settings-row-control] > *,
+  [data-vexel-settings-row-control] [style*="width"],
+  [data-vexel-settings-user-expand] [style*="width"] {
+    width: 100% !important;
+    max-width: 100%;
+  }
+
+  [data-vexel-chart-summary] {
+    min-height: 4rem;
   }
 }
 
@@ -118,17 +167,7 @@ dialog:has([data-vexel-settings-shell]) {
   background-color: var(--color-accent);
 }
 
-/* Narrow-viewport horizontal tab strip */
-[data-vexel-settings-mobile-tabs] {
-  overflow-x: auto;
-  overflow-y: hidden;
-  flex-shrink: 0;
-  scrollbar-width: none;
-}
-
-[data-vexel-settings-mobile-tabs]::-webkit-scrollbar {
-  display: none;
-}
+/* Narrow-viewport mobile rail replaces horizontal tab strip */
 
 /* Admin inline panels & copyable token boxes */
 [data-vexel-settings-flex-input] {
@@ -142,6 +181,10 @@ dialog:has([data-vexel-settings-shell]) {
 }
 
 /* Overview Time-Series Activity Chart */
+[data-vexel-chart-summary] {
+  min-height: 2.75rem;
+}
+
 [data-vexel-activity-chart] svg {
   display: block;
   width: 100%;

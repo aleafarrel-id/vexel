@@ -1,4 +1,4 @@
-import { Button } from "@astryxdesign/core/Button";
+import { BottomSheet } from "@astryxdesign/core/BottomSheet";
 import { Dialog } from "@astryxdesign/core/Dialog";
 import { Divider } from "@astryxdesign/core/Divider";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -130,6 +130,102 @@ export function WorkspaceSettingsDialog({
     onOpenChange(false);
   };
 
+  const mobileContent = user && activePanel && (
+    <VStack data-vexel-settings-shell="mobile" gap={0}>
+      <HStack hAlign="between" vAlign="center" paddingInline={4} paddingBlock={3}>
+        <Heading id={titleId} level={2}>
+          {isAdmin ? "Workspace Settings" : "Settings"}
+        </Heading>
+        <IconButton
+          variant="ghost"
+          size="sm"
+          label="Close settings"
+          icon={<Icon icon={CloseIcon} size="md" />}
+          onClick={handleClose}
+        />
+      </HStack>
+      <Divider />
+      <VStack paddingInline={4} paddingBlock={2} width="100%">
+        <TextInput
+          type="search"
+          size="sm"
+          label="Search settings"
+          isLabelHidden
+          placeholder="Search settings"
+          startIcon={SearchIcon}
+          hasClear
+          value={searchQuery}
+          onChange={setSearchQuery}
+          width="100%"
+        />
+      </VStack>
+      <Divider />
+      <HStack data-vexel-settings-mobile-body="" height="100%" width="100%" gap={0} align="stretch">
+        <VStack
+          data-vexel-settings-mobile-rail=""
+          hAlign="center"
+          gap={1.5}
+          paddingBlock={3}
+          paddingInline={1.5}
+          aria-label="Settings sections"
+        >
+          {matchedPanels.map((panel) => {
+            const isSelected = panel.id === activePanel.id;
+            return (
+              <IconButton
+                key={panel.id}
+                variant={isSelected ? "primary" : "ghost"}
+                size="md"
+                label={panel.label}
+                aria-current={isSelected ? "page" : undefined}
+                icon={<Icon icon={panel.icon} size="md" />}
+                onClick={() => handleSelectPanel(panel.id)}
+              />
+            );
+          })}
+        </VStack>
+        <VStack data-vexel-settings-pane="" padding={3} gap={4}>
+          {isSearching && matchedPanels.length === 0 ? (
+            <Text type="supporting" color="secondary">
+              No matching settings
+            </Text>
+          ) : (
+            <>
+              <VStack gap={0.5}>
+                <Heading level={2}>{activePanel.title}</Heading>
+                <Text type="supporting" color="secondary">
+                  {activePanel.description}
+                </Text>
+              </VStack>
+              <SettingsPanelBody
+                panelId={activePanel.id}
+                user={user}
+                storageMeter={storageMeter}
+                isLoggingOut={isLoggingOut}
+                onSignOut={onSignOut}
+                onSelectPanel={handleSelectPanel}
+              />
+            </>
+          )}
+        </VStack>
+      </HStack>
+    </VStack>
+  );
+
+  if (isNarrow) {
+    return (
+      <BottomSheet
+        isOpen={isOpen}
+        onOpenChange={onOpenChange}
+        height="tall"
+        padding={0}
+        label={isAdmin ? "Workspace Settings" : "Settings"}
+      >
+        {mobileContent}
+      </BottomSheet>
+    );
+  }
+
   return (
     <Dialog
       isOpen={isOpen}
@@ -141,100 +237,58 @@ export function WorkspaceSettingsDialog({
     >
       {user && activePanel && (
         <VStack data-vexel-settings-shell="" gap={0}>
-          {isNarrow ? (
-            <VStack height="100%" width="100%" gap={0}>
-              <HStack hAlign="between" vAlign="center" paddingInline={4} paddingBlock={3}>
-                <Heading id={titleId} level={2}>
-                  {isAdmin ? "Workspace Settings" : "Settings"}
-                </Heading>
-                <IconButton
-                  variant="ghost"
-                  size="sm"
-                  label="Close settings"
-                  icon={<Icon icon={CloseIcon} size="md" />}
-                  onClick={handleClose}
-                />
-              </HStack>
-              <Divider />
-              <VStack paddingInline={4} paddingBlock={2} gap={2} width="100%">
-                <TextInput
-                  type="search"
-                  size="sm"
-                  label="Search settings"
-                  isLabelHidden
-                  placeholder="Search settings"
-                  startIcon={SearchIcon}
-                  hasClear
-                  value={searchQuery}
-                  onChange={setSearchQuery}
-                  width="100%"
-                />
-                <HStack data-vexel-settings-mobile-tabs="" gap={1.5} width="100%">
-                  {matchedPanels.map((panel) => (
-                    <Button
-                      key={panel.id}
-                      variant={panel.id === activePanel.id ? "primary" : "secondary"}
+          <HStack height="100%" width="100%" gap={0} align="stretch">
+            <VStack data-vexel-settings-nav="" gap={0}>
+              <SideNav
+                header={
+                  <VStack paddingInline={3} paddingBlockStart={4} paddingBlockEnd={2} gap={3}>
+                    <Heading id={titleId} level={3}>
+                      Settings
+                    </Heading>
+                    <TextInput
+                      type="search"
                       size="sm"
-                      label={panel.label}
-                      icon={<Icon icon={panel.icon} size="sm" />}
-                      onClick={() => handleSelectPanel(panel.id)}
+                      label="Search settings"
+                      isLabelHidden
+                      placeholder="Search settings"
+                      startIcon={SearchIcon}
+                      hasClear
+                      value={searchQuery}
+                      onChange={setSearchQuery}
+                      width="100%"
                     />
-                  ))}
-                </HStack>
-              </VStack>
-              <Divider />
-              <VStack data-vexel-settings-pane="" padding={4} gap={4} width="100%">
-                <VStack gap={0.5}>
-                  <Heading level={2}>{activePanel.title}</Heading>
-                  <Text type="supporting" color="secondary">
-                    {activePanel.description}
-                  </Text>
-                </VStack>
-                <SettingsPanelBody
-                  panelId={activePanel.id}
-                  user={user}
-                  storageMeter={storageMeter}
-                  isLoggingOut={isLoggingOut}
-                  onSignOut={onSignOut}
-                  onSelectPanel={handleSelectPanel}
-                />
-              </VStack>
-            </VStack>
-          ) : (
-            <HStack height="100%" width="100%" gap={0} align="stretch">
-              <VStack data-vexel-settings-nav="" gap={0}>
-                <SideNav
-                  header={
-                    <VStack paddingInline={3} paddingBlockStart={4} paddingBlockEnd={2} gap={3}>
-                      <Heading id={titleId} level={3}>
-                        Settings
-                      </Heading>
-                      <TextInput
-                        type="search"
-                        size="sm"
-                        label="Search settings"
-                        isLabelHidden
-                        placeholder="Search settings"
-                        startIcon={SearchIcon}
-                        hasClear
-                        value={searchQuery}
-                        onChange={setSearchQuery}
-                        width="100%"
-                      />
-                    </VStack>
-                  }
-                >
-                  {isSearching ? (
-                    <VStack data-vexel-settings-nav-section="" gap={0.5}>
-                      <SideNavSection title="Results">
-                        {matchedPanels.length === 0 ? (
-                          <VStack paddingInline={3} paddingBlock={2}>
-                            <Text type="supporting" size="xsm">
-                              No matching settings
-                            </Text>
-                          </VStack>
-                        ) : (
-                          matchedPanels.map((panel) => (
+                  </VStack>
+                }
+              >
+                {isSearching ? (
+                  <VStack data-vexel-settings-nav-section="" gap={0.5}>
+                    <SideNavSection title="Results">
+                      {matchedPanels.length === 0 ? (
+                        <VStack paddingInline={3} paddingBlock={2}>
+                          <Text type="supporting" size="xsm">
+                            No matching settings
+                          </Text>
+                        </VStack>
+                      ) : (
+                        matchedPanels.map((panel) => (
+                          <SideNavItem
+                            key={panel.id}
+                            label={panel.label}
+                            icon={panel.icon}
+                            isSelected={panel.id === activePanel.id}
+                            onClick={() => handleSelectPanel(panel.id)}
+                          />
+                        ))
+                      )}
+                    </SideNavSection>
+                  </VStack>
+                ) : (
+                  visibleGroups.map((group) => {
+                    const groupPanels = visiblePanels.filter((p) => p.group === group.id);
+                    return (
+                      <VStack key={group.id} data-vexel-settings-nav-section="" gap={0.5}>
+                        <SideNavSection title={group.title}>
+                          {groupPanels.map((panel) => (
                             <SideNavItem
                               key={panel.id}
                               label={panel.label}
@@ -242,71 +296,52 @@ export function WorkspaceSettingsDialog({
                               isSelected={panel.id === activePanel.id}
                               onClick={() => handleSelectPanel(panel.id)}
                             />
-                          ))
-                        )}
-                      </SideNavSection>
-                    </VStack>
-                  ) : (
-                    visibleGroups.map((group) => {
-                      const groupPanels = visiblePanels.filter((p) => p.group === group.id);
-                      return (
-                        <VStack key={group.id} data-vexel-settings-nav-section="" gap={0.5}>
-                          <SideNavSection title={group.title}>
-                            {groupPanels.map((panel) => (
-                              <SideNavItem
-                                key={panel.id}
-                                label={panel.label}
-                                icon={panel.icon}
-                                isSelected={panel.id === activePanel.id}
-                                onClick={() => handleSelectPanel(panel.id)}
-                              />
-                            ))}
-                          </SideNavSection>
-                        </VStack>
-                      );
-                    })
-                  )}
-                </SideNav>
-              </VStack>
+                          ))}
+                        </SideNavSection>
+                      </VStack>
+                    );
+                  })
+                )}
+              </SideNav>
+            </VStack>
 
-              <VStack data-vexel-settings-pane="" padding={6} gap={5}>
-                <HStack
-                  data-vexel-settings-close-anchor=""
-                  hAlign="end"
-                  vAlign="start"
-                  width="100%"
-                  gap={0}
-                >
-                  <VStack data-vexel-settings-close-backing="" gap={0}>
-                    <IconButton
-                      variant="ghost"
-                      size="sm"
-                      label="Close settings"
-                      tooltip="Close"
-                      icon={<Icon icon={CloseIcon} size="md" />}
-                      onClick={handleClose}
-                    />
-                  </VStack>
-                </HStack>
-
-                <VStack data-vexel-settings-heading-spacer="" gap={1} width="100%">
-                  <Heading level={2}>{activePanel.title}</Heading>
-                  <Text type="supporting" color="secondary">
-                    {activePanel.description}
-                  </Text>
+            <VStack data-vexel-settings-pane="" padding={6} gap={5}>
+              <HStack
+                data-vexel-settings-close-anchor=""
+                hAlign="end"
+                vAlign="start"
+                width="100%"
+                gap={0}
+              >
+                <VStack data-vexel-settings-close-backing="" gap={0}>
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    label="Close settings"
+                    tooltip="Close"
+                    icon={<Icon icon={CloseIcon} size="md" />}
+                    onClick={handleClose}
+                  />
                 </VStack>
+              </HStack>
 
-                <SettingsPanelBody
-                  panelId={activePanel.id}
-                  user={user}
-                  storageMeter={storageMeter}
-                  isLoggingOut={isLoggingOut}
-                  onSignOut={onSignOut}
-                  onSelectPanel={handleSelectPanel}
-                />
+              <VStack data-vexel-settings-heading-spacer="" gap={1} width="100%">
+                <Heading level={2}>{activePanel.title}</Heading>
+                <Text type="supporting" color="secondary">
+                  {activePanel.description}
+                </Text>
               </VStack>
-            </HStack>
-          )}
+
+              <SettingsPanelBody
+                panelId={activePanel.id}
+                user={user}
+                storageMeter={storageMeter}
+                isLoggingOut={isLoggingOut}
+                onSignOut={onSignOut}
+                onSelectPanel={handleSelectPanel}
+              />
+            </VStack>
+          </HStack>
         </VStack>
       )}
     </Dialog>

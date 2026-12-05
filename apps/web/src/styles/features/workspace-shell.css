@@ -2,10 +2,10 @@
    Workspace Shell & Collapsible Sidebar
    ========================================================================== */
 
-/* Bypass AppShell's rigid-body column translate and cloned DOM ghost snapshot on sidebar toggle;
-   animate sidebar width smoothly in CSS so right-aligned toolbar controls stay anchored. */
+/* Bypass AppShell's rigid-body column translate and cloned DOM ghost snapshot on desktop sidebar toggle;
+   animate sidebar width smoothly in CSS so right-aligned toolbar controls stay anchored.
+   Keep --duration-medium intact below 1024px so the mobile slide-over Drawer animates smoothly. */
 [data-vexel-workspace-shell] {
-  --duration-medium: 0ms;
   user-select: none;
   -webkit-user-select: none;
 }
@@ -19,9 +19,20 @@
   position: relative;
 }
 
-[data-vexel-workspace-shell] .astryx-side-nav > *,
-[data-vexel-workspace-shell] [role="main"] > * {
-  --duration-medium: var(--_astryx-pre-tempo-duration-medium, 300ms);
+[data-vexel-mobile-drawer] .astryx-side-nav {
+  width: 100%;
+  height: 100%;
+}
+
+@media (min-width: 1024px) {
+  [data-vexel-workspace-shell] {
+    --duration-medium: 0ms;
+  }
+
+  [data-vexel-workspace-shell] .astryx-side-nav > *,
+  [data-vexel-workspace-shell] [role="main"] > * {
+    --duration-medium: var(--_astryx-pre-tempo-duration-medium, 300ms);
+  }
 }
 
 [data-vexel-workspace-shell] .astryx-side-nav {

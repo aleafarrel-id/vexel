@@ -94,6 +94,7 @@ export interface DriveSidebarProps {
   readonly isDndEnabled?: boolean | undefined;
   readonly canDropOnMyFiles?: boolean | undefined;
   readonly isDrawerMode?: boolean | undefined;
+  readonly onCloseDrawer?: (() => void) | undefined;
 }
 
 export function DriveSidebar({
@@ -109,6 +110,7 @@ export function DriveSidebar({
   isDndEnabled = false,
   canDropOnMyFiles = false,
   isDrawerMode = false,
+  onCloseDrawer,
 }: DriveSidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(readStoredSidebarCollapsed);
   const effectiveCollapsed = isDrawerMode ? false : isCollapsed;
@@ -159,12 +161,32 @@ export function DriveSidebar({
       }
       header={
         <VStack paddingBlock={3}>
-          <SideNavHeading heading={instanceName} icon={<BrandLogo size={26} />} />
+          {isDrawerMode && onCloseDrawer ? (
+            <HStack hAlign="between" vAlign="center" paddingInlineEnd={2} width="100%">
+              <SideNavHeading heading={instanceName} icon={<BrandLogo size={26} />} />
+              <Button
+                variant="ghost"
+                size="sm"
+                label="Close navigation"
+                isIconOnly
+                icon={<Icon icon={CollapseSidebarIcon} size="sm" />}
+                onClick={onCloseDrawer}
+              />
+            </HStack>
+          ) : (
+            <SideNavHeading heading={instanceName} icon={<BrandLogo size={26} />} />
+          )}
         </VStack>
       }
       topContent={
         isDrawerMode ? (
-          <HStack hAlign="start" vAlign="center" paddingInline={4} paddingBlock={1}>
+          <HStack
+            hAlign="start"
+            vAlign="center"
+            paddingInline={4}
+            paddingBlockStart={2}
+            paddingBlockEnd={2}
+          >
             <Text type="label">{accountDisplayName}</Text>
           </HStack>
         ) : effectiveCollapsed ? (

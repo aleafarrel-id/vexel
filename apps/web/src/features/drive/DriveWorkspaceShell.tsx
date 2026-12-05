@@ -1,6 +1,7 @@
 import { AppShell } from "@astryxdesign/core/AppShell";
 import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
 import { Button } from "@astryxdesign/core/Button";
+import { Drawer } from "@astryxdesign/core/Drawer";
 import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -955,6 +956,47 @@ export function DriveWorkspaceShell() {
     onPermanentDelete: () => setDeletingNodes(selection.selectedNodes),
   };
 
+  const maxTrailingBreadcrumbs = isPhoneViewport ? 1 : 2;
+  const shouldCollapseBreadcrumbs = breadcrumbs.length > maxTrailingBreadcrumbs;
+  const collapsedBreadcrumbs = shouldCollapseBreadcrumbs
+    ? breadcrumbs.slice(0, breadcrumbs.length - maxTrailingBreadcrumbs)
+    : [];
+  const trailingBreadcrumbs = shouldCollapseBreadcrumbs
+    ? breadcrumbs.slice(breadcrumbs.length - maxTrailingBreadcrumbs)
+    : breadcrumbs;
+  const collapsedBreadcrumbMenuItems = useMemo<DropdownMenuOption[]>(
+    () =>
+      collapsedBreadcrumbs.map((crumb) => ({
+        label: crumb.name,
+        onClick: () => handleNavigateFolder(crumb.id),
+      })),
+    [collapsedBreadcrumbs, handleNavigateFolder],
+  );
+
+  const sidebarElement = (
+    <DriveSidebar
+      instanceName={instanceName}
+      accountDisplayName={accountDisplayName}
+      isAdmin={currentUser?.role === "ADMIN"}
+      selectedId={selectedId}
+      onSelectDestination={handleSelectDestination}
+      storageMeter={storageMeter}
+      isLoggingOut={isLoggingOut}
+      onOpenSettings={() => {
+        setIsMobileNavOpen(false);
+        setIsSettingsOpen(true);
+      }}
+      onSignOut={() => {
+        setIsMobileNavOpen(false);
+        handleSignOut();
+      }}
+      isDndEnabled={isInternalDndEnabled}
+      canDropOnMyFiles={canDropOnSidebarMyFiles}
+      isDrawerMode={isCompactViewport}
+      onCloseDrawer={isCompactViewport ? () => setIsMobileNavOpen(false) : undefined}
+    />
+  );
+
   return (
     <DndContext
       sensors={dndSensors}
@@ -966,41 +1008,15 @@ export function DriveWorkspaceShell() {
       <AppShell
         data-vexel-workspace-shell=""
         contentPadding={0}
-        mobileNav={{
-          breakpoint: "lg",
-          hasToggle: false,
-          isOpen: isMobileNavOpen,
-          onOpenChange: setIsMobileNavOpen,
-        }}
-        sideNav={
-          <DriveSidebar
-            instanceName={instanceName}
-            accountDisplayName={accountDisplayName}
-            isAdmin={currentUser?.role === "ADMIN"}
-            selectedId={selectedId}
-            onSelectDestination={handleSelectDestination}
-            storageMeter={storageMeter}
-            isLoggingOut={isLoggingOut}
-            onOpenSettings={() => {
-              setIsMobileNavOpen(false);
-              setIsSettingsOpen(true);
-            }}
-            onSignOut={() => {
-              setIsMobileNavOpen(false);
-              handleSignOut();
-            }}
-            isDndEnabled={isInternalDndEnabled}
-            canDropOnMyFiles={canDropOnSidebarMyFiles}
-            isDrawerMode={isCompactViewport}
-          />
-        }
+        mobileNav={false}
+        sideNav={isCompactViewport ? undefined : sidebarElement}
       >
         <VStack height="100%" width="100%" gap={0} onClickCapture={handleWorkspaceClickCapture}>
           <Layout
             height="fill"
             header={
               <LayoutHeader label="Workspace toolbar" padding={isPhoneViewport ? 3 : 4}>
-                <VStack gap={2} width="100%">
+                <VStack gap={isPhoneViewport ? 0 : 2} width="100%">
                   <HStack
                     data-vexel-toolbar-row=""
                     hAlign="between"
@@ -1033,8 +1049,21 @@ export function DriveWorkspaceShell() {
                                 My Files
                               </DroppableBreadcrumbTarget>
                             </BreadcrumbItem>
-                            {breadcrumbs.map((crumb, index) => {
-                              const isLast = index === breadcrumbs.length - 1;
+                            {shouldCollapseBreadcrumbs && (
+                              <BreadcrumbItem>
+                                <DropdownMenu
+                                  renderTrigger={(triggerProps) => (
+                                    <Button {...triggerProps} variant="ghost" size="sm" label="…" />
+                                  )}
+                                  placement="below"
+                                  alignment="start"
+                                  menuWidth={220}
+                                  items={collapsedBreadcrumbMenuItems}
+                                />
+                              </BreadcrumbItem>
+                            )}
+                            {trailingBreadcrumbs.map((crumb, index) => {
+                              const isLast = index === trailingBreadcrumbs.length - 1;
                               return (
                                 <BreadcrumbItem
                                   key={crumb.id}
@@ -1119,39 +1148,55 @@ export function DriveWorkspaceShell() {
                     </HStack>
                   </HStack>
 
-                  {isPhoneViewport && isMobileSearchOpen && selectedId === "my-files" && (
-                    <HStack vAlign="center" gap={2} width="100%">
-                      <VStack ref={searchHostRef} data-vexel-mobile-search-input="" gap={0}>
-                        <TextInput
-                          type="search"
-                          size="md"
-                          label="Search files"
-                          isLabelHidden
-                          placeholder="Search files…"
-                          startIcon={SearchIcon}
-                          hasClear
-                          value={searchInput}
-                          onChange={setSearchInput}
-                          onKeyDown={(e) => {
-                            if (e.key === "Escape") {
-                              setIsMobileSearchOpen(false);
-                            }
-                          }}
+                  {isPhoneViewport && selectedId === "my-files" && (
+                    <VStack
+                      data-vexel-mobile-search-wrap=""
+                      data-open={isMobileSearchOpen ? "true" : "false"}
+                      aria-hidden={!isMobileSearchOpen || undefined}
+                      width="100%"
+                      gap={0}
+                      {...(!isMobileSearchOpen ? { inert: true } : {})}
+                    >
+                      <VStack data-vexel-mobile-search-inner="" width="100%" gap={0}>
+                        <HStack
+                          data-vexel-mobile-search-bar=""
+                          vAlign="center"
+                          gap={2}
                           width="100%"
-                        />
+                        >
+                          <VStack ref={searchHostRef} data-vexel-mobile-search-input="" gap={0}>
+                            <TextInput
+                              type="search"
+                              size="md"
+                              label="Search files"
+                              isLabelHidden
+                              placeholder="Search files…"
+                              startIcon={SearchIcon}
+                              hasClear
+                              value={searchInput}
+                              onChange={setSearchInput}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  setIsMobileSearchOpen(false);
+                                }
+                              }}
+                              width="100%"
+                            />
+                          </VStack>
+                          <IconButton
+                            variant="ghost"
+                            size="md"
+                            label="Close search"
+                            icon={<Icon icon={CloseIcon} size="sm" />}
+                            onClick={() => {
+                              setSearchInput("");
+                              setDebouncedSearch("");
+                              setIsMobileSearchOpen(false);
+                            }}
+                          />
+                        </HStack>
                       </VStack>
-                      <IconButton
-                        variant="ghost"
-                        size="sm"
-                        label="Close search"
-                        icon={<Icon icon={CloseIcon} size="sm" />}
-                        onClick={() => {
-                          setSearchInput("");
-                          setDebouncedSearch("");
-                          setIsMobileSearchOpen(false);
-                        }}
-                      />
-                    </HStack>
+                    </VStack>
                   )}
                 </VStack>
               </LayoutHeader>
@@ -1277,6 +1322,20 @@ export function DriveWorkspaceShell() {
             }
           />
         </VStack>
+        {isCompactViewport && (
+          <Drawer
+            isOpen={isMobileNavOpen}
+            onOpenChange={setIsMobileNavOpen}
+            side="start"
+            width={272}
+            padding={0}
+            label="Workspace navigation"
+          >
+            <VStack data-vexel-mobile-drawer="" height="100%" width="100%" gap={0}>
+              {sidebarElement}
+            </VStack>
+          </Drawer>
+        )}
         {isNodeView && <DriveDetailsOverlay isOpen={isDetailsOpen} {...detailsPaneSharedProps} />}
         <DragOverlay dropAnimation={null}>
           {activeDragNodes.length > 0 ? <DriveDragOverlayPill nodes={activeDragNodes} /> : null}

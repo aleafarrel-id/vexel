@@ -1,3 +1,4 @@
+import { BottomSheet } from "@astryxdesign/core/BottomSheet";
 import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
@@ -8,6 +9,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type NodeDto, type NodeSortField, type SortDirection, formatBytes } from "@vexel/shared";
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
@@ -47,6 +49,7 @@ export function FolderPickerDialog({
   onConfirm,
 }: FolderPickerDialogProps) {
   const isOpen = mode !== null;
+  const isPhone = useMediaQuery("(max-width: 640px)");
   const [latchedMode, setLatchedMode] = useState<FolderPickerMode>("move");
   const [latchedNodes, setLatchedNodes] = useState<readonly NodeDto[]>([]);
   const [browseFolderId, setBrowseFolderId] = useState<string | null>(initialFolderId);
@@ -140,6 +143,22 @@ export function FolderPickerDialog({
   const breadcrumbs = listQuery.data?.pages[0]?.breadcrumbs ?? [];
   const currentFolderName =
     breadcrumbs.length > 0 ? (breadcrumbs[breadcrumbs.length - 1]?.name ?? "My Files") : "My Files";
+  const maxTrailingCrumbs = isPhone ? 1 : 2;
+  const shouldCollapseMiddle = breadcrumbs.length > maxTrailingCrumbs;
+  const collapsedCrumbs = shouldCollapseMiddle
+    ? breadcrumbs.slice(0, breadcrumbs.length - maxTrailingCrumbs)
+    : [];
+  const trailingCrumbs = shouldCollapseMiddle
+    ? breadcrumbs.slice(breadcrumbs.length - maxTrailingCrumbs)
+    : breadcrumbs;
+  const collapsedBreadcrumbItems = useMemo<DropdownMenuOption[]>(
+    () =>
+      collapsedCrumbs.map((crumb) => ({
+        label: crumb.name,
+        onClick: () => handleNavigate(crumb.id),
+      })),
+    [collapsedCrumbs],
+  );
 
   const count = activeNodes.length;
   const actionHeading = activeMode === "copy" ? "Copy to" : "Move to";
@@ -200,6 +219,331 @@ export function FolderPickerDialog({
     setBrowseFolderId(folderId);
   };
 
+  const pickerBody = (
+    <HStack data-vexel-picker-shell={isPhone ? "mobile" : "desktop"} gap={0} width="100%">
+      {/* Left Navigation Rail (OneDrive-style) */}
+      <VStack data-vexel-picker-sidebar="" gap={isPhone ? 2 : 4} padding={isPhone ? 3 : 4}>
+        <VStack data-vexel-truncate-wrap="" gap={1} width="100%">
+          <Heading level={2}>{actionHeading}</Heading>
+          <Text type="supporting" maxLines={1} display="block">
+            {targetSummary}
+          </Text>
+        </VStack>
+
+        <VStack gap={1} width="100%">
+          <Button
+            data-vexel-picker-rail-item=""
+            data-active="true"
+            variant="ghost"
+            size={isPhone ? "sm" : "md"}
+            width="100%"
+            label="My Files"
+            icon={<Icon icon={FolderSolidIcon} color="blue" size="md" />}
+            isDisabled={isPending}
+            onClick={() => handleNavigate(null)}
+          />
+        </VStack>
+      </VStack>
+
+      {/* Right Main Explorer Pane */}
+      <VStack data-vexel-picker-main="" gap={2} padding={isPhone ? 3 : 4}>
+        {/* Row 1: Breadcrumbs with middle-ellipsis overflow menu for deep paths */}
+        <HStack data-vexel-picker-breadcrumbs="" vAlign="center" gap={1} width="100%">
+          <Breadcrumbs separator={<Icon icon={ChevronRightIcon} size="sm" />}>
+            <BreadcrumbItem
+              onClick={browseFolderId !== null ? () => handleNavigate(null) : undefined}
+              isCurrent={browseFolderId === null}
+            >
+              My Files
+            </BreadcrumbItem>
+            {shouldCollapseMiddle && (
+              <BreadcrumbItem>
+                <DropdownMenu
+                  renderTrigger={(triggerProps) => (
+                    <Button
+                      {...triggerProps}
+                      variant="ghost"
+                      size="sm"
+                      label="…"
+                      isDisabled={isPending}
+                    />
+                  )}
+                  placement="below"
+                  alignment="start"
+                  menuWidth={220}
+                  items={collapsedBreadcrumbItems}
+                />
+              </BreadcrumbItem>
+            )}
+            {trailingCrumbs.map((crumb, index) => {
+              const isLast = index === trailingCrumbs.length - 1;
+              return (
+                <BreadcrumbItem
+                  key={crumb.id}
+                  onClick={!isLast ? () => handleNavigate(crumb.id) : undefined}
+                  isCurrent={isLast}
+                >
+                  {crumb.name}
+                </BreadcrumbItem>
+              );
+            })}
+          </Breadcrumbs>
+        </HStack>
+
+        {/* Row 2: Dedicated action bar so long folder paths never collide with controls */}
+        <HStack hAlign="between" vAlign="center" gap={2} width="100%">
+          <Button
+            variant="ghost"
+            size="sm"
+            label="New folder"
+            icon={<Icon icon={FolderPlusIcon} size="sm" />}
+            isDisabled={isPending || isCreatingFolder}
+            onClick={() => setIsCreatingFolder(true)}
+          />
+          <DropdownMenu
+            renderTrigger={(triggerProps) => (
+              <Button
+                {...triggerProps}
+                variant="ghost"
+                size="sm"
+                label={sortBy === "name" ? "Name" : "Modified"}
+                icon={<Icon icon={sortDir === "asc" ? ChevronUpIcon : ChevronDownIcon} size="sm" />}
+                isDisabled={isPending}
+              />
+            )}
+            placement="below"
+            alignment="end"
+            menuWidth={172}
+            items={sortMenuItems}
+          />
+        </HStack>
+
+        {/* Inline New Folder Creator (shrinks table below, never changes modal height) */}
+        {isCreatingFolder && (
+          <FolderPickerNewFolderBar
+            parentId={browseFolderId}
+            onCreated={(created) => {
+              setIsCreatingFolder(false);
+              setBrowseFolderId(created.id);
+            }}
+            onCancel={() => setIsCreatingFolder(false)}
+          />
+        )}
+
+        {/* Virtualized Folder & File List Card */}
+        <Card data-vexel-picker-card="" variant="muted" padding={0} width="100%">
+          <HStack
+            data-vexel-picker-table-header=""
+            hAlign="between"
+            vAlign="center"
+            paddingInline={4}
+            paddingBlock={2}
+            gap={3}
+          >
+            <Button
+              data-vexel-picker-sort-btn=""
+              variant="ghost"
+              size="sm"
+              label="Name"
+              icon={
+                sortBy === "name" ? (
+                  <Icon icon={sortDir === "asc" ? ChevronUpIcon : ChevronDownIcon} size="sm" />
+                ) : undefined
+              }
+              onClick={() => handleToggleSort("name")}
+            />
+            <Button
+              data-vexel-picker-sort-btn=""
+              variant="ghost"
+              size="sm"
+              label="Modified"
+              icon={
+                sortBy === "updatedAt" ? (
+                  <Icon icon={sortDir === "asc" ? ChevronUpIcon : ChevronDownIcon} size="sm" />
+                ) : undefined
+              }
+              onClick={() => handleToggleSort("updatedAt")}
+            />
+          </HStack>
+
+          <VStack
+            ref={setScrollEl}
+            data-vexel-picker-scroll=""
+            gap={0}
+            padding={2}
+            isScrollable
+            width="100%"
+          >
+            {listQuery.isPending ? (
+              <VStack gap={2} padding={2}>
+                <Skeleton width="100%" height={48} />
+                <Skeleton width="100%" height={48} />
+                <Skeleton width="100%" height={48} />
+                <Skeleton width="100%" height={48} />
+              </VStack>
+            ) : visibleItems.length === 0 ? (
+              <VStack height="100%" vAlign="center" hAlign="center" gap={2} padding={6}>
+                <Text type="supporting">This folder is empty</Text>
+                {!isCreatingFolder && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    label="New folder"
+                    icon={<Icon icon={FolderPlusIcon} size="sm" />}
+                    isDisabled={isPending}
+                    onClick={() => setIsCreatingFolder(true)}
+                  />
+                )}
+              </VStack>
+            ) : (
+              <>
+                <VStack
+                  data-vexel-picker-stage=""
+                  width="100%"
+                  height={rowVirtualizer.getTotalSize()}
+                >
+                  {virtualRows.map((virtualRow) => {
+                    const item = visibleItems[virtualRow.index];
+                    if (!item) return null;
+
+                    const rowStyle: CSSProperties = {
+                      transform: `translateY(${virtualRow.start}px)`,
+                      height: `${virtualRow.size}px`,
+                    };
+                    const isFolder = item.type === "FOLDER";
+
+                    if (isFolder) {
+                      return (
+                        <HStack
+                          key={virtualRow.key}
+                          data-vexel-picker-row="folder"
+                          hAlign="between"
+                          vAlign="center"
+                          paddingInline={3}
+                          gap={3}
+                          width="100%"
+                          style={rowStyle}
+                          onClick={() => {
+                            if (!isPending) handleNavigate(item.id);
+                          }}
+                        >
+                          <HStack data-vexel-picker-row-lead="" vAlign="center" gap={3}>
+                            <VStack data-vexel-picker-icon="" hAlign="center" vAlign="center">
+                              <NodePreview node={item} size="sm" />
+                            </VStack>
+                            <VStack data-vexel-truncate-wrap="" gap={0}>
+                              <Text type="label" maxLines={1} display="block">
+                                {item.name}
+                              </Text>
+                            </VStack>
+                          </HStack>
+                          <HStack vAlign="center" gap={2}>
+                            <Text type="supporting" hasTabularNumbers>
+                              {formatNodeDate(item.updatedAt)}
+                            </Text>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              isIconOnly
+                              label={`Open ${item.name}`}
+                              isDisabled={isPending}
+                              icon={<Icon icon={ChevronRightIcon} size="sm" />}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (!isPending) handleNavigate(item.id);
+                              }}
+                            />
+                          </HStack>
+                        </HStack>
+                      );
+                    }
+
+                    return (
+                      <HStack
+                        key={virtualRow.key}
+                        data-vexel-picker-row="file"
+                        hAlign="between"
+                        vAlign="center"
+                        paddingInline={3}
+                        gap={3}
+                        width="100%"
+                        style={rowStyle}
+                      >
+                        <HStack data-vexel-picker-row-lead="" vAlign="center" gap={3}>
+                          <VStack data-vexel-picker-icon="" hAlign="center" vAlign="center">
+                            <NodePreview node={item} size="sm" />
+                          </VStack>
+                          <VStack data-vexel-truncate-wrap="" gap={0}>
+                            <Text type="body" maxLines={1} display="block" color="secondary">
+                              {item.name}
+                            </Text>
+                            <Text type="supporting" hasTabularNumbers>
+                              {formatBytes(item.size)}
+                            </Text>
+                          </VStack>
+                        </HStack>
+                        <Text type="supporting" hasTabularNumbers>
+                          {formatNodeDate(item.updatedAt)}
+                        </Text>
+                      </HStack>
+                    );
+                  })}
+                </VStack>
+
+                {isFetchingNextPage && (
+                  <HStack
+                    data-vexel-load-more-row=""
+                    hAlign="center"
+                    vAlign="center"
+                    paddingBlock={2}
+                  >
+                    <Text type="supporting">Loading more items…</Text>
+                  </HStack>
+                )}
+              </>
+            )}
+          </VStack>
+        </Card>
+
+        {/* Footer: Destination summary + Action buttons */}
+        <HStack data-vexel-picker-footer="" hAlign="between" vAlign="center" gap={3} width="100%">
+          <VStack data-vexel-truncate-wrap="" gap={0}>
+            <Text type="supporting" maxLines={1} display="block">
+              Destination: {currentFolderName}
+            </Text>
+          </VStack>
+
+          <HStack vAlign="center" gap={2}>
+            <Button
+              variant="primary"
+              label={activeMode === "copy" ? "Copy here" : "Move here"}
+              isLoading={isPending}
+              isDisabled={isSameFolderForMove || listQuery.isPending || isCreatingFolder}
+              onClick={() => onConfirm(browseFolderId)}
+            />
+            <Button variant="secondary" label="Cancel" onClick={onClose} isDisabled={isPending} />
+          </HStack>
+        </HStack>
+      </VStack>
+    </HStack>
+  );
+
+  if (isPhone) {
+    return (
+      <BottomSheet
+        isOpen={isOpen}
+        onOpenChange={(open) => {
+          if (!open && !isPending) onClose();
+        }}
+        height="tall"
+        padding={0}
+        label={actionHeading}
+      >
+        {pickerBody}
+      </BottomSheet>
+    );
+  }
+
   return (
     <Dialog
       isOpen={isOpen}
@@ -211,296 +555,7 @@ export function FolderPickerDialog({
       maxHeight="min(600px, 86dvh)"
       padding={0}
     >
-      <HStack data-vexel-picker-shell="" gap={0} width="100%">
-        {/* Left Navigation Rail (OneDrive-style) */}
-        <VStack data-vexel-picker-sidebar="" gap={4} padding={4}>
-          <VStack data-vexel-truncate-wrap="" gap={1} width="100%">
-            <Heading level={2}>{actionHeading}</Heading>
-            <Text type="supporting" maxLines={1} display="block">
-              {targetSummary}
-            </Text>
-          </VStack>
-
-          <VStack gap={1} width="100%">
-            <Button
-              data-vexel-picker-rail-item=""
-              data-active="true"
-              variant="ghost"
-              size="md"
-              width="100%"
-              label="My Files"
-              icon={<Icon icon={FolderSolidIcon} color="blue" size="md" />}
-              isDisabled={isPending}
-              onClick={() => handleNavigate(null)}
-            />
-          </VStack>
-        </VStack>
-
-        {/* Right Main Explorer Pane */}
-        <VStack data-vexel-picker-main="" gap={3} padding={4}>
-          {/* Top Bar: Breadcrumbs + New Folder + Sort */}
-          <HStack hAlign="between" vAlign="center" gap={2} width="100%">
-            <HStack data-vexel-picker-breadcrumbs="" vAlign="center" gap={1}>
-              <Breadcrumbs separator={<Icon icon={ChevronRightIcon} size="sm" />}>
-                <BreadcrumbItem
-                  onClick={browseFolderId !== null ? () => handleNavigate(null) : undefined}
-                  isCurrent={browseFolderId === null}
-                >
-                  My Files
-                </BreadcrumbItem>
-                {breadcrumbs.map((crumb, index) => {
-                  const isLast = index === breadcrumbs.length - 1;
-                  return (
-                    <BreadcrumbItem
-                      key={crumb.id}
-                      onClick={!isLast ? () => handleNavigate(crumb.id) : undefined}
-                      isCurrent={isLast}
-                    >
-                      {crumb.name}
-                    </BreadcrumbItem>
-                  );
-                })}
-              </Breadcrumbs>
-            </HStack>
-
-            <HStack vAlign="center" gap={1}>
-              <Button
-                variant="ghost"
-                size="sm"
-                label="New folder"
-                icon={<Icon icon={FolderPlusIcon} size="sm" />}
-                isDisabled={isPending || isCreatingFolder}
-                onClick={() => setIsCreatingFolder(true)}
-              />
-              <DropdownMenu
-                renderTrigger={(triggerProps) => (
-                  <Button
-                    {...triggerProps}
-                    variant="ghost"
-                    size="sm"
-                    label={sortBy === "name" ? "Name" : "Modified"}
-                    icon={
-                      <Icon icon={sortDir === "asc" ? ChevronUpIcon : ChevronDownIcon} size="sm" />
-                    }
-                    isDisabled={isPending}
-                  />
-                )}
-                placement="below"
-                alignment="end"
-                menuWidth={172}
-                items={sortMenuItems}
-              />
-            </HStack>
-          </HStack>
-
-          {/* Inline New Folder Creator (shrinks table below, never changes modal height) */}
-          {isCreatingFolder && (
-            <FolderPickerNewFolderBar
-              parentId={browseFolderId}
-              onCreated={(created) => {
-                setIsCreatingFolder(false);
-                setBrowseFolderId(created.id);
-              }}
-              onCancel={() => setIsCreatingFolder(false)}
-            />
-          )}
-
-          {/* Virtualized Folder & File List Card */}
-          <Card data-vexel-picker-card="" variant="muted" padding={0} width="100%">
-            <HStack
-              data-vexel-picker-table-header=""
-              hAlign="between"
-              vAlign="center"
-              paddingInline={4}
-              paddingBlock={2}
-              gap={3}
-            >
-              <Button
-                data-vexel-picker-sort-btn=""
-                variant="ghost"
-                size="sm"
-                label="Name"
-                icon={
-                  sortBy === "name" ? (
-                    <Icon icon={sortDir === "asc" ? ChevronUpIcon : ChevronDownIcon} size="sm" />
-                  ) : undefined
-                }
-                onClick={() => handleToggleSort("name")}
-              />
-              <Button
-                data-vexel-picker-sort-btn=""
-                variant="ghost"
-                size="sm"
-                label="Modified"
-                icon={
-                  sortBy === "updatedAt" ? (
-                    <Icon icon={sortDir === "asc" ? ChevronUpIcon : ChevronDownIcon} size="sm" />
-                  ) : undefined
-                }
-                onClick={() => handleToggleSort("updatedAt")}
-              />
-            </HStack>
-
-            <VStack
-              ref={setScrollEl}
-              data-vexel-picker-scroll=""
-              gap={0}
-              padding={2}
-              isScrollable
-              width="100%"
-            >
-              {listQuery.isPending ? (
-                <VStack gap={2} padding={2}>
-                  <Skeleton width="100%" height={48} />
-                  <Skeleton width="100%" height={48} />
-                  <Skeleton width="100%" height={48} />
-                  <Skeleton width="100%" height={48} />
-                </VStack>
-              ) : visibleItems.length === 0 ? (
-                <VStack height="100%" vAlign="center" hAlign="center" gap={2} padding={6}>
-                  <Text type="supporting">This folder is empty</Text>
-                  {!isCreatingFolder && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      label="New folder"
-                      icon={<Icon icon={FolderPlusIcon} size="sm" />}
-                      isDisabled={isPending}
-                      onClick={() => setIsCreatingFolder(true)}
-                    />
-                  )}
-                </VStack>
-              ) : (
-                <>
-                  <VStack
-                    data-vexel-picker-stage=""
-                    width="100%"
-                    height={rowVirtualizer.getTotalSize()}
-                  >
-                    {virtualRows.map((virtualRow) => {
-                      const item = visibleItems[virtualRow.index];
-                      if (!item) return null;
-
-                      const rowStyle: CSSProperties = {
-                        transform: `translateY(${virtualRow.start}px)`,
-                        height: `${virtualRow.size}px`,
-                      };
-                      const isFolder = item.type === "FOLDER";
-
-                      if (isFolder) {
-                        return (
-                          <HStack
-                            key={virtualRow.key}
-                            data-vexel-picker-row="folder"
-                            hAlign="between"
-                            vAlign="center"
-                            paddingInline={3}
-                            gap={3}
-                            width="100%"
-                            style={rowStyle}
-                            onClick={() => {
-                              if (!isPending) handleNavigate(item.id);
-                            }}
-                          >
-                            <HStack data-vexel-picker-row-lead="" vAlign="center" gap={3}>
-                              <VStack data-vexel-picker-icon="" hAlign="center" vAlign="center">
-                                <NodePreview node={item} size="sm" />
-                              </VStack>
-                              <VStack data-vexel-truncate-wrap="" gap={0}>
-                                <Text type="label" maxLines={1} display="block">
-                                  {item.name}
-                                </Text>
-                              </VStack>
-                            </HStack>
-                            <HStack vAlign="center" gap={2}>
-                              <Text type="supporting" hasTabularNumbers>
-                                {formatNodeDate(item.updatedAt)}
-                              </Text>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                isIconOnly
-                                label={`Open ${item.name}`}
-                                isDisabled={isPending}
-                                icon={<Icon icon={ChevronRightIcon} size="sm" />}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  if (!isPending) handleNavigate(item.id);
-                                }}
-                              />
-                            </HStack>
-                          </HStack>
-                        );
-                      }
-
-                      return (
-                        <HStack
-                          key={virtualRow.key}
-                          data-vexel-picker-row="file"
-                          hAlign="between"
-                          vAlign="center"
-                          paddingInline={3}
-                          gap={3}
-                          width="100%"
-                          style={rowStyle}
-                        >
-                          <HStack data-vexel-picker-row-lead="" vAlign="center" gap={3}>
-                            <VStack data-vexel-picker-icon="" hAlign="center" vAlign="center">
-                              <NodePreview node={item} size="sm" />
-                            </VStack>
-                            <VStack data-vexel-truncate-wrap="" gap={0}>
-                              <Text type="body" maxLines={1} display="block" color="secondary">
-                                {item.name}
-                              </Text>
-                              <Text type="supporting" hasTabularNumbers>
-                                {formatBytes(item.size)}
-                              </Text>
-                            </VStack>
-                          </HStack>
-                          <Text type="supporting" hasTabularNumbers>
-                            {formatNodeDate(item.updatedAt)}
-                          </Text>
-                        </HStack>
-                      );
-                    })}
-                  </VStack>
-
-                  {isFetchingNextPage && (
-                    <HStack
-                      data-vexel-load-more-row=""
-                      hAlign="center"
-                      vAlign="center"
-                      paddingBlock={2}
-                    >
-                      <Text type="supporting">Loading more items…</Text>
-                    </HStack>
-                  )}
-                </>
-              )}
-            </VStack>
-          </Card>
-
-          {/* Footer: Destination summary + Action buttons */}
-          <HStack data-vexel-picker-footer="" hAlign="between" vAlign="center" gap={3} width="100%">
-            <VStack data-vexel-truncate-wrap="" gap={0}>
-              <Text type="supporting" maxLines={1} display="block">
-                Destination: {currentFolderName}
-              </Text>
-            </VStack>
-
-            <HStack vAlign="center" gap={2}>
-              <Button
-                variant="primary"
-                label={activeMode === "copy" ? "Copy here" : "Move here"}
-                isLoading={isPending}
-                isDisabled={isSameFolderForMove || listQuery.isPending || isCreatingFolder}
-                onClick={() => onConfirm(browseFolderId)}
-              />
-              <Button variant="secondary" label="Cancel" onClick={onClose} isDisabled={isPending} />
-            </HStack>
-          </HStack>
-        </VStack>
-      </HStack>
+      {pickerBody}
     </Dialog>
   );
 }

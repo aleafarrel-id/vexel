@@ -25,7 +25,7 @@ export function SettingsCard({
   return (
     <VStack gap={1.5} width="100%">
       {(title != null || action != null) && (
-        <HStack hAlign="between" vAlign="center" gap={2} width="100%">
+        <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap" width="100%">
           {title != null ? (
             <Text type="supporting" weight="semibold" color="secondary">
               {title}
@@ -80,7 +80,7 @@ export function SettingsRow({
           <VStack paddingBlockStart={0.5}>
             <Icon icon={icon} size="sm" color="secondary" />
           </VStack>
-          <VStack gap={0.5} width="100%">
+          <VStack data-vexel-settings-row-copy="" gap={0.5} width="100%">
             {titleAccessory == null ? (
               <Text type="label">{title}</Text>
             ) : (

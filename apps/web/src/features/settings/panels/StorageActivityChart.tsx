@@ -124,14 +124,14 @@ export function StorageActivityChart({ activity }: StorageActivityChartProps) {
       }
     >
       <VStack padding={4} gap={3} width="100%">
-        <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap" width="100%">
+        <VStack data-vexel-chart-summary="" gap={0.5} width="100%">
           <Text type="label" hasTabularNumbers>
             {primarySummaryLabel}
           </Text>
           <Text type="supporting" size="xsm" color="secondary" hasTabularNumbers>
             {secondarySummaryLabel}
           </Text>
-        </HStack>
+        </VStack>
 
         <VStack data-vexel-activity-chart="" width="100%" gap={0}>
           <svg

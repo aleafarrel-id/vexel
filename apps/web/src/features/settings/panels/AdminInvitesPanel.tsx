@@ -198,7 +198,7 @@ export function AdminInvitesPanel({ onOpenWorkspaceSettings }: AdminInvitesPanel
       {latestInviteUrl && (
         <Card variant="muted" padding={4} width="100%">
           <VStack gap={2} width="100%">
-            <HStack vAlign="center" gap={2}>
+            <HStack vAlign="center" gap={2} wrap="wrap">
               <Token label="New invite" size="sm" color="green" />
               <Text type="supporting" size="xsm">
                 Copy and share this link now - for security, the full link is shown only once.

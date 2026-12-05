@@ -63,20 +63,22 @@ export function ProfilePanel({ user, storageMeter }: ProfilePanelProps) {
           description="Shown in the workspace sidebar and shared item ownership."
           icon={UserIcon}
           control={
-            <HStack vAlign="center" gap={2}>
-              <TextInput
-                label="Display name"
-                isLabelHidden
-                size="sm"
-                width={SETTINGS_CONTROL_WIDTH}
-                value={name}
-                isDisabled={isPending}
-                onChange={(val) => {
-                  setName(val);
-                  if (errorMessage) setErrorMessage(null);
-                }}
-                onEnter={handleSaveName}
-              />
+            <HStack vAlign="center" gap={2} width="100%">
+              <VStack data-vexel-settings-flex-input="" gap={0}>
+                <TextInput
+                  label="Display name"
+                  isLabelHidden
+                  size="sm"
+                  width={SETTINGS_CONTROL_WIDTH}
+                  value={name}
+                  isDisabled={isPending}
+                  onChange={(val) => {
+                    setName(val);
+                    if (errorMessage) setErrorMessage(null);
+                  }}
+                  onEnter={handleSaveName}
+                />
+              </VStack>
               {isDirty && (
                 <Button
                   variant="primary"
