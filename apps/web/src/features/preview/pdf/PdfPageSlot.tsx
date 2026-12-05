@@ -131,6 +131,7 @@ export function PdfPageSlot({
     <VStack
       ref={slotRef}
       data-vexel-pdf-slot={variant}
+      data-rendered={renderedSize ? "true" : undefined}
       data-page-number={pageNumber}
       gap={0}
       width={width}

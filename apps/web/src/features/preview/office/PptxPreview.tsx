@@ -6,6 +6,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { PptxPresentation, PptxScrollViewer } from "@silurus/ooxml/pptx";
 import type { NodeDto } from "@vexel/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -47,6 +48,7 @@ const THUMB_TARGET_WIDTH = 96;
  */
 export function PptxPreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
+  const isCompactToolbar = useMediaQuery("(max-width: 639px)");
   const contentUrl = mediaSource.getContentUrl(node.id, { proxy: true });
   const [presentation, setPresentation] = useState<PptxPresentation | null>(null);
   const [numSlides, setNumSlides] = useState(0);
@@ -67,6 +69,8 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
   const [viewportHostEl, setViewportHostEl] = useState<HTMLElement | null>(null);
   const [sidebarEl, setSidebarEl] = useState<HTMLElement | null>(null);
   const viewerRef = useRef<Omit<PptxScrollViewer, "load"> | null>(null);
+  const programmaticScrollUntilRef = useRef(0);
+  const skipThumbSyncRef = useRef(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -153,10 +157,11 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
       zoomMax: MAX_ZOOM_PERCENT / 100,
       refitOnResize: true,
       onVisibleSlideChange: (topIndex, total) => {
+        if (total > 0) setNumSlides(total);
+        if (performance.now() < programmaticScrollUntilRef.current) return;
         const nextSlide = Math.min(Math.max(1, topIndex + 1), Math.max(1, total));
         setCurrentSlide(nextSlide);
         setSlideInput(String(nextSlide));
-        if (total > 0) setNumSlides(total);
       },
       onScaleChange: (scale) => {
         const pct = clampOfficeZoom(scale * 100, MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
@@ -192,6 +197,10 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
 
   useEffect(() => {
     if (!showThumbnails || !sidebarEl) return;
+    if (skipThumbSyncRef.current) {
+      skipThumbSyncRef.current = false;
+      return;
+    }
     const activeThumb = sidebarEl.querySelector<HTMLElement>(
       `[data-vexel-pdf-thumb-btn="${currentSlide}"]`,
     );
@@ -214,11 +223,15 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
   }, []);
 
   const scrollToSlide = useCallback(
-    (targetSlide: number) => {
+    (targetSlide: number, options?: { readonly fromThumb?: boolean }) => {
       const clamped = Math.min(Math.max(1, targetSlide), Math.max(1, numSlides));
+      programmaticScrollUntilRef.current = performance.now() + 300;
+      if (options?.fromThumb) {
+        skipThumbSyncRef.current = true;
+      }
       setCurrentSlide(clamped);
       setSlideInput(String(clamped));
-      viewerRef.current?.scrollToSlide(clamped - 1, { behavior: "smooth" });
+      viewerRef.current?.scrollToSlide(clamped - 1, { behavior: "auto" });
     },
     [numSlides],
   );
@@ -338,10 +351,10 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
         vAlign="center"
         paddingInline={3}
         paddingBlock={2}
-        gap={3}
-        wrap="wrap"
+        gap={isCompactToolbar ? 2 : 3}
+        wrap="nowrap"
       >
-        <HStack vAlign="center" gap={2}>
+        <HStack vAlign="center" gap={isCompactToolbar ? 1 : 2} wrap="nowrap">
           <Button
             variant="ghost"
             size="sm"
@@ -354,7 +367,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
             onClick={() => setShowThumbnails((v) => !v)}
           />
 
-          <HStack vAlign="center" gap={1}>
+          <HStack vAlign="center" gap={1} wrap="nowrap">
             <Button
               variant="ghost"
               size="sm"
@@ -365,7 +378,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
               icon={<Icon icon={ChevronLeftIcon} size="sm" />}
               onClick={() => scrollToSlide(currentSlide - 1)}
             />
-            <Text type="supporting">Slide</Text>
+            {!isCompactToolbar && <Text type="supporting">Slide</Text>}
             <VStack data-vexel-pdf-page-input="" gap={0}>
               <TextInput
                 label="Slide number"
@@ -375,7 +388,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
                 value={slideInput}
                 onChange={setSlideInput}
                 onEnter={handleCommitSlideInput}
-                width={52}
+                width={isCompactToolbar ? 44 : 52}
               />
             </VStack>
             <Text type="supporting" hasTabularNumbers>
@@ -394,56 +407,77 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
           </HStack>
         </HStack>
 
-        <HStack vAlign="center" gap={1}>
-          <Button
-            variant="ghost"
-            size="sm"
-            isIconOnly
-            label="Zoom out"
-            tooltip="Zoom out"
-            isDisabled={zoomPercent <= MIN_ZOOM_PERCENT}
-            icon={<Icon icon={ZoomOutIcon} size="sm" />}
-            onClick={() => applyZoomPercent(zoomPercent - ZOOM_STEP_PERCENT)}
-          />
-          <VStack data-vexel-pdf-zoom-input="" gap={0}>
-            <TextInput
-              label="Zoom percentage"
-              isLabelHidden
-              size="sm"
-              inputMode="numeric"
-              value={zoomInput}
-              onChange={setZoomInput}
-              onEnter={handleCommitZoomInput}
-              width={68}
+        <HStack vAlign="center" gap={isCompactToolbar ? 0.5 : 1} wrap="nowrap">
+          {isCompactToolbar ? (
+            <DropdownMenu
+              renderTrigger={(triggerProps) => (
+                <Button
+                  {...triggerProps}
+                  variant="ghost"
+                  size="sm"
+                  label={`${zoomPercent}%`}
+                  tooltip="Zoom presets"
+                  icon={<Icon icon={ChevronDownIcon} size="sm" />}
+                />
+              )}
+              placement="below"
+              alignment="end"
+              menuWidth={124}
+              items={zoomPresetItems}
             />
-          </VStack>
-          <DropdownMenu
-            renderTrigger={(triggerProps) => (
+          ) : (
+            <>
               <Button
-                {...triggerProps}
                 variant="ghost"
                 size="sm"
                 isIconOnly
-                label="Zoom presets"
-                tooltip="Zoom presets"
-                icon={<Icon icon={ChevronDownIcon} size="sm" />}
+                label="Zoom out"
+                tooltip="Zoom out"
+                isDisabled={zoomPercent <= MIN_ZOOM_PERCENT}
+                icon={<Icon icon={ZoomOutIcon} size="sm" />}
+                onClick={() => applyZoomPercent(zoomPercent - ZOOM_STEP_PERCENT)}
               />
-            )}
-            placement="below"
-            alignment="end"
-            menuWidth={124}
-            items={zoomPresetItems}
-          />
-          <Button
-            variant="ghost"
-            size="sm"
-            isIconOnly
-            label="Zoom in"
-            tooltip="Zoom in"
-            isDisabled={zoomPercent >= MAX_ZOOM_PERCENT}
-            icon={<Icon icon={ZoomInIcon} size="sm" />}
-            onClick={() => applyZoomPercent(zoomPercent + ZOOM_STEP_PERCENT)}
-          />
+              <VStack data-vexel-pdf-zoom-input="" gap={0}>
+                <TextInput
+                  label="Zoom percentage"
+                  isLabelHidden
+                  size="sm"
+                  inputMode="numeric"
+                  value={zoomInput}
+                  onChange={setZoomInput}
+                  onEnter={handleCommitZoomInput}
+                  width={68}
+                />
+              </VStack>
+              <DropdownMenu
+                renderTrigger={(triggerProps) => (
+                  <Button
+                    {...triggerProps}
+                    variant="ghost"
+                    size="sm"
+                    isIconOnly
+                    label="Zoom presets"
+                    tooltip="Zoom presets"
+                    icon={<Icon icon={ChevronDownIcon} size="sm" />}
+                  />
+                )}
+                placement="below"
+                alignment="end"
+                menuWidth={124}
+                items={zoomPresetItems}
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                isIconOnly
+                label="Zoom in"
+                tooltip="Zoom in"
+                isDisabled={zoomPercent >= MAX_ZOOM_PERCENT}
+                icon={<Icon icon={ZoomInIcon} size="sm" />}
+                onClick={() => applyZoomPercent(zoomPercent + ZOOM_STEP_PERCENT)}
+              />
+            </>
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -493,7 +527,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
                   label={`Go to slide ${slideNum}`}
                   data-vexel-pdf-thumb-trigger=""
                   data-active={isActive ? "true" : undefined}
-                  onClick={() => scrollToSlide(slideNum)}
+                  onClick={() => scrollToSlide(slideNum, { fromThumb: true })}
                 >
                   <OfficeThumbSlot
                     index={index}

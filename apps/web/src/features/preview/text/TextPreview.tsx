@@ -5,20 +5,35 @@ import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { type NodeDto, formatBytes } from "@vexel/shared";
-import { useEffect, useState } from "react";
-import { DownloadIcon, ErrorCircleIcon } from "../../../lib/icons";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import { DetailsPaneIcon, DownloadIcon, ErrorCircleIcon } from "../../../lib/icons";
 import { useNodeMediaSource } from "../../../lib/media-source";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
+import { isMarkdownFile } from "./markdown-safety";
+import { highlightCode, resolvePrismLanguage } from "./prism-highlighter";
+
+const MarkdownRenderedPane = lazy(() => import("./MarkdownRenderedPane"));
 
 const MAX_TEXT_PREVIEW_BYTES = 1024 * 1024; // 1 MiB cap for responsive rendering
 
-async function fetchBoundedText(contentUrl: string, signal: AbortSignal): Promise<string> {
+async function fetchBoundedText(
+  contentUrl: string,
+  fileSize: number,
+  signal: AbortSignal,
+): Promise<string> {
+  if (fileSize === 0) {
+    return "";
+  }
   // Always stream same-origin via ?proxy=1 so JS fetch() never triggers R2/S3 CORS errors
   // when credentials: "include" follows a 302 redirect.
   const res = await fetch(contentUrl, {
     credentials: "include",
-    headers: { Range: `bytes=0-${MAX_TEXT_PREVIEW_BYTES - 1}` },
+    headers:
+      fileSize > MAX_TEXT_PREVIEW_BYTES
+        ? { Range: `bytes=0-${MAX_TEXT_PREVIEW_BYTES - 1}` }
+        : undefined,
     signal,
   });
   if (!res.ok) {
@@ -33,19 +48,33 @@ async function fetchBoundedText(contentUrl: string, signal: AbortSignal): Promis
  */
 export function TextPreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
+  const isCompact = useMediaQuery("(max-width: 639px)");
   const [content, setContent] = useState<string>("");
+  const [highlightedHtml, setHighlightedHtml] = useState<string | null>(null);
+  const [showMarkdownPreview, setShowMarkdownPreview] = useState(false);
+  const [hasOpenedMarkdownPreview, setHasOpenedMarkdownPreview] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const isTruncated = node.size > MAX_TEXT_PREVIEW_BYTES;
   const contentUrl = mediaSource.getContentUrl(node.id, { proxy: true });
+  const isMarkdown = useMemo(
+    () => isMarkdownFile(node.name, node.mimeType),
+    [node.mimeType, node.name],
+  );
+  const prismLanguage = useMemo(
+    () => resolvePrismLanguage(node.name, node.mimeType),
+    [node.mimeType, node.name],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
     setIsLoading(true);
     setErrorMessage(null);
+    setShowMarkdownPreview(false);
+    setHasOpenedMarkdownPreview(false);
 
-    void fetchBoundedText(contentUrl, controller.signal)
+    void fetchBoundedText(contentUrl, node.size, controller.signal)
       .then((text) => {
         if (controller.signal.aborted) return;
         setContent(text);
@@ -58,7 +87,29 @@ export function TextPreview({ node }: { readonly node: NodeDto }) {
       });
 
     return () => controller.abort();
-  }, [contentUrl]);
+  }, [contentUrl, node.size]);
+
+  useEffect(() => {
+    setHighlightedHtml(null);
+    if (isLoading || errorMessage || !prismLanguage || content.length === 0) {
+      return;
+    }
+    let cancelled = false;
+    void highlightCode(content, prismLanguage)
+      .then((html) => {
+        if (!cancelled) {
+          setHighlightedHtml(html);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setHighlightedHtml(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [content, errorMessage, isLoading, prismLanguage]);
 
   if (isLoading) {
     return <PreviewLoadingBar label="Loading file…" placement="center" />;
@@ -89,28 +140,83 @@ export function TextPreview({ node }: { readonly node: NodeDto }) {
   }
 
   return (
-    <VStack data-vexel-text-preview-wrap="" height="100%" width="100%" padding={6} gap={3}>
-      {isTruncated && (
-        <HStack hAlign="between" vAlign="center" gap={2}>
-          <Text type="supporting" hasTabularNumbers>
-            Showing the first {formatBytes(MAX_TEXT_PREVIEW_BYTES)} of {formatBytes(node.size)}.
-          </Text>
-          {mediaSource.allowDownload && (
-            <Button
-              variant="secondary"
-              size="sm"
-              label="Download full file"
-              icon={<Icon icon={DownloadIcon} size="sm" />}
-              href={mediaSource.getDownloadUrl(node.id)}
-            />
+    <VStack
+      data-vexel-text-preview-wrap=""
+      height="100%"
+      width="100%"
+      padding={isCompact ? 3 : 6}
+      gap={3}
+    >
+      {(isTruncated || isMarkdown) && (
+        <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
+          {isTruncated ? (
+            <Text type="supporting" hasTabularNumbers>
+              Showing the first {formatBytes(MAX_TEXT_PREVIEW_BYTES)} of {formatBytes(node.size)}.
+            </Text>
+          ) : (
+            <Text type="supporting" size="xsm">
+              Markdown source
+            </Text>
           )}
+          <HStack vAlign="center" gap={2}>
+            {isTruncated && mediaSource.allowDownload && (
+              <Button
+                variant="secondary"
+                size="sm"
+                label="Download full file"
+                icon={<Icon icon={DownloadIcon} size="sm" />}
+                href={mediaSource.getDownloadUrl(node.id)}
+              />
+            )}
+            {isMarkdown && (
+              <Button
+                variant={showMarkdownPreview ? "secondary" : "ghost"}
+                size="sm"
+                label={showMarkdownPreview ? "Hide preview" : "Preview"}
+                icon={<Icon icon={DetailsPaneIcon} size="sm" />}
+                onClick={() => {
+                  setHasOpenedMarkdownPreview(true);
+                  setShowMarkdownPreview((v) => !v);
+                }}
+              />
+            )}
+          </HStack>
         </HStack>
       )}
-      <Card data-vexel-text-preview-card="" variant="default" padding={0} width="100%">
-        <pre data-vexel-text-preview-pre="">
-          <code>{content}</code>
-        </pre>
-      </Card>
+      <HStack data-vexel-text-split="" width="100%" gap={0}>
+        <Card data-vexel-text-preview-card="" variant="default" padding={0} width="100%">
+          <pre data-vexel-text-preview-pre="">
+            {highlightedHtml && prismLanguage ? (
+              <code
+                className={`language-${prismLanguage}`}
+                // biome-ignore lint/security/noDangerouslySetInnerHtml: Prism.highlight escapes all source HTML before wrapping tokens.
+                dangerouslySetInnerHTML={{ __html: highlightedHtml }}
+              />
+            ) : (
+              <code>{content}</code>
+            )}
+          </pre>
+        </Card>
+        {isMarkdown && (
+          <VStack
+            data-vexel-md-panel=""
+            data-open={showMarkdownPreview ? "true" : "false"}
+            aria-hidden={!showMarkdownPreview}
+            gap={0}
+          >
+            {hasOpenedMarkdownPreview && (
+              <Suspense
+                fallback={<PreviewLoadingBar label="Loading preview…" placement="center" />}
+              >
+                <MarkdownRenderedPane
+                  content={content}
+                  onClose={() => setShowMarkdownPreview(false)}
+                />
+              </Suspense>
+            )}
+          </VStack>
+        )}
+      </HStack>
     </VStack>
   );
 }

@@ -6,6 +6,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { XlsxSheetViewer, XlsxWorkbook } from "@silurus/ooxml/xlsx";
 import type { NodeDto } from "@vexel/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -211,6 +212,8 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
     return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
   }, []);
 
+  const isCompactToolbar = useMediaQuery("(max-width: 639px)");
+
   const applyZoomPercent = useCallback((next: number) => {
     const clamped = clampOfficeZoom(next, MIN_ZOOM_PERCENT, MAX_ZOOM_PERCENT);
     setZoomPercent(clamped);
@@ -299,70 +302,91 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
         vAlign="center"
         paddingInline={3}
         paddingBlock={2}
-        gap={3}
-        wrap="wrap"
+        gap={isCompactToolbar ? 2 : 3}
+        wrap="nowrap"
       >
-        <HStack vAlign="center" gap={2}>
+        <HStack data-vexel-xlsx-sheet-title="" vAlign="center" gap={2} wrap="nowrap">
           <Text type="label" size="sm" maxLines={1}>
             {activeSheetName}
           </Text>
-          {visibleSheets.length > 1 && (
+          {!isCompactToolbar && visibleSheets.length > 1 && (
             <Text type="supporting" size="xsm" hasTabularNumbers>
               {visibleSheets.length} sheets
             </Text>
           )}
         </HStack>
 
-        <HStack vAlign="center" gap={1}>
-          <Button
-            variant="ghost"
-            size="sm"
-            isIconOnly
-            label="Zoom out"
-            tooltip="Zoom out"
-            isDisabled={zoomPercent <= MIN_ZOOM_PERCENT}
-            icon={<Icon icon={ZoomOutIcon} size="sm" />}
-            onClick={() => applyZoomPercent(zoomPercent - ZOOM_STEP_PERCENT)}
-          />
-          <VStack data-vexel-pdf-zoom-input="" gap={0}>
-            <TextInput
-              label="Zoom percentage"
-              isLabelHidden
-              size="sm"
-              inputMode="numeric"
-              value={zoomInput}
-              onChange={setZoomInput}
-              onEnter={handleCommitZoomInput}
-              width={68}
+        <HStack vAlign="center" gap={isCompactToolbar ? 0.5 : 1} wrap="nowrap">
+          {isCompactToolbar ? (
+            <DropdownMenu
+              renderTrigger={(triggerProps) => (
+                <Button
+                  {...triggerProps}
+                  variant="ghost"
+                  size="sm"
+                  label={`${zoomPercent}%`}
+                  tooltip="Zoom presets"
+                  icon={<Icon icon={ChevronDownIcon} size="sm" />}
+                />
+              )}
+              placement="below"
+              alignment="end"
+              menuWidth={124}
+              items={zoomPresetItems}
             />
-          </VStack>
-          <DropdownMenu
-            renderTrigger={(triggerProps) => (
+          ) : (
+            <>
               <Button
-                {...triggerProps}
                 variant="ghost"
                 size="sm"
                 isIconOnly
-                label="Zoom presets"
-                tooltip="Zoom presets"
-                icon={<Icon icon={ChevronDownIcon} size="sm" />}
+                label="Zoom out"
+                tooltip="Zoom out"
+                isDisabled={zoomPercent <= MIN_ZOOM_PERCENT}
+                icon={<Icon icon={ZoomOutIcon} size="sm" />}
+                onClick={() => applyZoomPercent(zoomPercent - ZOOM_STEP_PERCENT)}
               />
-            )}
-            placement="below"
-            alignment="end"
-            menuWidth={124}
-            items={zoomPresetItems}
-          />
-          <Button
-            variant="ghost"
-            size="sm"
-            isIconOnly
-            label="Zoom in"
-            tooltip="Zoom in"
-            isDisabled={zoomPercent >= MAX_ZOOM_PERCENT}
-            icon={<Icon icon={ZoomInIcon} size="sm" />}
-            onClick={() => applyZoomPercent(zoomPercent + ZOOM_STEP_PERCENT)}
-          />
+              <VStack data-vexel-pdf-zoom-input="" gap={0}>
+                <TextInput
+                  label="Zoom percentage"
+                  isLabelHidden
+                  size="sm"
+                  inputMode="numeric"
+                  value={zoomInput}
+                  onChange={setZoomInput}
+                  onEnter={handleCommitZoomInput}
+                  width={68}
+                />
+              </VStack>
+              <DropdownMenu
+                renderTrigger={(triggerProps) => (
+                  <Button
+                    {...triggerProps}
+                    variant="ghost"
+                    size="sm"
+                    isIconOnly
+                    label="Zoom presets"
+                    tooltip="Zoom presets"
+                    icon={<Icon icon={ChevronDownIcon} size="sm" />}
+                  />
+                )}
+                placement="below"
+                alignment="end"
+                menuWidth={124}
+                items={zoomPresetItems}
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                isIconOnly
+                label="Zoom in"
+                tooltip="Zoom in"
+                isDisabled={zoomPercent >= MAX_ZOOM_PERCENT}
+                icon={<Icon icon={ZoomInIcon} size="sm" />}
+                onClick={() => applyZoomPercent(zoomPercent + ZOOM_STEP_PERCENT)}
+              />
+            </>
+          )}
           <Button
             variant="ghost"
             size="sm"

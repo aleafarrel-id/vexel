@@ -5,6 +5,7 @@ import { Dialog } from "@astryxdesign/core/Dialog";
 import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { type NodeDto, formatBytes } from "@vexel/shared";
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { FileTypeIcon } from "../../components/FileTypeIcon";
@@ -53,6 +54,7 @@ export function FilePreviewModal({
   onClose,
 }: FilePreviewModalProps) {
   const mediaSource = useNodeMediaSource();
+  const isCompactHeader = useMediaQuery("(max-width: 639px)");
   const [latchedNode, setLatchedNode] = useState<NodeDto | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
 
@@ -132,11 +134,12 @@ export function FilePreviewModal({
             data-vexel-preview-header=""
             hAlign="between"
             vAlign="center"
-            paddingInline={4}
+            wrap="nowrap"
+            paddingInline={isCompactHeader ? 3 : 4}
             paddingBlock={3}
-            gap={3}
+            gap={isCompactHeader ? 2 : 3}
           >
-            <HStack vAlign="center" gap={2} data-vexel-preview-title="">
+            <HStack vAlign="center" gap={2} wrap="nowrap" data-vexel-preview-title="">
               <FileTypeIcon fileName={activeNode.name} mimeType={activeNode.mimeType} size="sm" />
               <VStack gap={0} data-vexel-preview-meta="">
                 <Text type="label" maxLines={1}>
@@ -148,9 +151,14 @@ export function FilePreviewModal({
               </VStack>
             </HStack>
 
-            <HStack vAlign="center" gap={1.5}>
+            <HStack
+              data-vexel-preview-actions=""
+              vAlign="center"
+              gap={isCompactHeader ? 1 : 1.5}
+              wrap="nowrap"
+            >
               {siblingFiles.length > 1 && (
-                <HStack vAlign="center" gap={0.5}>
+                <HStack data-vexel-preview-pager="" vAlign="center" gap={0.5} wrap="nowrap">
                   <Button
                     variant="ghost"
                     size="sm"
@@ -163,7 +171,12 @@ export function FilePreviewModal({
                       if (prevFile) onSelectNode(prevFile);
                     }}
                   />
-                  <Text type="supporting" hasTabularNumbers>
+                  <Text
+                    data-vexel-preview-counter=""
+                    type="supporting"
+                    size={isCompactHeader ? "xsm" : "sm"}
+                    hasTabularNumbers
+                  >
                     {currentIndex + 1} / {siblingFiles.length}
                   </Text>
                   <Button
@@ -185,7 +198,9 @@ export function FilePreviewModal({
                 <Button
                   variant="secondary"
                   size="sm"
+                  isIconOnly={isCompactHeader}
                   label="Download"
+                  tooltip={isCompactHeader ? "Download" : undefined}
                   icon={<Icon icon={DownloadIcon} size="sm" />}
                   href={mediaSource.getDownloadUrl(activeNode.id)}
                 />

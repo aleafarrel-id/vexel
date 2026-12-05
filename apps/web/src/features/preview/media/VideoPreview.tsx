@@ -7,6 +7,7 @@ import { Slider } from "@astryxdesign/core/Slider";
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import type { NodeDto } from "@vexel/shared";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -44,6 +45,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
   const hideTimerRef = useRef<number | null>(null);
   const pendingRecoveryRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
   const lastTargetTimeRef = useRef(0);
+  const isCompactControls = useMediaQuery("(max-width: 639px)");
 
   const [isPlaying, setIsPlaying] = useState(false);
   const [isBuffering, setIsBuffering] = useState(true);
@@ -444,9 +446,9 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
         <VStack
           data-vexel-video-controls=""
           width="100%"
-          gap={2}
-          paddingInline={4}
-          paddingBlock={3}
+          gap={isCompactControls ? 1.5 : 2}
+          paddingInline={isCompactControls ? 3 : 4}
+          paddingBlock={isCompactControls ? 2 : 3}
           onPointerEnter={(event) => {
             if (event.pointerType !== "touch") {
               setIsPointerInControls(true);
@@ -477,8 +479,19 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
             }}
           />
 
-          <HStack hAlign="between" vAlign="center" gap={2} width="100%" wrap="wrap">
-            <HStack vAlign="center" gap={1.5}>
+          {isCompactControls && (
+            <HStack hAlign="between" vAlign="center" width="100%" paddingInline={0.5}>
+              <Text data-vexel-video-time="" type="supporting" size="xsm" hasTabularNumbers>
+                {formatMediaTime(displayedTime)}
+              </Text>
+              <Text data-vexel-video-time="" type="supporting" size="xsm" hasTabularNumbers>
+                {formatMediaTime(duration)}
+              </Text>
+            </HStack>
+          )}
+
+          <HStack hAlign="between" vAlign="center" gap={2} width="100%" wrap="nowrap">
+            <HStack vAlign="center" gap={isCompactControls ? 1 : 1.5} wrap="nowrap">
               <Button
                 variant="ghost"
                 size="sm"
@@ -521,25 +534,29 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
                   }
                   onClick={toggleMute}
                 />
-                <Slider
-                  label="Volume"
-                  isLabelHidden
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={isMuted ? 0 : volume}
-                  valueDisplay="none"
-                  width={80}
-                  onChange={handleVolumeChange}
-                />
+                {!isCompactControls && (
+                  <Slider
+                    label="Volume"
+                    isLabelHidden
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={isMuted ? 0 : volume}
+                    valueDisplay="none"
+                    width={80}
+                    onChange={handleVolumeChange}
+                  />
+                )}
               </HStack>
 
-              <Text data-vexel-video-time="" type="supporting" size="xsm" hasTabularNumbers>
-                {formatMediaTime(displayedTime)} / {formatMediaTime(duration)}
-              </Text>
+              {!isCompactControls && (
+                <Text data-vexel-video-time="" type="supporting" size="xsm" hasTabularNumbers>
+                  {formatMediaTime(displayedTime)} / {formatMediaTime(duration)}
+                </Text>
+              )}
             </HStack>
 
-            <HStack vAlign="center" gap={1}>
+            <HStack vAlign="center" gap={isCompactControls ? 0.5 : 1} wrap="nowrap">
               <Button
                 variant="ghost"
                 size="sm"

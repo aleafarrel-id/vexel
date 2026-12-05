@@ -10,6 +10,14 @@ describe("resolvePreviewKind", () => {
     expect(resolvePreviewKind("notes.md", "text/markdown")).toBe("text");
     expect(resolvePreviewKind("config.json", "application/json")).toBe("text");
     expect(resolvePreviewKind("Dockerfile")).toBe("text");
+    expect(resolvePreviewKind("lyrics.lrc", "application/octet-stream")).toBe("text");
+    expect(resolvePreviewKind("styles.css", "text/css")).toBe("text");
+    expect(resolvePreviewKind("app.js", "application/javascript")).toBe("text");
+    expect(resolvePreviewKind("Widget.jsx")).toBe("text");
+    expect(resolvePreviewKind("index.ts")).toBe("text");
+    expect(resolvePreviewKind(".env.local")).toBe("text");
+    expect(resolvePreviewKind(".gitignore")).toBe("text");
+    expect(resolvePreviewKind("script.unknown", "text/x-python")).toBe("text");
   });
 
   it("classifies Word, Excel, and PowerPoint Office documents by extension or MIME type", () => {
