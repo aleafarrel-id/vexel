@@ -8,7 +8,7 @@ import {
 export interface NodeMediaSource {
   readonly getContentUrl: (nodeId: string, options?: { readonly proxy?: boolean }) => string;
   readonly getDownloadUrl: (nodeId: string) => string;
-  readonly getThumbnailUrl: (nodeId: string) => string;
+  readonly getThumbnailUrl: (nodeId: string, version?: string | number) => string;
   readonly allowDownload: boolean;
   readonly allowVideoThumbnailUpload: boolean;
 }

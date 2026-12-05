@@ -92,7 +92,7 @@ export function useInfiniteNodesList(params: ListNodesParams, enabled = true) {
       query.state.data?.pages.some((page) =>
         page.items.some((item) => item.thumbnailStatus === "PENDING"),
       )
-        ? 1500
+        ? 2500
         : false,
   });
 }
@@ -105,7 +105,7 @@ export function useNodesSearch(query: string, enabled = true) {
     enabled: enabled && trimmed.length > 0,
     staleTime: 10_000,
     refetchInterval: (q) =>
-      q.state.data?.items.some((item) => item.thumbnailStatus === "PENDING") ? 1500 : false,
+      q.state.data?.items.some((item) => item.thumbnailStatus === "PENDING") ? 2500 : false,
   });
 }
 
@@ -118,8 +118,9 @@ export function getNodeDownloadUrl(nodeId: string): string {
   return `/api/nodes/${encodeURIComponent(nodeId)}/content?download=1`;
 }
 
-export function getNodeThumbnailUrl(nodeId: string): string {
-  return `/api/nodes/${encodeURIComponent(nodeId)}/thumbnail`;
+export function getNodeThumbnailUrl(nodeId: string, version?: string | number): string {
+  const base = `/api/nodes/${encodeURIComponent(nodeId)}/thumbnail`;
+  return version !== undefined ? `${base}?v=${encodeURIComponent(String(version))}` : base;
 }
 
 export async function downloadNodesArchive(nodeIds: string[]): Promise<void> {

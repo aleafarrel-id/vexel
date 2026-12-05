@@ -43,13 +43,13 @@ export function DriveMobileBottomNav({
               data-vexel-mobile-nav-item=""
               data-selected={isSelected ? "selected" : undefined}
               variant="ghost"
-              size="sm"
+              size="md"
               label={SHORT_LABELS[destination.id]}
               aria-current={isSelected ? "page" : undefined}
               icon={
                 <Icon
                   icon={isSelected ? destination.activeIcon : destination.icon}
-                  size="sm"
+                  size="md"
                   color={isSelected ? "accent" : "secondary"}
                 />
               }

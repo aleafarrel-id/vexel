@@ -8,7 +8,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { type NodeDto, formatBytes } from "@vexel/shared";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { DetailsPaneIcon, DownloadIcon, ErrorCircleIcon } from "../../../lib/icons";
+import { CloseIcon, DetailsPaneIcon, DownloadIcon, ErrorCircleIcon } from "../../../lib/icons";
 import { useNodeMediaSource } from "../../../lib/media-source";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
 import { isMarkdownFile } from "./markdown-safety";
@@ -205,14 +205,34 @@ export function TextPreview({ node }: { readonly node: NodeDto }) {
             gap={0}
           >
             {hasOpenedMarkdownPreview && (
-              <Suspense
-                fallback={<PreviewLoadingBar label="Loading preview…" placement="center" />}
-              >
-                <MarkdownRenderedPane
-                  content={content}
-                  onClose={() => setShowMarkdownPreview(false)}
-                />
-              </Suspense>
+              <Card data-vexel-md-preview-card="" variant="default" padding={0} width="100%">
+                <HStack
+                  data-vexel-md-pane-header=""
+                  hAlign="between"
+                  vAlign="center"
+                  paddingInline={isCompact ? 3 : 4}
+                  paddingBlock={2}
+                  gap={2}
+                >
+                  <Text type="supporting" size="xsm">
+                    Rendered preview
+                  </Text>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    isIconOnly
+                    label="Close rendered preview"
+                    tooltip="Close preview"
+                    icon={<Icon icon={CloseIcon} size="sm" />}
+                    onClick={() => setShowMarkdownPreview(false)}
+                  />
+                </HStack>
+                <Suspense
+                  fallback={<PreviewLoadingBar label="Loading preview…" placement="center" />}
+                >
+                  <MarkdownRenderedPane content={content} />
+                </Suspense>
+              </Card>
             )}
           </VStack>
         )}

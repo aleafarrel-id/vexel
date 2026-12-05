@@ -13,7 +13,9 @@ import { FolderGlyph } from "./FolderGlyph";
 export type NodePreviewItem = Pick<
   NodeDto,
   "id" | "type" | "name" | "mimeType" | "thumbnailStatus" | "deletedAt"
->;
+> & {
+  readonly updatedAt?: number | undefined;
+};
 
 export interface NodePreviewProps {
   readonly node: NodePreviewItem;
@@ -104,7 +106,7 @@ export function NodePreview({ node, size }: NodePreviewProps) {
     return (
       <img
         data-vexel-node-thumb={size}
-        src={mediaSource.getThumbnailUrl(node.id)}
+        src={mediaSource.getThumbnailUrl(node.id, node.updatedAt)}
         alt=""
         loading="lazy"
         decoding="async"

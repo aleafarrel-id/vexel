@@ -18,6 +18,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
+  FilterIcon,
   FolderPlusIcon,
   FolderSolidIcon,
 } from "../../../lib/icons";
@@ -306,8 +307,10 @@ export function FolderPickerDialog({
                 {...triggerProps}
                 variant="ghost"
                 size="sm"
-                label={sortBy === "name" ? "Name" : "Modified"}
-                icon={<Icon icon={sortDir === "asc" ? ChevronUpIcon : ChevronDownIcon} size="sm" />}
+                isIconOnly
+                label="Sort options"
+                tooltip="Sort options"
+                icon={<Icon icon={FilterIcon} size="sm" />}
                 isDisabled={isPending}
               />
             )}

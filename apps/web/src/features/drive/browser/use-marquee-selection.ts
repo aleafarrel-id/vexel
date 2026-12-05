@@ -2,6 +2,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type RefObject,
+  startTransition,
   useCallback,
   useEffect,
   useRef,
@@ -135,7 +136,9 @@ export function useMarqueeSelection(params: {
 
     if (!setsEqual(nextIds, state.lastAppliedIds)) {
       state.lastAppliedIds = nextIds;
-      selection.setSelectedIds(nextIds);
+      startTransition(() => {
+        selection.setSelectedIds(nextIds);
+      });
     }
   }, [marqueeBoxRef, selection]);
 

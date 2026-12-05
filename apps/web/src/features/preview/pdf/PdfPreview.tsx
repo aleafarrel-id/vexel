@@ -131,6 +131,7 @@ async function fetchPdfBytesWithProgress(
 export function PdfPreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
   const isCompactToolbar = useMediaQuery("(max-width: 639px)");
+  const isMobilePreview = useMediaQuery("(max-width: 767px)");
   const contentUrl = mediaSource.getContentUrl(node.id, { proxy: true });
   const [pdfDoc, setPdfDoc] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
@@ -142,7 +143,6 @@ export function PdfPreview({ node }: { readonly node: NodeDto }) {
   const [showThumbnails, setShowThumbnails] = useState(
     () => typeof window === "undefined" || window.innerWidth >= 768,
   );
-  const [thumbsReady, setThumbsReady] = useState(showThumbnails);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [loadPercent, setLoadPercent] = useState<number | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -221,15 +221,6 @@ export function PdfPreview({ node }: { readonly node: NodeDto }) {
       }
     };
   }, [contentUrl, node.size]);
-
-  useEffect(() => {
-    if (!showThumbnails) {
-      setThumbsReady(false);
-      return;
-    }
-    const timer = setTimeout(() => setThumbsReady(true), 300);
-    return () => clearTimeout(timer);
-  }, [showThumbnails]);
 
   useEffect(() => {
     const onFullscreenChange = () => {
@@ -499,17 +490,19 @@ export function PdfPreview({ node }: { readonly node: NodeDto }) {
         wrap="nowrap"
       >
         <HStack vAlign="center" gap={isCompactToolbar ? 1 : 2} wrap="nowrap">
-          <Button
-            variant="ghost"
-            size="sm"
-            isIconOnly
-            label={showThumbnails ? "Hide page thumbnails" : "Show page thumbnails"}
-            tooltip={showThumbnails ? "Hide pages" : "Show pages"}
-            icon={
-              <Icon icon={showThumbnails ? CollapseSidebarIcon : ExpandSidebarIcon} size="sm" />
-            }
-            onClick={() => setShowThumbnails((v) => !v)}
-          />
+          {!isMobilePreview && (
+            <Button
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              label={showThumbnails ? "Hide page thumbnails" : "Show page thumbnails"}
+              tooltip={showThumbnails ? "Hide pages" : "Show pages"}
+              icon={
+                <Icon icon={showThumbnails ? CollapseSidebarIcon : ExpandSidebarIcon} size="sm" />
+              }
+              onClick={() => setShowThumbnails((v) => !v)}
+            />
+          )}
 
           <HStack vAlign="center" gap={1} wrap="nowrap">
             <Button
@@ -644,58 +637,60 @@ export function PdfPreview({ node }: { readonly node: NodeDto }) {
       </HStack>
 
       <HStack data-vexel-pdf-workspace="" width="100%" gap={0}>
-        <VStack
-          ref={setSidebarEl}
-          data-vexel-pdf-sidebar=""
-          data-collapsed={showThumbnails ? "false" : "true"}
-          aria-hidden={!showThumbnails}
-          gap={3}
-          padding={3}
-          isScrollable
-        >
-          {pageNumbers.map((pageNum) => {
-            const isActive = pageNum === currentPage;
-            return (
-              <VStack
-                key={pageNum}
-                data-vexel-pdf-thumb-item=""
-                data-vexel-pdf-thumb-btn={pageNum}
-                data-active={isActive ? "true" : undefined}
-                hAlign="center"
-                gap={1}
-              >
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  label={`Go to page ${pageNum}`}
-                  data-vexel-pdf-thumb-trigger=""
+        {!isMobilePreview && (
+          <VStack
+            ref={setSidebarEl}
+            data-vexel-pdf-sidebar=""
+            data-collapsed={showThumbnails ? "false" : "true"}
+            aria-hidden={!showThumbnails}
+            gap={3}
+            padding={3}
+            isScrollable
+          >
+            {pageNumbers.map((pageNum) => {
+              const isActive = pageNum === currentPage;
+              return (
+                <VStack
+                  key={pageNum}
+                  data-vexel-pdf-thumb-item=""
+                  data-vexel-pdf-thumb-btn={pageNum}
                   data-active={isActive ? "true" : undefined}
-                  onClick={() => scrollToPage(pageNum, { fromThumb: true })}
+                  hAlign="center"
+                  gap={1}
                 >
-                  <PdfPageSlot
-                    pdfDoc={pdfDoc}
-                    pageNumber={pageNum}
-                    scale={thumbScale}
-                    placeholderWidth={THUMB_TARGET_WIDTH}
-                    placeholderHeight={thumbHeight}
-                    scrollRoot={sidebarEl}
-                    rootMargin="250px 0px"
-                    variant="thumb"
-                    isEnabled={thumbsReady}
-                  />
-                </Button>
-                <Text
-                  type="supporting"
-                  size="xsm"
-                  color={isActive ? "accent" : "secondary"}
-                  hasTabularNumbers
-                >
-                  {pageNum}
-                </Text>
-              </VStack>
-            );
-          })}
-        </VStack>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    label={`Go to page ${pageNum}`}
+                    data-vexel-pdf-thumb-trigger=""
+                    data-active={isActive ? "true" : undefined}
+                    onClick={() => scrollToPage(pageNum, { fromThumb: true })}
+                  >
+                    <PdfPageSlot
+                      pdfDoc={pdfDoc}
+                      pageNumber={pageNum}
+                      scale={thumbScale}
+                      placeholderWidth={THUMB_TARGET_WIDTH}
+                      placeholderHeight={thumbHeight}
+                      scrollRoot={sidebarEl}
+                      rootMargin="250px 0px"
+                      variant="thumb"
+                      isEnabled={showThumbnails}
+                    />
+                  </Button>
+                  <Text
+                    type="supporting"
+                    size="xsm"
+                    color={isActive ? "accent" : "secondary"}
+                    hasTabularNumbers
+                  >
+                    {pageNum}
+                  </Text>
+                </VStack>
+              );
+            })}
+          </VStack>
+        )}
 
         <VStack
           ref={setViewportEl}
@@ -714,7 +709,7 @@ export function PdfPreview({ node }: { readonly node: NodeDto }) {
               placeholderWidth={basePageSize.width * scale}
               placeholderHeight={basePageSize.height * scale}
               scrollRoot={viewportEl}
-              rootMargin="650px 0px"
+              rootMargin={isCompactToolbar ? "200px 0px" : "650px 0px"}
               variant="page"
             />
           ))}

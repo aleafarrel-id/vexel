@@ -1,7 +1,4 @@
-import { Button } from "@astryxdesign/core/Button";
-import { Card } from "@astryxdesign/core/Card";
-import { Icon } from "@astryxdesign/core/Icon";
-import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { Suspense, isValidElement, lazy } from "react";
@@ -9,7 +6,6 @@ import Markdown, { type Components } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
-import { CloseIcon } from "../../../lib/icons";
 import { MARKDOWN_SANITIZE_SCHEMA, safeMarkdownUrlTransform } from "./markdown-safety";
 
 const MermaidDiagramBlock = lazy(() => import("./MermaidDiagramBlock"));
@@ -73,49 +69,25 @@ const MARKDOWN_COMPONENTS: Components = {
 
 export interface MarkdownRenderedPaneProps {
   readonly content: string;
-  readonly onClose: () => void;
 }
 
 /**
  * Lazy-loaded GFM Markdown renderer. Never enables `rehype-raw`, so any raw HTML
  * inside Markdown is rendered strictly as escaped literal text.
  */
-export default function MarkdownRenderedPane({ content, onClose }: MarkdownRenderedPaneProps) {
+export default function MarkdownRenderedPane({ content }: MarkdownRenderedPaneProps) {
   const isCompact = useMediaQuery("(max-width: 639px)");
 
   return (
-    <Card data-vexel-md-preview-card="" variant="default" padding={0} width="100%">
-      <HStack
-        data-vexel-md-pane-header=""
-        hAlign="between"
-        vAlign="center"
-        paddingInline={isCompact ? 3 : 4}
-        paddingBlock={2}
-        gap={2}
+    <VStack data-vexel-md-body="" gap={0} padding={isCompact ? 3 : 5}>
+      <Markdown
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
+        urlTransform={safeMarkdownUrlTransform}
+        components={MARKDOWN_COMPONENTS}
       >
-        <Text type="supporting" size="xsm">
-          Rendered preview
-        </Text>
-        <Button
-          variant="ghost"
-          size="sm"
-          isIconOnly
-          label="Close rendered preview"
-          tooltip="Close preview"
-          icon={<Icon icon={CloseIcon} size="sm" />}
-          onClick={onClose}
-        />
-      </HStack>
-      <VStack data-vexel-md-body="" gap={0} padding={isCompact ? 3 : 5}>
-        <Markdown
-          remarkPlugins={REMARK_PLUGINS}
-          rehypePlugins={REHYPE_PLUGINS}
-          urlTransform={safeMarkdownUrlTransform}
-          components={MARKDOWN_COMPONENTS}
-        >
-          {content}
-        </Markdown>
-      </VStack>
-    </Card>
+        {content}
+      </Markdown>
+    </VStack>
   );
 }

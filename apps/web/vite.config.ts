@@ -48,10 +48,12 @@ export default defineConfig({
     },
   },
   server: {
+    host: true,
     port: 5173,
     proxy: API_PROXY,
   },
   preview: {
+    host: true,
     port: 4173,
     proxy: API_PROXY,
   },

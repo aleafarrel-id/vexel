@@ -28,6 +28,7 @@ import {
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
   type Ref,
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -226,7 +227,7 @@ export interface DriveFileListProps {
   readonly scrollResetKey?: string | undefined;
 }
 
-export function DriveFileList({
+export const DriveFileList = memo(function DriveFileList({
   items,
   isLoading,
   error,
@@ -623,7 +624,8 @@ export function DriveFileList({
   });
 
   const toggleRowSelection = selection.toggleItem;
-  const hasSelection = selection.selectedCount > 0;
+  const hasSelectionRef = useRef(false);
+  hasSelectionRef.current = selection.selectedCount > 0;
 
   const rowClickPlugin = useMemo<TablePlugin<NodeDto>>(
     () => ({
@@ -652,7 +654,7 @@ export function DriveFileList({
               if (target instanceof Element && target.closest(INTERACTIVE_ROW_TARGET_SELECTOR)) {
                 return;
               }
-              if (isCoarsePointer && !hasSelection) {
+              if (isCoarsePointer && !hasSelectionRef.current) {
                 if (!isTrashView) {
                   if (item.type === "FOLDER") {
                     onOpenFolder(item);
@@ -670,15 +672,7 @@ export function DriveFileList({
         };
       },
     }),
-    [
-      hasSelection,
-      isCoarsePointer,
-      isDndEnabled,
-      isTrashView,
-      onOpenFile,
-      onOpenFolder,
-      toggleRowSelection,
-    ],
+    [isCoarsePointer, isDndEnabled, isTrashView, onOpenFile, onOpenFolder, toggleRowSelection],
   );
 
   const virtualScrollPlugin = useMemo<TablePlugin<NodeDto>>(
@@ -836,4 +830,4 @@ export function DriveFileList({
       />
     </Card>
   );
-}
+});

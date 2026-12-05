@@ -5,7 +5,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { HStack } from "@astryxdesign/core/Stack";
 import type { NodeDto } from "@vexel/shared";
-import { type ReactElement, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   CloseIcon,
   CopyIcon,
@@ -61,7 +61,7 @@ const ACTION_GAP_PX = 4;
  * Automatically spills lower-priority actions into a MoreMenu (...) dropdown
  * whenever horizontal toolbar space is tight.
  */
-export function DriveSelectionBar({
+export const DriveSelectionBar = memo(function DriveSelectionBar({
   selectedNodes,
   isTrashView,
   isStarredView = false,
@@ -81,7 +81,9 @@ export function DriveSelectionBar({
   onClearSelection,
 }: DriveSelectionBarProps) {
   const barRef = useRef<HTMLDivElement | null>(null);
-  const [barWidth, setBarWidth] = useState<number>(960);
+  const [barWidth, setBarWidth] = useState<number>(() =>
+    typeof window !== "undefined" && window.innerWidth < 640 ? 360 : 960,
+  );
 
   useEffect(() => {
     const el = barRef.current;
@@ -332,4 +334,4 @@ export function DriveSelectionBar({
       </HStack>
     </Card>
   );
-}
+});

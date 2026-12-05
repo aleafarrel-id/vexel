@@ -21,6 +21,11 @@
   flex-direction: column;
 }
 
+[data-vexel-command-slot] {
+  min-height: 2.75rem;
+  justify-content: center;
+}
+
 [data-vexel-selection-bar] {
   animation: vexel-bar-enter 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
@@ -470,19 +475,19 @@ dialog:has([data-vexel-share-dialog]) {
 
 [data-vexel-mobile-bottom-nav] {
   padding-inline: var(--spacing-2);
-  padding-block-start: var(--spacing-1);
-  padding-block-end: calc(var(--spacing-1) + env(safe-area-inset-bottom, 0px));
+  padding-block-start: var(--spacing-1-5, 0.375rem);
+  padding-block-end: calc(var(--spacing-1-5, 0.375rem) + env(safe-area-inset-bottom, 0px));
   background-color: var(--color-background-card);
 }
 
 [data-vexel-mobile-nav-item] {
   flex: 1;
   min-width: 0;
-  min-height: 2.75rem !important;
+  min-height: 3.375rem !important;
   flex-direction: column !important;
-  gap: var(--spacing-0-5) !important;
-  font-size: var(--font-size-2xs, 0.7rem) !important;
-  padding-block: var(--spacing-1) !important;
+  gap: var(--spacing-1) !important;
+  font-size: var(--font-size-xsm, 0.75rem) !important;
+  padding-block: var(--spacing-1-5, 0.375rem) !important;
   padding-inline: var(--spacing-1) !important;
 }
 
@@ -915,6 +920,27 @@ dialog:has([data-vexel-share-dialog]) {
   [data-vexel-drive-table] .astryx-checkbox-indicator,
   [data-vexel-drive-tile] .astryx-checkbox-indicator {
     opacity: 1;
+    transition: none;
+  }
+
+  [data-vexel-drive-table] tbody tr,
+  [data-vexel-drive-tile] {
+    transition: none;
+    touch-action: manipulation;
+  }
+
+  [data-vexel-command-slot] {
+    min-height: 2.75rem;
+    justify-content: center;
+  }
+
+  [data-vexel-command-slot] {
+    min-height: 2.75rem;
+    justify-content: center;
+  }
+
+  [data-vexel-selection-bar] {
+    animation: none;
   }
 
   [data-vexel-drive-table] tbody tr {
@@ -925,6 +951,7 @@ dialog:has([data-vexel-share-dialog]) {
   [data-vexel-tile-check] {
     min-width: 2.75rem;
     min-height: 2.75rem;
+    touch-action: manipulation;
   }
 }
 
@@ -940,6 +967,16 @@ dialog:has([data-vexel-share-dialog]) {
   [data-vexel-details-panel],
   [data-vexel-mobile-search-wrap] {
     transition: none;
+  }
+
+  [data-vexel-command-slot] {
+    min-height: 2.75rem;
+    justify-content: center;
+  }
+
+  [data-vexel-command-slot] {
+    min-height: 2.75rem;
+    justify-content: center;
   }
 
   [data-vexel-selection-bar] {

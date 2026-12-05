@@ -164,6 +164,8 @@ function CreateActionMenu({
   );
 }
 
+const EMPTY_SELECTED_NODES: readonly NodeDto[] = [];
+
 const KEEP_SELECTION_CLICK_SELECTOR =
   '[data-vexel-node-row], [data-vexel-selection-bar], [data-vexel-view-bar], [data-vexel-details-pane], [data-vexel-upload-tray], thead, button, a, input, label, [role="checkbox"], [role="menu"], [role="dialog"]';
 
@@ -391,6 +393,24 @@ export function DriveWorkspaceShell() {
       activationConstraint: { distance: 8 },
     }),
   );
+
+  useEffect(() => {
+    if (!isPhoneViewport || !isMobileSearchOpen) return;
+    const raf = window.requestAnimationFrame(() => {
+      searchHostRef.current?.querySelector<HTMLInputElement>("input")?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [isMobileSearchOpen, isPhoneViewport]);
+
+  const handleListRetry = useCallback(() => {
+    void (isSearchActive ? searchQuery.refetch() : listQuery.refetch());
+  }, [isSearchActive, listQuery, searchQuery]);
+
+  const handleListLoadMore = useCallback(() => {
+    if (!isSearchActive && listQuery.hasNextPage && !listQuery.isFetchingNextPage) {
+      void listQuery.fetchNextPage();
+    }
+  }, [isSearchActive, listQuery]);
 
   const activeDragNodes = useMemo(() => {
     if (activeDragIds.length === 0) return [] as NodeDto[];
@@ -930,7 +950,7 @@ export function DriveWorkspaceShell() {
 
   const detailsPaneSharedProps = {
     onClose: () => setIsDetailsOpen(false),
-    selectedNodes: selection.selectedNodes,
+    selectedNodes: isDetailsOpen ? selection.selectedNodes : EMPTY_SELECTED_NODES,
     destination: activeDestination,
     breadcrumbs,
     isSearchActive,
@@ -1263,9 +1283,7 @@ export function DriveWorkspaceShell() {
                         items={activeItems}
                         isLoading={isLoadingItems}
                         error={activeError}
-                        onRetry={() => {
-                          void (isSearchActive ? searchQuery.refetch() : listQuery.refetch());
-                        }}
+                        onRetry={handleListRetry}
                         isTrashView={isTrashView}
                         isSearchActive={isSearchActive}
                         searchQuery={debouncedSearch}
@@ -1282,15 +1300,7 @@ export function DriveWorkspaceShell() {
                         activeDragIds={activeDragIds}
                         hasNextPage={hasMoreItems}
                         isFetchingNextPage={!isSearchActive && listQuery.isFetchingNextPage}
-                        onLoadMore={() => {
-                          if (
-                            !isSearchActive &&
-                            listQuery.hasNextPage &&
-                            !listQuery.isFetchingNextPage
-                          ) {
-                            void listQuery.fetchNextPage();
-                          }
-                        }}
+                        onLoadMore={handleListLoadMore}
                         scrollResetKey={scrollResetKey}
                       />
                     </VStack>

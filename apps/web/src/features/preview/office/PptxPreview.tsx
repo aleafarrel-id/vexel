@@ -21,6 +21,7 @@ import {
   ExpandSidebarIcon,
   FitPageIcon,
   FullscreenIcon,
+  RotateRightIcon,
   ZoomInIcon,
   ZoomOutIcon,
 } from "../../../lib/icons";
@@ -49,6 +50,36 @@ const THUMB_TARGET_WIDTH = 96;
 export function PptxPreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
   const isCompactToolbar = useMediaQuery("(max-width: 639px)");
+  const isMobilePreview = useMediaQuery("(max-width: 767px)");
+  const [isLandscape, setIsLandscape] = useState(false);
+
+  const handleToggleLandscape = useCallback(async () => {
+    const orientation = window.screen.orientation as ScreenOrientation & {
+      lock?: (orientation: "landscape" | "portrait") => Promise<void>;
+      unlock?: () => void;
+    };
+    if (isLandscape) {
+      orientation?.unlock?.();
+      if (document.fullscreenElement) {
+        await document.exitFullscreen().catch(() => undefined);
+      }
+      setIsLandscape(false);
+      return;
+    }
+    try {
+      if (!document.fullscreenElement && rootRef.current?.requestFullscreen) {
+        await rootRef.current.requestFullscreen();
+      }
+      await orientation?.lock?.("landscape");
+      setIsLandscape(true);
+    } catch {
+      setIsLandscape(Boolean(document.fullscreenElement));
+    } finally {
+      requestAnimationFrame(() => {
+        void viewerRef.current?.relayout();
+      });
+    }
+  }, [isLandscape]);
   const contentUrl = mediaSource.getContentUrl(node.id, { proxy: true });
   const [presentation, setPresentation] = useState<PptxPresentation | null>(null);
   const [numSlides, setNumSlides] = useState(0);
@@ -142,17 +173,23 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
   useEffect(() => {
     if (!presentation || !viewportHostEl) return;
 
+    const isMobile = typeof window !== "undefined" && window.innerWidth < 640;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pad = isMobile ? 12 : 24;
+
     const viewer = PptxScrollViewer.fromPresentation(viewportHostEl, presentation, {
+      dpr,
+      overscan: isMobile ? 1 : 2,
       enableTextSelection: true,
       enableHyperlinks: true,
       hiddenSlideMode: "dim",
       background: "transparent",
-      pageShadow: "0 4px 16px rgba(0, 0, 0, 0.22)",
-      gap: 20,
-      paddingTop: 24,
-      paddingBottom: 24,
-      paddingLeft: 24,
-      paddingRight: 24,
+      pageShadow: isMobile ? false : "0 4px 16px rgba(0, 0, 0, 0.22)",
+      gap: isMobile ? 12 : 20,
+      paddingTop: pad,
+      paddingBottom: pad,
+      paddingLeft: pad,
+      paddingRight: pad,
       zoomMin: MIN_ZOOM_PERCENT / 100,
       zoomMax: MAX_ZOOM_PERCENT / 100,
       refitOnResize: true,
@@ -355,17 +392,19 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
         wrap="nowrap"
       >
         <HStack vAlign="center" gap={isCompactToolbar ? 1 : 2} wrap="nowrap">
-          <Button
-            variant="ghost"
-            size="sm"
-            isIconOnly
-            label={showThumbnails ? "Hide slide thumbnails" : "Show slide thumbnails"}
-            tooltip={showThumbnails ? "Hide slides" : "Show slides"}
-            icon={
-              <Icon icon={showThumbnails ? CollapseSidebarIcon : ExpandSidebarIcon} size="sm" />
-            }
-            onClick={() => setShowThumbnails((v) => !v)}
-          />
+          {!isMobilePreview && (
+            <Button
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              label={showThumbnails ? "Hide slide thumbnails" : "Show slide thumbnails"}
+              tooltip={showThumbnails ? "Hide slides" : "Show slides"}
+              icon={
+                <Icon icon={showThumbnails ? CollapseSidebarIcon : ExpandSidebarIcon} size="sm" />
+              }
+              onClick={() => setShowThumbnails((v) => !v)}
+            />
+          )}
 
           <HStack vAlign="center" gap={1} wrap="nowrap">
             <Button
@@ -478,6 +517,19 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
               />
             </>
           )}
+          {isMobilePreview && (
+            <Button
+              variant={isLandscape ? "secondary" : "ghost"}
+              size="sm"
+              isIconOnly
+              label={isLandscape ? "Exit horizontal view" : "Horizontal slide view"}
+              tooltip={isLandscape ? "Exit horizontal view" : "Horizontal view"}
+              icon={<Icon icon={RotateRightIcon} size="sm" />}
+              onClick={() => {
+                void handleToggleLandscape();
+              }}
+            />
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -500,56 +552,58 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
       </HStack>
 
       <HStack data-vexel-pdf-workspace="" width="100%" gap={0}>
-        <VStack
-          ref={setSidebarEl}
-          data-vexel-pdf-sidebar=""
-          data-collapsed={showThumbnails ? "false" : "true"}
-          aria-hidden={!showThumbnails}
-          gap={3}
-          padding={3}
-          isScrollable
-        >
-          {slideIndices.map((index) => {
-            const slideNum = index + 1;
-            const isActive = slideNum === currentSlide;
-            return (
-              <VStack
-                key={slideNum}
-                data-vexel-pdf-thumb-item=""
-                data-vexel-pdf-thumb-btn={slideNum}
-                data-active={isActive ? "true" : undefined}
-                hAlign="center"
-                gap={1}
-              >
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  label={`Go to slide ${slideNum}`}
-                  data-vexel-pdf-thumb-trigger=""
+        {!isMobilePreview && (
+          <VStack
+            ref={setSidebarEl}
+            data-vexel-pdf-sidebar=""
+            data-collapsed={showThumbnails ? "false" : "true"}
+            aria-hidden={!showThumbnails}
+            gap={3}
+            padding={3}
+            isScrollable
+          >
+            {slideIndices.map((index) => {
+              const slideNum = index + 1;
+              const isActive = slideNum === currentSlide;
+              return (
+                <VStack
+                  key={slideNum}
+                  data-vexel-pdf-thumb-item=""
+                  data-vexel-pdf-thumb-btn={slideNum}
                   data-active={isActive ? "true" : undefined}
-                  onClick={() => scrollToSlide(slideNum, { fromThumb: true })}
+                  hAlign="center"
+                  gap={1}
                 >
-                  <OfficeThumbSlot
-                    index={index}
-                    width={THUMB_TARGET_WIDTH}
-                    height={thumbHeight}
-                    scrollRoot={sidebarEl}
-                    isEnabled={showThumbnails}
-                    renderThumb={renderThumb}
-                  />
-                </Button>
-                <Text
-                  type="supporting"
-                  size="xsm"
-                  color={isActive ? "accent" : "secondary"}
-                  hasTabularNumbers
-                >
-                  {slideNum}
-                </Text>
-              </VStack>
-            );
-          })}
-        </VStack>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    label={`Go to slide ${slideNum}`}
+                    data-vexel-pdf-thumb-trigger=""
+                    data-active={isActive ? "true" : undefined}
+                    onClick={() => scrollToSlide(slideNum, { fromThumb: true })}
+                  >
+                    <OfficeThumbSlot
+                      index={index}
+                      width={THUMB_TARGET_WIDTH}
+                      height={thumbHeight}
+                      scrollRoot={sidebarEl}
+                      isEnabled={showThumbnails}
+                      renderThumb={renderThumb}
+                    />
+                  </Button>
+                  <Text
+                    type="supporting"
+                    size="xsm"
+                    color={isActive ? "accent" : "secondary"}
+                    hasTabularNumbers
+                  >
+                    {slideNum}
+                  </Text>
+                </VStack>
+              );
+            })}
+          </VStack>
+        )}
 
         <VStack ref={setViewportHostEl} data-vexel-office-scroll-host="" gap={0} />
       </HStack>

@@ -33,8 +33,13 @@ export function getPublicShareDownloadUrl(token: string, nodeId: string): string
   return `/api/s/${encodeURIComponent(token)}/nodes/${encodeURIComponent(nodeId)}/content?download=1`;
 }
 
-export function getPublicShareThumbnailUrl(token: string, nodeId: string): string {
-  return `/api/s/${encodeURIComponent(token)}/nodes/${encodeURIComponent(nodeId)}/thumbnail`;
+export function getPublicShareThumbnailUrl(
+  token: string,
+  nodeId: string,
+  version?: string | number,
+): string {
+  const base = `/api/s/${encodeURIComponent(token)}/nodes/${encodeURIComponent(nodeId)}/thumbnail`;
+  return version !== undefined ? `${base}?v=${encodeURIComponent(String(version))}` : base;
 }
 
 export async function downloadPublicShareArchive(

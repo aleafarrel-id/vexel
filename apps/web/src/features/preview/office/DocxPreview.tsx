@@ -49,6 +49,7 @@ const THUMB_TARGET_WIDTH = 92;
 export function DocxPreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
   const isCompactToolbar = useMediaQuery("(max-width: 639px)");
+  const isMobilePreview = useMediaQuery("(max-width: 767px)");
   const contentUrl = mediaSource.getContentUrl(node.id, { proxy: true });
   const [docxDoc, setDocxDoc] = useState<DocxDocument | null>(null);
   const [numPages, setNumPages] = useState(0);
@@ -142,16 +143,22 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
   useEffect(() => {
     if (!docxDoc || !viewportHostEl) return;
 
+    const isMobile = typeof window !== "undefined" && window.innerWidth < 640;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const pad = isMobile ? 12 : 24;
+
     const viewer = DocxScrollViewer.fromDocument(viewportHostEl, docxDoc, {
+      dpr,
+      overscan: isMobile ? 1 : 2,
       enableTextSelection: true,
       enableHyperlinks: true,
       background: "transparent",
-      pageShadow: "0 4px 16px rgba(0, 0, 0, 0.22)",
-      gap: 20,
-      paddingTop: 24,
-      paddingBottom: 24,
-      paddingLeft: 24,
-      paddingRight: 24,
+      pageShadow: isMobile ? false : "0 4px 16px rgba(0, 0, 0, 0.22)",
+      gap: isMobile ? 12 : 20,
+      paddingTop: pad,
+      paddingBottom: pad,
+      paddingLeft: pad,
+      paddingRight: pad,
       zoomMin: MIN_ZOOM_PERCENT / 100,
       zoomMax: MAX_ZOOM_PERCENT / 100,
       refitOnResize: true,
@@ -357,17 +364,19 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
         wrap="nowrap"
       >
         <HStack vAlign="center" gap={isCompactToolbar ? 1 : 2} wrap="nowrap">
-          <Button
-            variant="ghost"
-            size="sm"
-            isIconOnly
-            label={showThumbnails ? "Hide page thumbnails" : "Show page thumbnails"}
-            tooltip={showThumbnails ? "Hide pages" : "Show pages"}
-            icon={
-              <Icon icon={showThumbnails ? CollapseSidebarIcon : ExpandSidebarIcon} size="sm" />
-            }
-            onClick={() => setShowThumbnails((v) => !v)}
-          />
+          {!isMobilePreview && (
+            <Button
+              variant="ghost"
+              size="sm"
+              isIconOnly
+              label={showThumbnails ? "Hide page thumbnails" : "Show page thumbnails"}
+              tooltip={showThumbnails ? "Hide pages" : "Show pages"}
+              icon={
+                <Icon icon={showThumbnails ? CollapseSidebarIcon : ExpandSidebarIcon} size="sm" />
+              }
+              onClick={() => setShowThumbnails((v) => !v)}
+            />
+          )}
 
           <HStack vAlign="center" gap={1} wrap="nowrap">
             <Button
@@ -502,55 +511,57 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
       </HStack>
 
       <HStack data-vexel-pdf-workspace="" width="100%" gap={0}>
-        <VStack
-          ref={setSidebarEl}
-          data-vexel-pdf-sidebar=""
-          data-collapsed={showThumbnails ? "false" : "true"}
-          aria-hidden={!showThumbnails}
-          gap={3}
-          padding={3}
-          isScrollable
-        >
-          {thumbPages.map((page) => {
-            const isActive = page.pageNum === currentPage;
-            return (
-              <VStack
-                key={page.pageNum}
-                data-vexel-pdf-thumb-item=""
-                data-vexel-pdf-thumb-btn={page.pageNum}
-                data-active={isActive ? "true" : undefined}
-                hAlign="center"
-                gap={1}
-              >
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  label={`Go to page ${page.pageNum}`}
-                  data-vexel-pdf-thumb-trigger=""
+        {!isMobilePreview && (
+          <VStack
+            ref={setSidebarEl}
+            data-vexel-pdf-sidebar=""
+            data-collapsed={showThumbnails ? "false" : "true"}
+            aria-hidden={!showThumbnails}
+            gap={3}
+            padding={3}
+            isScrollable
+          >
+            {thumbPages.map((page) => {
+              const isActive = page.pageNum === currentPage;
+              return (
+                <VStack
+                  key={page.pageNum}
+                  data-vexel-pdf-thumb-item=""
+                  data-vexel-pdf-thumb-btn={page.pageNum}
                   data-active={isActive ? "true" : undefined}
-                  onClick={() => scrollToPage(page.pageNum, { fromThumb: true })}
+                  hAlign="center"
+                  gap={1}
                 >
-                  <OfficeThumbSlot
-                    index={page.index}
-                    width={THUMB_TARGET_WIDTH}
-                    height={page.height}
-                    scrollRoot={sidebarEl}
-                    isEnabled={showThumbnails}
-                    renderThumb={renderThumb}
-                  />
-                </Button>
-                <Text
-                  type="supporting"
-                  size="xsm"
-                  color={isActive ? "accent" : "secondary"}
-                  hasTabularNumbers
-                >
-                  {page.pageNum}
-                </Text>
-              </VStack>
-            );
-          })}
-        </VStack>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    label={`Go to page ${page.pageNum}`}
+                    data-vexel-pdf-thumb-trigger=""
+                    data-active={isActive ? "true" : undefined}
+                    onClick={() => scrollToPage(page.pageNum, { fromThumb: true })}
+                  >
+                    <OfficeThumbSlot
+                      index={page.index}
+                      width={THUMB_TARGET_WIDTH}
+                      height={page.height}
+                      scrollRoot={sidebarEl}
+                      isEnabled={showThumbnails}
+                      renderThumb={renderThumb}
+                    />
+                  </Button>
+                  <Text
+                    type="supporting"
+                    size="xsm"
+                    color={isActive ? "accent" : "secondary"}
+                    hasTabularNumbers
+                  >
+                    {page.pageNum}
+                  </Text>
+                </VStack>
+              );
+            })}
+          </VStack>
+        )}
 
         <VStack ref={setViewportHostEl} data-vexel-office-scroll-host="" gap={0} />
       </HStack>

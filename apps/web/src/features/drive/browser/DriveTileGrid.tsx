@@ -12,6 +12,7 @@ import { type NodeDto, formatBytes } from "@vexel/shared";
 import {
   type CSSProperties,
   type MouseEvent,
+  type RefObject,
   memo,
   useCallback,
   useEffect,
@@ -77,7 +78,7 @@ const DriveTileCard = memo(function DriveTileCard({
   isDropDisabled,
   isSelected,
   isCoarsePointer,
-  hasSelection,
+  hasSelectionRef,
   onToggleSelect,
   onSetSelected,
   onOpenFolder,
@@ -89,7 +90,7 @@ const DriveTileCard = memo(function DriveTileCard({
   readonly isDropDisabled: boolean;
   readonly isSelected: boolean;
   readonly isCoarsePointer: boolean;
-  readonly hasSelection: boolean;
+  readonly hasSelectionRef: RefObject<boolean>;
   readonly onToggleSelect: (id: string, options?: { readonly shiftKey?: boolean }) => void;
   readonly onSetSelected: (id: string, selected: boolean) => void;
   readonly onOpenFolder: (folder: NodeDto) => void;
@@ -134,7 +135,7 @@ const DriveTileCard = memo(function DriveTileCard({
     if (event.target instanceof Element && event.target.closest(INTERACTIVE_TILE_TARGET_SELECTOR)) {
       return;
     }
-    if (isCoarsePointer && !hasSelection) {
+    if (isCoarsePointer && !hasSelectionRef.current) {
       if (!isTrashView) {
         if (isFolder) {
           onOpenFolder(node);
@@ -261,7 +262,8 @@ export function DriveTileGrid({
   const [columnCount, setColumnCount] = useState(4);
   const isCoarsePointer = useMediaQuery("(pointer: coarse)");
   const isPhoneViewport = useMediaQuery("(max-width: 639px)");
-  const hasSelection = selection.selectedCount > 0;
+  const hasSelectionRef = useRef(false);
+  hasSelectionRef.current = selection.selectedCount > 0;
   const isVirtualized = items.length > TILE_VIRTUALIZE_THRESHOLD;
   const hasMeasuredColsRef = useRef(false);
   const resizeRafRef = useRef<number | null>(null);
@@ -367,7 +369,7 @@ export function DriveTileGrid({
               isDropDisabled={isTrashView || activeDragIdSet.has(node.id)}
               isSelected={selection.isItemSelected(node.id)}
               isCoarsePointer={isCoarsePointer}
-              hasSelection={hasSelection}
+              hasSelectionRef={hasSelectionRef}
               onToggleSelect={selection.toggleItem}
               onSetSelected={selection.setItemSelected}
               onOpenFolder={onOpenFolder}
@@ -402,7 +404,7 @@ export function DriveTileGrid({
                     isDropDisabled={isTrashView || activeDragIdSet.has(node.id)}
                     isSelected={selection.isItemSelected(node.id)}
                     isCoarsePointer={isCoarsePointer}
-                    hasSelection={hasSelection}
+                    hasSelectionRef={hasSelectionRef}
                     onToggleSelect={selection.toggleItem}
                     onSetSelected={selection.setItemSelected}
                     onOpenFolder={onOpenFolder}

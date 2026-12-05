@@ -4,7 +4,7 @@ import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { SideNav, SideNavHeading, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { type CSSProperties, useState } from "react";
+import { type CSSProperties, memo, useState } from "react";
 import { BrandLogo } from "../../../components/BrandLogo";
 import {
   CollapseSidebarIcon,
@@ -97,7 +97,7 @@ export interface DriveSidebarProps {
   readonly onCloseDrawer?: (() => void) | undefined;
 }
 
-export function DriveSidebar({
+export const DriveSidebar = memo(function DriveSidebar({
   instanceName,
   accountDisplayName,
   isAdmin,
@@ -291,4 +291,4 @@ export function DriveSidebar({
       </SideNavSection>
     </SideNav>
   );
-}
+});
