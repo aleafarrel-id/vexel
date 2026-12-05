@@ -404,14 +404,14 @@ describe("Backend Hardening: Upload Race, ZIP Cancel, Single-Stat Stream & Share
     const winningRes = r1.status === 201 ? r1 : r2;
     const { node } = NodeEnvelopeSchema.parse(await winningRes.json());
 
-    // Verify blob is intact and streaming calls storage.stat() ONLY once (knownSize forwarded!)
+    // Verify blob is intact and streaming uses node.size from DB without calling storage.stat()
     statCallCount = 0;
     const contentRes = await app.request(`${APP_ORIGIN}/api/nodes/${node.id}/content`, {
       headers: { Cookie: cookie },
     });
     expect(contentRes.status).toBe(200);
     expect(await contentRes.text()).toBe("immutable-file-payload-for-race-test");
-    expect(statCallCount).toBe(1);
+    expect(statCallCount).toBe(0);
 
     // Verify storageUsed was incremented exactly once
     const meRes = await app.request(`${APP_ORIGIN}/api/auth/me`, {

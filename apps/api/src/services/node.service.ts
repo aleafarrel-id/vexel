@@ -19,7 +19,14 @@ import type { Repositories } from "../db";
 import type { SubtreeMoveItem } from "../db/repositories/node.repo";
 import type { NodeRow } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
+import type { HttpStreamOutcome } from "../routes/stream-response";
 import type { ByteRange, StorageAdapter } from "../storage/adapter";
+import {
+  type ThumbnailCache,
+  computeStrongEtag,
+  matchesIfNoneMatch,
+  resolveThumbnailOutcome,
+} from "../storage/thumbnail-cache";
 import type { ThumbnailService } from "./thumbnail.service";
 
 /** Maximum total nodes (files + folders) allowed in a single recursive `POST /api/nodes/copy` request. */
@@ -278,18 +285,7 @@ export function buildArchiveZipStream(params: {
   return { stream, archiveFileName };
 }
 
-export type StreamContentOutcome =
-  | {
-      readonly kind: "stream";
-      readonly status: 200 | 206;
-      readonly stream: ReadableStream<Uint8Array>;
-      readonly headers: Record<string, string>;
-    }
-  | {
-      readonly kind: "redirect";
-      readonly url: string;
-      readonly headers: Record<string, string>;
-    };
+export type StreamContentOutcome = HttpStreamOutcome;
 
 export class NodeService {
   private readonly repos: Repositories;
@@ -300,6 +296,7 @@ export class NodeService {
     repos: Repositories,
     storage: StorageAdapter,
     thumbnailService?: ThumbnailService | undefined,
+    private readonly thumbnailCache?: ThumbnailCache | undefined,
   ) {
     this.repos = repos;
     this.storage = storage;
@@ -706,8 +703,17 @@ export class NodeService {
     if (source.thumbnailStatus === "READY" && source.thumbnailKey) {
       const newThumbKey = `thumbs/${newFileId}.webp`;
       try {
-        const thumbStat = await this.storage.stat(source.thumbnailKey);
-        if (thumbStat) {
+        const cachedThumb = await this.thumbnailCache?.get(source.thumbnailKey);
+        if (cachedThumb) {
+          await this.storage.putStream({
+            key: newThumbKey,
+            stream: cachedThumb.stream,
+            contentLength: cachedThumb.size,
+            mimeType: "image/webp",
+          });
+        } else {
+          const thumbStat = await this.storage.stat(source.thumbnailKey);
+          if (!thumbStat) return outcome.node;
           const { stream: thumbStream } = await this.storage.getStream({
             key: source.thumbnailKey,
             knownSize: thumbStat.size,
@@ -718,18 +724,18 @@ export class NodeService {
             contentLength: thumbStat.size,
             mimeType: "image/webp",
           });
-          await this.repos.nodes.updateThumbnailState({
-            ownerId,
-            nodeId: newFileId,
-            thumbnailStatus: "READY",
-            thumbnailKey: newThumbKey,
-          });
-          return {
-            ...outcome.node,
-            thumbnailStatus: "READY",
-            thumbnailKey: newThumbKey,
-          };
         }
+        await this.repos.nodes.updateThumbnailState({
+          ownerId,
+          nodeId: newFileId,
+          thumbnailStatus: "READY",
+          thumbnailKey: newThumbKey,
+        });
+        return {
+          ...outcome.node,
+          thumbnailStatus: "READY",
+          thumbnailKey: newThumbKey,
+        };
       } catch {
         // Thumbnail copy is best-effort; never fail a completed file copy.
       }
@@ -963,6 +969,13 @@ export class NodeService {
 
     if (outcome.blobKeysToDelete.length > 0) {
       await this.storage.deleteMany(outcome.blobKeysToDelete);
+      if (this.thumbnailCache) {
+        await Promise.all(
+          outcome.blobKeysToDelete
+            .filter((key) => key.startsWith("thumbs/"))
+            .map((key) => this.thumbnailCache?.delete(key).catch(() => undefined)),
+        );
+      }
     }
 
     return {
@@ -976,6 +989,13 @@ export class NodeService {
 
     if (outcome.blobKeysToDelete.length > 0) {
       await this.storage.deleteMany(outcome.blobKeysToDelete);
+      if (this.thumbnailCache) {
+        await Promise.all(
+          outcome.blobKeysToDelete
+            .filter((key) => key.startsWith("thumbs/"))
+            .map((key) => this.thumbnailCache?.delete(key).catch(() => undefined)),
+        );
+      }
     }
 
     return {
@@ -990,6 +1010,7 @@ export class NodeService {
     forceDownload: boolean;
     forceProxy?: boolean | undefined;
     rangeHeader?: string | undefined;
+    ifNoneMatch?: string | undefined;
   }): Promise<StreamContentOutcome> {
     const node = await this.repos.nodes.findByIdForOwner(params.ownerId, params.nodeId);
     if (!node || node.deletedAt !== null || node.type !== "FILE" || !node.storageKey) {
@@ -1019,16 +1040,34 @@ export class NodeService {
       };
     }
 
-    const stat = await this.storage.stat(node.storageKey);
-    if (!stat) {
-      throw new AppError("NODE_NOT_FOUND", 404, "File content is unavailable.");
+    // Use database size when available to avoid an extra HeadObject call on R2/S3.
+    let fileSize = node.size >= 0 ? node.size : -1;
+    let statEtag: string | undefined;
+    if (fileSize < 0) {
+      const stat = await this.storage.stat(node.storageKey);
+      if (!stat) {
+        throw new AppError("NODE_NOT_FOUND", 404, "File content is unavailable.");
+      }
+      fileSize = stat.size;
+      statEtag = stat.etag;
     }
 
-    const parsedRange = parseHttpByteRange(params.rangeHeader, stat.size);
+    const etag = statEtag ?? computeStrongEtag(["file", node.storageKey, fileSize]);
+    if (!params.rangeHeader && matchesIfNoneMatch(params.ifNoneMatch, etag)) {
+      return {
+        kind: "not-modified",
+        headers: {
+          ETag: etag,
+          "Cache-Control": "private, no-cache",
+        },
+      };
+    }
+
+    const parsedRange = parseHttpByteRange(params.rangeHeader, fileSize);
     const streamResult = await this.storage.getStream({
       key: node.storageKey,
       range: parsedRange ?? undefined,
-      knownSize: stat.size,
+      knownSize: fileSize,
     });
 
     const disposition = resolveContentDisposition({
@@ -1043,12 +1082,9 @@ export class NodeService {
       "Accept-Ranges": "bytes",
       "Content-Length": streamResult.contentLength.toString(),
       "Cache-Control": "private, no-cache",
+      ETag: etag,
       ...disposition.securityHeaders,
     };
-
-    if (stat.etag) {
-      headers.ETag = stat.etag;
-    }
 
     if (parsedRange) {
       headers["Content-Range"] =
@@ -1151,7 +1187,11 @@ export class NodeService {
     return { thumbnailStatus: saved.thumbnailStatus };
   }
 
-  public async streamFileThumbnail(ownerId: string, nodeId: string): Promise<StreamContentOutcome> {
+  public async streamFileThumbnail(
+    ownerId: string,
+    nodeId: string,
+    ifNoneMatch?: string | undefined,
+  ): Promise<StreamContentOutcome> {
     const node = await this.repos.nodes.findByIdForOwner(ownerId, nodeId);
     if (
       !node ||
@@ -1163,41 +1203,17 @@ export class NodeService {
       throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
     }
 
-    if (this.storage.supportsPresignedUrls && this.storage.getPresignedDownloadUrl) {
-      const url = await this.storage.getPresignedDownloadUrl({
-        key: node.thumbnailKey,
-        fileName: `${node.id}.webp`,
-        mimeType: "image/webp",
-        inline: true,
-        expiresInSec: 300,
-      });
-      return {
-        kind: "redirect",
-        url,
-        headers: { "Cache-Control": "private, no-store" },
-      };
-    }
-
-    const stat = await this.storage.stat(node.thumbnailKey);
-    if (!stat) {
+    const outcome = await resolveThumbnailOutcome({
+      storage: this.storage,
+      cache: this.thumbnailCache,
+      thumbnailKey: node.thumbnailKey,
+      updatedAt: node.updatedAt,
+      ifNoneMatch,
+    });
+    if (!outcome) {
       throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
     }
-
-    const streamResult = await this.storage.getStream({
-      key: node.thumbnailKey,
-      knownSize: stat.size,
-    });
-    return {
-      kind: "stream",
-      status: 200,
-      stream: streamResult.stream,
-      headers: {
-        "Content-Type": "image/webp",
-        "Content-Length": streamResult.contentLength.toString(),
-        "Cache-Control": "private, max-age=86400",
-        "X-Content-Type-Options": "nosniff",
-      },
-    };
+    return outcome;
   }
 
   /**

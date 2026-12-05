@@ -162,6 +162,7 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
           forceDownload,
           forceProxy,
           rangeHeader: c.req.header("range"),
+          ifNoneMatch: c.req.header("if-none-match"),
         });
 
         return sendStreamOutcome(c, outcome);
@@ -170,7 +171,11 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
     .get("/:id/thumbnail", zValidator("param", NodeIdParamSchema, zodHook), async (c) => {
       const user = c.get("user");
       const { id } = c.req.valid("param");
-      const outcome = await deps.nodeService.streamFileThumbnail(user.id, id);
+      const outcome = await deps.nodeService.streamFileThumbnail(
+        user.id,
+        id,
+        c.req.header("if-none-match"),
+      );
       return sendStreamOutcome(c, outcome);
     })
     .put(

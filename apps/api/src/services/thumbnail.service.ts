@@ -4,6 +4,7 @@ import sharp from "sharp";
 import type { Repositories } from "../db";
 import { AppError } from "../errors/app-error";
 import type { StorageAdapter } from "../storage/adapter";
+import type { ThumbnailCache } from "../storage/thumbnail-cache";
 
 /** Maximum source image byte size eligible for in-process decoding (anti-OOM). */
 const MAX_THUMBNAIL_SOURCE_BYTES = 50 * 1024 * 1024; // 50 MiB
@@ -26,6 +27,7 @@ export interface ThumbnailServiceDeps {
   readonly logger: Logger;
   readonly maxConcurrency: number;
   readonly maxQueueSize?: number | undefined;
+  readonly cache?: ThumbnailCache | undefined;
 }
 
 /**
@@ -39,6 +41,7 @@ export class ThumbnailService {
   private readonly logger: Logger;
   private readonly maxConcurrency: number;
   private readonly maxQueueSize: number;
+  private readonly cache: ThumbnailCache | undefined;
 
   private readonly queue: ThumbnailJob[] = [];
   private readonly queuedIds = new Set<string>();
@@ -52,6 +55,7 @@ export class ThumbnailService {
     this.logger = deps.logger;
     this.maxConcurrency = Math.max(1, deps.maxConcurrency);
     this.maxQueueSize = deps.maxQueueSize ?? DEFAULT_MAX_QUEUE_SIZE;
+    this.cache = deps.cache;
   }
 
   public getQueueDepth(): number {
@@ -148,9 +152,11 @@ export class ThumbnailService {
 
     if (!updated) {
       await this.storage.delete(thumbKey).catch(() => undefined);
+      await this.cache?.delete(thumbKey).catch(() => undefined);
       throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
     }
 
+    await this.cache?.put(thumbKey, webpUint8).catch(() => undefined);
     return { thumbnailStatus: "READY", thumbnailKey: thumbKey };
   }
 
@@ -305,6 +311,9 @@ export class ThumbnailService {
       // Clean up orphaned thumbnail if node was trashed/deleted concurrently during generation
       if (!updated) {
         await this.storage.delete(thumbKey).catch(() => undefined);
+        await this.cache?.delete(thumbKey).catch(() => undefined);
+      } else {
+        await this.cache?.put(thumbKey, webpUint8).catch(() => undefined);
       }
     } catch (err) {
       this.logger.warn(

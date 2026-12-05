@@ -12,6 +12,10 @@ export type HttpStreamOutcome =
       readonly status: 200 | 206;
       readonly stream: ReadableStream<Uint8Array>;
       readonly headers: Record<string, string>;
+    }
+  | {
+      readonly kind: "not-modified";
+      readonly headers: Record<string, string>;
     };
 
 /**
@@ -24,6 +28,13 @@ export function sendStreamOutcome(c: Context, outcome: HttpStreamOutcome): Respo
       c.header(k, v);
     }
     return c.redirect(outcome.url, 302);
+  }
+
+  if (outcome.kind === "not-modified") {
+    return new Response(null, {
+      status: 304,
+      headers: outcome.headers,
+    });
   }
 
   return new Response(outcome.stream, {

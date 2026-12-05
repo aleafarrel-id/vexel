@@ -13,6 +13,11 @@ import type { Repositories } from "../db";
 import type { NodeRow, ShareRow } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
 import type { StorageAdapter } from "../storage/adapter";
+import {
+  type ThumbnailCache,
+  computeStrongEtag,
+  resolveThumbnailOutcome,
+} from "../storage/thumbnail-cache";
 import type { StreamContentOutcome } from "./node.service";
 import { buildArchiveZipStream, parseHttpByteRange, toNodeDto } from "./node.service";
 
@@ -210,6 +215,7 @@ export class ShareService {
     private readonly repos: Repositories,
     private readonly storage: StorageAdapter,
     private readonly appSecret: string,
+    private readonly thumbnailCache?: ThumbnailCache | undefined,
   ) {}
 
   // ---- Owner endpoints ------------------------------------------------
@@ -649,10 +655,16 @@ export class ShareService {
       };
     }
 
-    const stat = await this.storage.stat(node.storageKey);
-    if (!stat) throw new AppError("NODE_NOT_FOUND", 404, "File content is unavailable.");
+    let fileSize = node.size >= 0 ? node.size : -1;
+    let statEtag: string | undefined;
+    if (fileSize < 0) {
+      const stat = await this.storage.stat(node.storageKey);
+      if (!stat) throw new AppError("NODE_NOT_FOUND", 404, "File content is unavailable.");
+      fileSize = stat.size;
+      statEtag = stat.etag;
+    }
 
-    const parsedRange = parseHttpByteRange(params.rangeHeader, stat.size);
+    const parsedRange = parseHttpByteRange(params.rangeHeader, fileSize);
 
     // Prevent maxDownloads bypass via direct `Range: bytes=1-` requests:
     // uncounted mid-stream seeks (start > 0) require a signed seek cookie issued after
@@ -678,17 +690,18 @@ export class ShareService {
     const streamResult = await this.storage.getStream({
       key: node.storageKey,
       range: parsedRange ?? undefined,
-      knownSize: stat.size,
+      knownSize: fileSize,
     });
+    const etag = statEtag ?? computeStrongEtag(["file", node.storageKey, fileSize]);
     const headers: Record<string, string> = {
       "Content-Type": disposition.safeContentType,
       "Content-Disposition": disposition.contentDispositionHeader,
       "Accept-Ranges": "bytes",
       "Content-Length": streamResult.contentLength.toString(),
       "Cache-Control": "private, no-cache",
+      ETag: etag,
       ...disposition.securityHeaders,
     };
-    if (stat.etag) headers.ETag = stat.etag;
     if (parsedRange) {
       headers["Content-Range"] =
         `bytes ${parsedRange.start}-${parsedRange.end}/${streamResult.size}`;
@@ -706,6 +719,7 @@ export class ShareService {
   async streamShareThumbnail(
     ctx: ShareAccessContext,
     nodeId: string,
+    ifNoneMatch?: string | undefined,
   ): Promise<StreamContentOutcome> {
     const node = await this.repos.nodes.findById(nodeId);
     if (!node || node.deletedAt !== null) {
@@ -717,35 +731,15 @@ export class ShareService {
       throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
     }
 
-    if (this.storage.supportsPresignedUrls && this.storage.getPresignedDownloadUrl) {
-      const url = await this.storage.getPresignedDownloadUrl({
-        key: node.thumbnailKey,
-        fileName: `${node.id}.webp`,
-        mimeType: "image/webp",
-        inline: true,
-        expiresInSec: 300,
-      });
-      return { kind: "redirect", url, headers: { "Cache-Control": "private, no-store" } };
-    }
-
-    const stat = await this.storage.stat(node.thumbnailKey);
-    if (!stat) throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
-
-    const streamResult = await this.storage.getStream({
-      key: node.thumbnailKey,
-      knownSize: stat.size,
+    const outcome = await resolveThumbnailOutcome({
+      storage: this.storage,
+      cache: this.thumbnailCache,
+      thumbnailKey: node.thumbnailKey,
+      updatedAt: node.updatedAt,
+      ifNoneMatch,
     });
-    return {
-      kind: "stream",
-      status: 200,
-      stream: streamResult.stream,
-      headers: {
-        "Content-Type": "image/webp",
-        "Content-Length": streamResult.contentLength.toString(),
-        "Cache-Control": "private, max-age=86400",
-        "X-Content-Type-Options": "nosniff",
-      },
-    };
+    if (!outcome) throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
+    return outcome;
   }
 
   async createGuestFolder(

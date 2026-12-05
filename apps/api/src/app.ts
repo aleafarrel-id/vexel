@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import pino, { type Logger } from "pino";
@@ -26,6 +27,7 @@ import { ShareService } from "./services/share.service";
 import { ThumbnailService } from "./services/thumbnail.service";
 import { UploadService } from "./services/upload.service";
 import type { StorageAdapter } from "./storage/adapter";
+import { ThumbnailCache } from "./storage/thumbnail-cache";
 import type { HonoAppBindings } from "./types/context";
 
 export interface AppDependencies {
@@ -47,11 +49,15 @@ export function createApp(deps: AppDependencies) {
   const appSecret = resolveAppSecret(deps.env);
 
   const rateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
+  const thumbnailCache = new ThumbnailCache({
+    cacheDir: join(deps.env.DATA_DIR, "cache", "thumbs"),
+  });
   const thumbnailService = new ThumbnailService({
     repos: deps.db.repos,
     storage: deps.storage,
     logger,
     maxConcurrency: deps.env.MAX_THUMBNAIL_CONCURRENCY,
+    cache: thumbnailCache,
   });
   const housekeepingJob = new HousekeepingJob({
     repos: deps.db.repos,
@@ -64,8 +70,13 @@ export function createApp(deps: AppDependencies) {
   });
 
   const authService = new AuthService(deps.db.repos);
-  const nodeService = new NodeService(deps.db.repos, deps.storage, thumbnailService);
-  const shareService = new ShareService(deps.db.repos, deps.storage, appSecret);
+  const nodeService = new NodeService(
+    deps.db.repos,
+    deps.storage,
+    thumbnailService,
+    thumbnailCache,
+  );
+  const shareService = new ShareService(deps.db.repos, deps.storage, appSecret, thumbnailCache);
   const uploadService = new UploadService(deps.db.repos, deps.storage, thumbnailService);
   const adminService = new AdminService({
     env: deps.env,

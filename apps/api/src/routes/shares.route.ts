@@ -227,7 +227,11 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           requiredPermission: "VIEWER",
           getUnlockCookie: (shareId) => getCookie(c, shareUnlockCookieName(shareId)),
         });
-        const outcome = await shareService.streamShareThumbnail(ctx, nodeId);
+        const outcome = await shareService.streamShareThumbnail(
+          ctx,
+          nodeId,
+          c.req.header("if-none-match"),
+        );
 
         return sendStreamOutcome(c, outcome);
       },
