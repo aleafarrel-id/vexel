@@ -1,0 +1,386 @@
+import {
+  type CopyNodesRequest,
+  MAX_NODE_NAME_LENGTH,
+  type NodeDto,
+  isWithinMaterializedPath,
+} from "@vexel/shared";
+import type { Repositories } from "../db";
+import type { NodeRow } from "../db/schema/types";
+import { AppError } from "../errors/app-error";
+import type { StorageAdapter } from "../storage/adapter";
+import type { ThumbnailCache } from "../storage/thumbnail-cache";
+
+/** Maximum total nodes (files + folders) allowed in a single recursive `POST /api/nodes/copy` request. */
+export const MAX_COPY_NODES = 2_000;
+
+function resolveCopyNameFromSet(
+  existingLowerNames: Set<string>,
+  originalName: string,
+  isFolder: boolean,
+): string {
+  if (!existingLowerNames.has(originalName.toLowerCase())) {
+    existingLowerNames.add(originalName.toLowerCase());
+    return originalName;
+  }
+
+  const lastDot = isFolder ? -1 : originalName.lastIndexOf(".");
+  const hasExtension = lastDot > 0 && lastDot < originalName.length - 1;
+  const rawStem = hasExtension ? originalName.slice(0, lastDot) : originalName;
+  const ext = hasExtension ? originalName.slice(lastDot) : "";
+
+  for (let attempt = 1; attempt <= 1000; attempt += 1) {
+    const suffix = attempt === 1 ? " (copy)" : ` (copy ${attempt})`;
+    const maxStemLength = Math.max(1, MAX_NODE_NAME_LENGTH - suffix.length - ext.length);
+    const candidate = `${rawStem.slice(0, maxStemLength)}${suffix}${ext}`;
+    const lower = candidate.toLowerCase();
+    if (!existingLowerNames.has(lower)) {
+      existingLowerNames.add(lower);
+      return candidate;
+    }
+  }
+
+  throw new AppError(
+    "NAME_CONFLICT",
+    409,
+    `Could not find an available copy name for "${originalName}".`,
+  );
+}
+
+async function copySingleFile(params: {
+  readonly repos: Repositories;
+  readonly storage: StorageAdapter;
+  readonly thumbnailCache?: ThumbnailCache | undefined;
+  readonly ownerId: string;
+  readonly source: NodeRow;
+  readonly parentId: string | null;
+  readonly parentPath: string;
+  readonly name: string;
+  readonly workspacePlanBytes?: number | undefined;
+  readonly workspaceBudget?: { remainingBytes: number } | undefined;
+}): Promise<NodeRow> {
+  const {
+    repos,
+    storage,
+    thumbnailCache,
+    ownerId,
+    source,
+    parentId,
+    parentPath,
+    name,
+    workspacePlanBytes,
+    workspaceBudget,
+  } = params;
+
+  if (workspaceBudget && source.size > workspaceBudget.remainingBytes) {
+    throw new AppError(
+      "QUOTA_EXCEEDED",
+      413,
+      "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
+    );
+  }
+
+  const newFileId = Bun.randomUUIDv7();
+  const newBlobKey = `blobs/${newFileId}`;
+  const mimeType = source.mimeType ?? "application/octet-stream";
+
+  if (source.storageKey) {
+    const { stream: sourceStream } = await storage.getStream({
+      key: source.storageKey,
+      knownSize: source.size,
+    });
+    await storage.putStream({
+      key: newBlobKey,
+      stream: sourceStream,
+      contentLength: source.size,
+      mimeType,
+    });
+  } else {
+    const emptyStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    });
+    await storage.putStream({
+      key: newBlobKey,
+      stream: emptyStream,
+      contentLength: 0,
+      mimeType,
+    });
+  }
+
+  const outcome = await repos.nodes.insertFileNodeWithQuota({
+    id: newFileId,
+    ownerId,
+    parentId,
+    type: "FILE",
+    name,
+    path: `${parentPath}${newFileId}/`,
+    size: source.size,
+    mimeType: source.mimeType,
+    storageKey: newBlobKey,
+    thumbnailStatus: "NONE",
+    workspacePlanBytes:
+      workspacePlanBytes !== undefined && workspacePlanBytes > 0 ? workspacePlanBytes : undefined,
+  });
+
+  if (!outcome.ok) {
+    await storage.delete(newBlobKey).catch(() => undefined);
+    if (outcome.reason === "WORKSPACE_QUOTA_EXCEEDED") {
+      throw new AppError(
+        "QUOTA_EXCEEDED",
+        413,
+        "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
+      );
+    }
+    if (outcome.reason === "QUOTA_EXCEEDED") {
+      throw new AppError(
+        "QUOTA_EXCEEDED",
+        413,
+        "Storage quota exceeded. Free up space or contact your administrator.",
+      );
+    }
+    throw new AppError(
+      "NAME_CONFLICT",
+      409,
+      `An item named "${name}" already exists in the destination folder.`,
+    );
+  }
+
+  if (workspaceBudget) {
+    workspaceBudget.remainingBytes = Math.max(0, workspaceBudget.remainingBytes - source.size);
+  }
+
+  if (source.thumbnailStatus === "READY" && source.thumbnailKey) {
+    const newThumbKey = `thumbs/${newFileId}.webp`;
+    try {
+      const cachedThumb = await thumbnailCache?.get(source.thumbnailKey);
+      if (cachedThumb) {
+        await storage.putStream({
+          key: newThumbKey,
+          stream: cachedThumb.stream,
+          contentLength: cachedThumb.size,
+          mimeType: "image/webp",
+        });
+      } else {
+        const thumbStat = await storage.stat(source.thumbnailKey);
+        if (!thumbStat) return outcome.node;
+        const { stream: thumbStream } = await storage.getStream({
+          key: source.thumbnailKey,
+          knownSize: thumbStat.size,
+        });
+        await storage.putStream({
+          key: newThumbKey,
+          stream: thumbStream,
+          contentLength: thumbStat.size,
+          mimeType: "image/webp",
+        });
+      }
+      await repos.nodes.updateThumbnailState({
+        ownerId,
+        nodeId: newFileId,
+        thumbnailStatus: "READY",
+        thumbnailKey: newThumbKey,
+      });
+      return {
+        ...outcome.node,
+        thumbnailStatus: "READY",
+        thumbnailKey: newThumbKey,
+      };
+    } catch {
+      // Thumbnail copy is best-effort; never fail a completed file copy.
+    }
+  }
+
+  return outcome.node;
+}
+
+/**
+ * Recursively copies selected files and folder subtrees into `targetParentId` with
+ * circular-copy protection, `MAX_COPY_NODES` cap, atomic quota enforcement, and
+ * single-query sibling name disambiguation.
+ */
+export async function copyNodesSubtree(params: {
+  readonly repos: Repositories;
+  readonly storage: StorageAdapter;
+  readonly thumbnailCache?: ThumbnailCache | undefined;
+  readonly ownerId: string;
+  readonly input: CopyNodesRequest;
+  readonly toDto: (row: NodeRow) => NodeDto;
+}): Promise<{ copiedCount: number; nodes: NodeDto[] }> {
+  const { repos, storage, thumbnailCache, ownerId, input, toDto } = params;
+  const uniqueNodeIds = [...new Set(input.nodeIds)];
+  const sourceNodes = await repos.nodes.findManyByIdsForOwner(ownerId, uniqueNodeIds);
+  if (sourceNodes.length !== uniqueNodeIds.length) {
+    throw new AppError("NODE_NOT_FOUND", 404, "One or more selected items were not found.");
+  }
+
+  for (const node of sourceNodes) {
+    if (node.deletedAt !== null) {
+      throw new AppError("INVALID_NODE_MOVE", 400, "Cannot copy items that are in Trash.");
+    }
+  }
+
+  let targetParentPath = "/";
+  if (input.targetParentId !== null) {
+    const targetFolder = await repos.nodes.findByIdForOwner(ownerId, input.targetParentId);
+    if (!targetFolder || targetFolder.deletedAt !== null || targetFolder.type !== "FOLDER") {
+      throw new AppError("NODE_NOT_FOUND", 404, "Destination folder was not found.");
+    }
+
+    for (const source of sourceNodes) {
+      if (
+        source.type === "FOLDER" &&
+        isWithinMaterializedPath({
+          rootId: source.id,
+          rootPath: source.path,
+          targetId: targetFolder.id,
+          targetPath: targetFolder.path,
+        })
+      ) {
+        throw new AppError(
+          "INVALID_NODE_MOVE",
+          400,
+          "Cannot copy a folder into itself or one of its subfolders.",
+        );
+      }
+    }
+    targetParentPath = targetFolder.path;
+  }
+
+  // Deduplicate nested selections so descendants of a selected folder are copied once
+  const sortedSources = [...sourceNodes].sort((a, b) => a.path.length - b.path.length);
+  const rootSources: NodeRow[] = [];
+  for (const candidate of sortedSources) {
+    const coveredBySelectedFolder = rootSources.some(
+      (existing) => existing.type === "FOLDER" && candidate.path.startsWith(existing.path),
+    );
+    if (!coveredBySelectedFolder) {
+      rootSources.push(candidate);
+    }
+  }
+
+  // Snapshot all folder subtrees upfront to enforce MAX_COPY_NODES (prevents zero-quota folder amplification DoS)
+  const folderSources = rootSources.filter((s) => s.type === "FOLDER");
+  const subtreesByRootId = new Map<string, NodeRow[]>();
+  let plannedCopyNodeCount = rootSources.filter((s) => s.type === "FILE").length;
+  for (const folder of folderSources) {
+    const subtree = await repos.nodes.listActiveSubtreeNodes({
+      ownerId,
+      rootPaths: [folder.path],
+    });
+    plannedCopyNodeCount += subtree.length;
+    if (plannedCopyNodeCount > MAX_COPY_NODES) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        `Copy operation exceeds the maximum limit of ${MAX_COPY_NODES} items.`,
+      );
+    }
+    subtreesByRootId.set(folder.id, subtree);
+  }
+
+  // Fetch existing sibling names once for destination folder (eliminates up to 1,000 queries/item)
+  const existingSiblingNames = new Set(
+    (await repos.nodes.listActiveSiblingNames(ownerId, input.targetParentId)).map((n) =>
+      n.toLowerCase(),
+    ),
+  );
+
+  // Check workspace storage plan capacity once per batch (authoritative atomic check also runs per file in DB tx).
+  const planBytes = await repos.settings.get("storage_plan_bytes");
+  let workspaceBudget: { remainingBytes: number } | undefined;
+  if (planBytes > 0) {
+    const stats = await repos.users.getAdminStats();
+    workspaceBudget = { remainingBytes: Math.max(0, planBytes - stats.totalStorageUsed) };
+  }
+
+  const copiedNodes: NodeDto[] = [];
+
+  for (const source of rootSources) {
+    if (source.type === "FILE") {
+      const copyName = resolveCopyNameFromSet(existingSiblingNames, source.name, false);
+      const copiedFile = await copySingleFile({
+        repos,
+        storage,
+        thumbnailCache,
+        ownerId,
+        source,
+        parentId: input.targetParentId,
+        parentPath: targetParentPath,
+        name: copyName,
+        workspacePlanBytes: planBytes,
+        workspaceBudget,
+      });
+      copiedNodes.push(toDto(copiedFile));
+      continue;
+    }
+
+    const subtree = subtreesByRootId.get(source.id) ?? [];
+
+    if (workspaceBudget) {
+      const subtreeBytes = subtree.reduce(
+        (sum, item) => (item.type === "FILE" ? sum + item.size : sum),
+        0,
+      );
+      if (subtreeBytes > workspaceBudget.remainingBytes) {
+        throw new AppError(
+          "QUOTA_EXCEEDED",
+          413,
+          "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
+        );
+      }
+    }
+
+    const copyName = resolveCopyNameFromSet(existingSiblingNames, source.name, true);
+    const newRootFolderId = Bun.randomUUIDv7();
+    const newRootPath = `${targetParentPath}${newRootFolderId}/`;
+    const createdRoot = await repos.nodes.createFolderNode({
+      id: newRootFolderId,
+      ownerId,
+      parentId: input.targetParentId,
+      type: "FOLDER",
+      name: copyName,
+      path: newRootPath,
+    });
+    copiedNodes.push(toDto(createdRoot));
+
+    const idMap = new Map<string, { id: string; path: string }>([
+      [source.id, { id: newRootFolderId, path: newRootPath }],
+    ]);
+
+    for (const descendant of subtree) {
+      if (descendant.id === source.id) continue;
+      const mappedParent = descendant.parentId ? idMap.get(descendant.parentId) : undefined;
+      if (!mappedParent) continue;
+
+      if (descendant.type === "FOLDER") {
+        const newFolderId = Bun.randomUUIDv7();
+        const newFolderPath = `${mappedParent.path}${newFolderId}/`;
+        await repos.nodes.createFolderNode({
+          id: newFolderId,
+          ownerId,
+          parentId: mappedParent.id,
+          type: "FOLDER",
+          name: descendant.name,
+          path: newFolderPath,
+        });
+        idMap.set(descendant.id, { id: newFolderId, path: newFolderPath });
+      } else {
+        await copySingleFile({
+          repos,
+          storage,
+          thumbnailCache,
+          ownerId,
+          source: descendant,
+          parentId: mappedParent.id,
+          parentPath: mappedParent.path,
+          name: descendant.name,
+          workspacePlanBytes: planBytes,
+          workspaceBudget,
+        });
+      }
+    }
+  }
+
+  return { copiedCount: copiedNodes.length, nodes: copiedNodes };
+}

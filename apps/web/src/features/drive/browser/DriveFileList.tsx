@@ -2,31 +2,17 @@ import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Icon } from "@astryxdesign/core/Icon";
-import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import {
   Table,
-  TableBody,
-  TableCell,
-  type TableColumn,
-  TableHeader,
-  TableHeaderCell,
   type TablePlugin,
-  TableRow,
-  pixel,
-  proportional,
   useTableColumnResize,
   useTableSelection,
   useTableSortable,
 } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import {
-  type NodeDto,
-  type NodeSortField,
-  type SortDirection,
-  formatBytes,
-} from "@vexel/shared/core";
+import type { NodeDto, NodeSortField, SortDirection } from "@vexel/shared/core";
 import {
   type MouseEvent,
   type MutableRefObject,
@@ -43,12 +29,12 @@ import {
   useState,
 } from "react";
 import { EmptyIllustration } from "../../../components/EmptyIllustration";
-import { MiddleTruncateName } from "../../../components/MiddleTruncateName";
-import { NodePreview } from "../../../components/NodePreview";
-import { ErrorCircleIcon, FileIcon, PeopleIcon, StarSolidIcon } from "../../../lib/icons";
+import { ErrorCircleIcon } from "../../../lib/icons";
 import { type DriveViewMode, useViewStore } from "../../../stores/view.store";
-import { type DriveDestination, formatNodeDate } from "../layout/drive-destinations";
-import { DriveTableRowDndMount, type RowDndListeners } from "./DriveDndPrimitives";
+import type { DriveDestination } from "../layout/drive-destinations";
+import type { RowDndListeners } from "./DriveDndPrimitives";
+import { DriveFileListSkeleton, DriveTileGridSkeleton } from "./DriveFileListSkeleton";
+import { useDriveFileColumns } from "./use-drive-file-columns";
 import type { DriveSelectionController } from "./use-drive-selection";
 import {
   LIST_DEFAULT_ROW_HEIGHT_PX,
@@ -59,38 +45,6 @@ import {
   shouldPrefetchNextPage,
 } from "./virtual-layout";
 
-/**
- * Attaches desktop `@dnd-kit/core` draggable & droppable registration directly onto the
- * enclosing `<tr>` of each mounted virtualized table row without re-rendering the table.
- * Skips mounting DnD hooks entirely on touch/compact viewports where DnD is disabled.
- */
-function DriveTableRowDndCell({
-  node,
-  isDndEnabled,
-  isDropDisabled,
-  listenersMapRef,
-}: {
-  readonly node: NodeDto;
-  readonly isDndEnabled: boolean;
-  readonly isDropDisabled: boolean;
-  readonly listenersMapRef: MutableRefObject<Map<string, RowDndListeners>>;
-}) {
-  if (!isDndEnabled) {
-    return (
-      <VStack gap={0} hAlign="center" vAlign="center">
-        <NodePreview node={node} size="sm" />
-      </VStack>
-    );
-  }
-  return (
-    <DriveTableRowDndMount
-      node={node}
-      isDropDisabled={isDropDisabled}
-      listenersMapRef={listenersMapRef}
-    />
-  );
-}
-
 const INTERACTIVE_ROW_TARGET_SELECTOR =
   'button, a, input, label, [role="checkbox"], [role="separator"], [data-vexel-node-open]';
 const DND_IGNORE_ROW_TARGET_SELECTOR =
@@ -100,103 +54,7 @@ const LazyDriveTileGrid = lazy(() =>
   import("./DriveTileGrid").then((mod) => ({ default: mod.DriveTileGrid })),
 );
 
-const SKELETON_NAME_WIDTHS = [156, 204, 132, 180, 96];
-const SKELETON_TILE_KEYS = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const LIST_PREFETCH_ROW_THRESHOLD = 15;
-
-function DriveTileGridSkeleton() {
-  return (
-    <VStack data-vexel-drive-tiles="" width="100%" aria-busy="true">
-      {SKELETON_TILE_KEYS.map((key, index) => (
-        <Card key={key} variant="muted" padding={3}>
-          <VStack gap={3}>
-            <Skeleton width="100%" height={96} index={index * 2} />
-            <VStack gap={1}>
-              <Skeleton width="72%" height={16} index={index * 2 + 1} />
-              <Skeleton width="45%" height={12} index={index * 2 + 2} />
-            </VStack>
-          </VStack>
-        </Card>
-      ))}
-    </VStack>
-  );
-}
-
-function DriveFileListSkeleton({
-  isTrashView,
-  showSharingColumn,
-  isPhoneViewport,
-}: {
-  readonly isTrashView: boolean;
-  readonly showSharingColumn: boolean;
-  readonly isPhoneViewport: boolean;
-}) {
-  return (
-    <Card data-vexel-drive-table="" variant="muted" padding={0} width="100%" aria-busy="true">
-      <Table density="spacious" dividers="rows" textOverflow="truncate">
-        <TableHeader>
-          <TableRow>
-            <TableHeaderCell>
-              <Skeleton width={16} height={16} radius={1} />
-            </TableHeaderCell>
-            <TableHeaderCell>
-              <Skeleton width={16} height={16} />
-            </TableHeaderCell>
-            <TableHeaderCell>Name</TableHeaderCell>
-            {!isPhoneViewport && (
-              <>
-                <TableHeaderCell>{isTrashView ? "Deleted" : "Modified"}</TableHeaderCell>
-                <TableHeaderCell>File size</TableHeaderCell>
-              </>
-            )}
-            {showSharingColumn && <TableHeaderCell>Sharing</TableHeaderCell>}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {SKELETON_NAME_WIDTHS.map((nameWidth, rowIndex) => (
-            <TableRow key={nameWidth}>
-              <TableCell>
-                <Skeleton width={16} height={16} index={rowIndex * 5} radius={1} />
-              </TableCell>
-              <TableCell>
-                <Skeleton width={24} height={24} index={rowIndex * 5 + 1} />
-              </TableCell>
-              <TableCell>
-                {isPhoneViewport ? (
-                  <VStack gap={1}>
-                    <Skeleton
-                      width={Math.min(nameWidth, 160)}
-                      height={14}
-                      index={rowIndex * 5 + 2}
-                    />
-                    <Skeleton width={108} height={12} index={rowIndex * 5 + 3} />
-                  </VStack>
-                ) : (
-                  <Skeleton width={nameWidth} height={16} index={rowIndex * 5 + 2} />
-                )}
-              </TableCell>
-              {!isPhoneViewport && (
-                <>
-                  <TableCell>
-                    <Skeleton width={96} height={16} index={rowIndex * 5 + 3} />
-                  </TableCell>
-                  <TableCell>
-                    <Skeleton width={48} height={16} index={rowIndex * 5 + 4} />
-                  </TableCell>
-                </>
-              )}
-              {showSharingColumn && (
-                <TableCell>
-                  <Skeleton width={56} height={16} index={rowIndex * 5 + 5} />
-                </TableCell>
-              )}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </Card>
-  );
-}
 
 export interface DriveFileListProps {
   readonly items: readonly NodeDto[];
@@ -421,165 +279,18 @@ export const DriveFileList = memo(function DriveFileList({
     return items.slice(firstVisibleIndex, lastVisibleIndex + 1);
   }, [firstVisibleIndex, isListActive, items, lastVisibleIndex]);
 
-  const columns = useMemo<TableColumn<NodeDto>[]>(
-    () => [
-      {
-        key: "type",
-        header: <Icon icon={FileIcon} color="secondary" size="md" label="File type" />,
-        width: pixel(28),
-        align: "center",
-        sortable: false,
-        renderCell: (node) =>
-          isDndEnabled ? (
-            <DriveTableRowDndCell
-              node={node}
-              isDndEnabled={isDndEnabled}
-              isDropDisabled={isTrashView || activeDragIdSet.has(node.id)}
-              listenersMapRef={rowDndListenersMapRef}
-            />
-          ) : (
-            <NodePreview node={node} size="sm" />
-          ),
-      },
-      {
-        key: "name",
-        header: "Name",
-        width: proportional(2.5, { minWidth: 180 }),
-        sortable: !isSearchActive,
-        renderCell: (node) => {
-          const isFolder = node.type === "FOLDER";
-          const name = isTrashView ? (
-            <MiddleTruncateName name={node.name} isFolder={isFolder} />
-          ) : isFolder ? (
-            <Button
-              data-vexel-node-open=""
-              variant="ghost"
-              size="sm"
-              label={node.name}
-              onClick={() => onOpenFolder(node)}
-            >
-              <MiddleTruncateName name={node.name} isFolder />
-            </Button>
-          ) : (
-            <Button
-              data-vexel-node-open=""
-              variant="ghost"
-              size="sm"
-              label={node.name}
-              onClick={() => onOpenFile(node)}
-            >
-              <MiddleTruncateName name={node.name} />
-            </Button>
-          );
-
-          return (
-            <VStack data-vexel-name-cell-wrap="" gap={0.5} width="100%">
-              <HStack data-vexel-name-cell="" vAlign="center" hAlign="between" gap={2} width="100%">
-                <VStack data-vexel-truncate-wrap="" gap={0}>
-                  {name}
-                </VStack>
-                {!isTrashView && node.isStarred && (
-                  <VStack
-                    data-vexel-row-star=""
-                    vAlign="center"
-                    hAlign="center"
-                    aria-label="Starred"
-                  >
-                    <Icon icon={StarSolidIcon} color="accent" size="xsm" />
-                  </VStack>
-                )}
-              </HStack>
-              {isPhoneViewport && (
-                <HStack vAlign="center" gap={1.5} wrap="nowrap">
-                  <Text
-                    type="supporting"
-                    size="xsm"
-                    color="secondary"
-                    hasTabularNumbers
-                    maxLines={1}
-                  >
-                    {node.type === "FOLDER"
-                      ? `Folder · ${formatNodeDate(
-                          isTrashView && node.deletedAt ? node.deletedAt : node.updatedAt,
-                        )}`
-                      : `${formatBytes(node.size)} · ${formatNodeDate(
-                          isTrashView && node.deletedAt ? node.deletedAt : node.updatedAt,
-                        )}`}
-                  </Text>
-                  {!isTrashView && node.isShared && (
-                    <Icon icon={PeopleIcon} size="xsm" color="accent" label="Shared" />
-                  )}
-                </HStack>
-              )}
-            </VStack>
-          );
-        },
-      },
-      ...(!isPhoneViewport
-        ? [
-            {
-              key: "updatedAt",
-              header: isTrashView ? "Deleted" : "Modified",
-              sortable: !isSearchActive,
-              width: proportional(0.75, { minWidth: 96 }),
-              renderCell: (node: NodeDto) => (
-                <Text type="supporting" hasTabularNumbers>
-                  {formatNodeDate(isTrashView && node.deletedAt ? node.deletedAt : node.updatedAt)}
-                </Text>
-              ),
-            } satisfies TableColumn<NodeDto>,
-            {
-              key: "size",
-              header: "File size",
-              sortable: !isSearchActive,
-              width: proportional(0.6, { minWidth: 96 }),
-              renderCell: (node: NodeDto) =>
-                node.type === "FOLDER" ? (
-                  <Text type="supporting">-</Text>
-                ) : (
-                  <Text type="supporting" hasTabularNumbers>
-                    {formatBytes(node.size)}
-                  </Text>
-                ),
-            } satisfies TableColumn<NodeDto>,
-          ]
-        : []),
-      ...(isSharingColumnVisible
-        ? [
-            {
-              key: "sharing",
-              header: "Sharing",
-              sortable: false,
-              width: proportional(0.6, { minWidth: 100 }),
-              renderCell: (node: NodeDto) =>
-                node.isShared ? (
-                  <Button
-                    data-vexel-share-cell-btn=""
-                    variant="ghost"
-                    size="sm"
-                    label="Shared"
-                    icon={<Icon icon={PeopleIcon} size="sm" />}
-                    onClick={() => onShareNode?.(node)}
-                  />
-                ) : (
-                  <Text type="supporting">Private</Text>
-                ),
-            } satisfies TableColumn<NodeDto>,
-          ]
-        : []),
-    ],
-    [
-      activeDragIdSet,
-      isDndEnabled,
-      isPhoneViewport,
-      isSearchActive,
-      isSharingColumnVisible,
-      isTrashView,
-      onOpenFile,
-      onOpenFolder,
-      onShareNode,
-    ],
-  );
+  const columns = useDriveFileColumns({
+    activeDragIdSet,
+    isDndEnabled,
+    isPhoneViewport,
+    isSearchActive,
+    isSharingColumnVisible,
+    isTrashView,
+    onOpenFile,
+    onOpenFolder,
+    onShareNode,
+    rowDndListenersMapRef,
+  });
 
   const resizeColumns = useMemo(
     () =>

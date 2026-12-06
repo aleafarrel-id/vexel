@@ -312,6 +312,7 @@ export function UploadQueueCard() {
 
   return (
     <Card
+      aria-label="File transfers"
       data-vexel-upload-tray=""
       variant="default"
       elevation="med"
@@ -335,6 +336,7 @@ export function UploadQueueCard() {
             size="sm"
             isIconOnly
             label={isCollapsed ? "Expand transfers" : "Collapse transfers"}
+            aria-expanded={!isCollapsed}
             icon={<Icon icon={isCollapsed ? ChevronUpIcon : ChevronDownIcon} size="sm" />}
             onClick={() => setCollapsed(!isCollapsed)}
           />

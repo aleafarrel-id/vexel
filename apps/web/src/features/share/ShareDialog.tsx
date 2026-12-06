@@ -453,6 +453,7 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
       width={580}
       maxHeight="86dvh"
       padding={0}
+      aria-label={activeNode ? `Share "${activeNode.name}"` : "Share"}
     >
       {shareContent}
     </Dialog>

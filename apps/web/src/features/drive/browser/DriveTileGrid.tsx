@@ -119,7 +119,6 @@ const DriveTileCard = memo(function DriveTileCard({
       data-vexel-node-row={node.id}
       data-vexel-drive-tile=""
       data-selected={isSelected ? "selected" : undefined}
-      aria-selected={isSelected}
       variant="muted"
       padding={3}
       height="100%"
@@ -316,7 +315,7 @@ export function DriveTileGrid({
   return (
     <VStack ref={setScrollEl} data-vexel-drive-tiles-scroll="" gap={3} width="100%" isScrollable>
       {!isVirtualized ? (
-        <VStack data-vexel-drive-tiles="" width="100%">
+        <VStack as="section" aria-label="Files and folders" data-vexel-drive-tiles="" width="100%">
           {items.map((node) => (
             <DriveTileCard
               key={node.id}
@@ -335,7 +334,13 @@ export function DriveTileGrid({
           ))}
         </VStack>
       ) : (
-        <VStack data-vexel-tiles-stage="" width="100%" height={rowVirtualizer.getTotalSize()}>
+        <VStack
+          as="section"
+          aria-label="Files and folders"
+          data-vexel-tiles-stage=""
+          width="100%"
+          height={rowVirtualizer.getTotalSize()}
+        >
           {virtualRows.map((virtualRow) => {
             const rowStart = virtualRow.index * columnCount;
             const rowItems = items.slice(rowStart, rowStart + columnCount);

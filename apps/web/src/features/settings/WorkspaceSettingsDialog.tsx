@@ -350,6 +350,7 @@ export function WorkspaceSettingsDialog({
       width={1060}
       maxHeight="min(760px, calc(100dvh - 2rem))"
       padding={0}
+      aria-labelledby={titleId}
     >
       {user && activePanel && (
         <VStack data-vexel-settings-shell="" gap={0}>

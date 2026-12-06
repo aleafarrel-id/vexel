@@ -356,6 +356,8 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
           ref={videoRef}
           data-vexel-preview-video=""
           src={activeVideoSrc}
+          aria-label={`Video preview: ${node.name}`}
+          tabIndex={0}
           playsInline
           preload="metadata"
           loop={isLooping}

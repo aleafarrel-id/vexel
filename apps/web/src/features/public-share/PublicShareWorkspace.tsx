@@ -7,6 +7,7 @@ import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/Dropdo
 import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
 import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
+import { Link } from "@astryxdesign/core/Link";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
@@ -445,8 +446,15 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
     </HStack>
   );
 
+  useEffect(() => {
+    document.title = `${info.name} — Shared on Vexel`;
+  }, [info.name]);
+
   return (
     <VStack data-vexel-public-share-shell="" width="100%" gap={0}>
+      <Link href="#vexel-main-content" data-vexel-skip-link="">
+        Skip to main content
+      </Link>
       <Layout
         height="fill"
         header={
@@ -489,7 +497,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
           </LayoutHeader>
         }
         content={
-          <LayoutContent padding={4} isScrollable={false}>
+          <LayoutContent id="vexel-main-content" tabIndex={-1} padding={4} isScrollable={false}>
             {info.type === "FILE" ? (
               <Center axis="both" height="100%" width="100%" padding={4}>
                 {sharedSingleFile ? (

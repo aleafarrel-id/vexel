@@ -132,9 +132,15 @@ export function FilePreviewModal({
       variant="fullscreen"
       purpose="info"
       padding={0}
+      aria-label={activeNode ? `Preview ${activeNode.name}` : "File preview"}
     >
       {activeNode && (
         <VStack ref={shellRef} data-vexel-preview-shell="" height="100%" width="100%" gap={0}>
+          <output data-vexel-sr-only="" aria-live="polite" aria-atomic="true">
+            {siblingFiles.length > 1
+              ? `Previewing ${activeNode.name}, file ${currentIndex + 1} of ${siblingFiles.length}`
+              : `Previewing ${activeNode.name}`}
+          </output>
           <HStack
             data-vexel-preview-header=""
             hAlign="between"

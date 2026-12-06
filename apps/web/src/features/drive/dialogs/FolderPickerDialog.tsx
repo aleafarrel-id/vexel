@@ -562,6 +562,7 @@ export function FolderPickerDialog({
       width="min(860px, calc(100vw - 2rem))"
       maxHeight="min(600px, 86dvh)"
       padding={0}
+      aria-label={actionHeading}
     >
       {pickerBody}
     </Dialog>

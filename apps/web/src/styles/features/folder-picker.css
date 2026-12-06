@@ -1,0 +1,187 @@
+/* ==========================================================================
+   OneDrive-Style Move / Copy Folder Picker
+   ========================================================================== */
+[data-vexel-picker-shell] {
+  height: min(560px, 84dvh);
+  overflow: hidden;
+  align-items: stretch !important;
+}
+
+[data-vexel-picker-sidebar] {
+  width: 12.5rem;
+  flex-shrink: 0;
+  height: 100%;
+  border-inline-end: 1px solid var(--color-border);
+  background-color: color-mix(in srgb, var(--color-background-card) 65%, transparent);
+}
+
+[data-vexel-picker-rail-item] {
+  position: relative;
+  justify-content: flex-start !important;
+  text-align: start;
+}
+
+[data-vexel-picker-rail-item][data-active="true"]::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: var(--spacing-1-5);
+  width: 3px;
+  border-radius: var(--radius-full);
+  background-color: var(--color-accent);
+}
+
+[data-vexel-picker-main] {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+[data-vexel-picker-breadcrumbs] {
+  width: 100%;
+  min-width: 0;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+[data-vexel-picker-breadcrumbs] .astryx-breadcrumbs {
+  flex-wrap: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+[data-vexel-picker-breadcrumbs] .astryx-breadcrumbs > li {
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+
+[data-vexel-picker-breadcrumbs] .astryx-breadcrumbs > li:last-child {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+[data-vexel-picker-breadcrumbs] .astryx-breadcrumbs > li:last-child > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-vexel-picker-new-folder] {
+  flex-shrink: 0;
+}
+
+[data-vexel-picker-new-folder-input] {
+  flex: 1;
+  min-width: 0;
+}
+
+[data-vexel-picker-card] {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--color-background-surface);
+}
+
+[data-vexel-picker-table-header] {
+  border-bottom: 1px solid var(--color-border);
+  background-color: var(--color-background-surface);
+  flex-shrink: 0;
+}
+
+[data-vexel-picker-sort-btn] {
+  padding-inline: var(--spacing-1-5) !important;
+}
+
+[data-vexel-picker-scroll] {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+[data-vexel-picker-stage] {
+  position: relative;
+  flex-shrink: 0;
+}
+
+[data-vexel-picker-row] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: var(--radius-element);
+  transition: background-color var(--duration-fast-max) ease-out;
+}
+
+[data-vexel-picker-row="folder"] {
+  cursor: pointer;
+}
+
+[data-vexel-picker-row="folder"]:hover,
+[data-vexel-picker-row="folder"]:focus-visible {
+  background-color: var(
+    --color-surface-hover,
+    color-mix(in srgb, var(--color-text-primary) 7%, transparent)
+  );
+  outline: none;
+}
+
+[data-vexel-picker-row="folder"]:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--color-accent);
+}
+
+[data-vexel-picker-row="file"] {
+  opacity: 0.62;
+  cursor: default;
+}
+
+[data-vexel-picker-row-lead] {
+  flex: 1;
+  min-width: 0;
+}
+
+[data-vexel-picker-footer] {
+  flex-shrink: 0;
+}
+
+[data-vexel-picker-icon] {
+  width: 2rem;
+  height: 2rem;
+  flex-shrink: 0;
+}
+
+[data-vexel-picker-icon] svg,
+[data-vexel-picker-icon] [data-vexel-node-thumb="sm"] {
+  width: 1.875rem;
+  height: 1.875rem;
+}
+
+@media (max-width: 640px) {
+  [data-vexel-picker-shell] {
+    flex-direction: column !important;
+    height: min(560px, 84dvh);
+  }
+
+  [data-vexel-picker-shell="mobile"] {
+    height: 100%;
+  }
+
+  [data-vexel-picker-sidebar] {
+    width: 100%;
+    height: auto;
+    border-inline-end: none;
+    border-bottom: 1px solid var(--color-border);
+    padding-block: var(--spacing-3) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-vexel-picker-row] {
+    transition: none;
+  }
+}

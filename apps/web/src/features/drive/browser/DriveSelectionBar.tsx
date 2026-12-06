@@ -276,7 +276,17 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
   if (count === 0) return null;
 
   return (
-    <Card data-vexel-selection-bar="" variant="default" padding={2} width="100%">
+    <Card
+      role="toolbar"
+      aria-label="Selected item actions"
+      data-vexel-selection-bar=""
+      variant="default"
+      padding={2}
+      width="100%"
+    >
+      <output data-vexel-sr-only="" aria-live="polite" aria-atomic="true">
+        {count === 1 ? "1 item selected" : `${count} items selected`}
+      </output>
       <HStack ref={barRef} hAlign="between" vAlign="center" gap={2} wrap="nowrap">
         <HStack vAlign="center" gap={1} wrap="nowrap">
           {visibleActions.map((action) => (

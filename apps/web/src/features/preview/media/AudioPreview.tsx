@@ -372,6 +372,7 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
                 variant="ghost"
                 size="sm"
                 label={`${playbackRate}×`}
+                aria-label={`Playback speed ${playbackRate}x`}
                 tooltip="Playback speed"
               />
             )}
@@ -386,6 +387,7 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
           ref={audioRef}
           data-vexel-hidden-input=""
           src={activeAudioSrc}
+          aria-label={`Audio player: ${displayTitle}`}
           preload="metadata"
           loop={isLooping}
           onLoadedMetadata={(e) => {

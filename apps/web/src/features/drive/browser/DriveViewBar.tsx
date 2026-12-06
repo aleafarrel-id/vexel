@@ -41,8 +41,16 @@ export function DriveViewBar({
           : `${itemCount} items`;
 
   return (
-    <HStack data-vexel-view-bar="" hAlign="between" vAlign="center" paddingInline={1} width="100%">
-      <Text type="supporting" hasTabularNumbers>
+    <HStack
+      role="toolbar"
+      aria-label="View options"
+      data-vexel-view-bar=""
+      hAlign="between"
+      vAlign="center"
+      paddingInline={1}
+      width="100%"
+    >
+      <Text type="supporting" hasTabularNumbers aria-live="polite" aria-atomic="true">
         {countLabel}
       </Text>
 

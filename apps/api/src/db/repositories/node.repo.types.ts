@@ -1,0 +1,267 @@
+import type {
+  BreadcrumbItem,
+  NodeSortField,
+  NodeType,
+  SortDirection,
+  ThumbnailStatus,
+} from "@vexel/shared";
+import { sql } from "drizzle-orm";
+import { z } from "zod";
+import type { NewNodeInput, NodeRow } from "../schema/types";
+
+export interface DeletionTargetSummaryRow {
+  readonly id: string;
+  readonly type: NodeType;
+  readonly size: number;
+  readonly storageKey: string | null;
+  readonly thumbnailKey: string | null;
+}
+
+export function summarizePermanentDeletion(
+  targetRows: readonly DeletionTargetSummaryRow[],
+): PermanentDeleteOutcome {
+  let freedBytes = 0;
+  const blobKeysToDelete: string[] = [];
+  for (const row of targetRows) {
+    if (row.type === "FILE") {
+      freedBytes += row.size;
+    }
+    if (row.storageKey) blobKeysToDelete.push(row.storageKey);
+    if (row.thumbnailKey) blobKeysToDelete.push(row.thumbnailKey);
+  }
+  return {
+    deletedCount: targetRows.length,
+    freedBytes,
+    blobKeysToDelete,
+  };
+}
+
+/**
+ * Restricts a `nodes` query to trash roots: rows whose parent is absent or still active.
+ * Columns are qualified explicitly so the correlated subquery never shadows the outer table.
+ */
+export const TRASH_ROOT_ONLY_SQL = sql.raw(
+  'NOT EXISTS (SELECT 1 FROM "nodes" AS "trash_parent" WHERE "trash_parent"."id" = "nodes"."parent_id" AND "trash_parent"."deleted_at" IS NOT NULL)',
+);
+
+const UUID_ANY_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_SAFE_DATE_MS = 8_640_000_000_000_000;
+
+const CursorPayloadSchema = z.object({
+  r: z.union([z.literal(0), z.literal(1)]),
+  v: z.union([z.string(), z.number()]),
+  i: z.string().regex(UUID_ANY_REGEX),
+});
+type CursorPayload = z.infer<typeof CursorPayloadSchema>;
+
+function encodeCursor(payload: CursorPayload): string {
+  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+}
+
+export function decodeCursor(raw: string | undefined, sortBy: NodeSortField): CursorPayload | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+    const validated = CursorPayloadSchema.safeParse(parsed);
+    if (!validated.success) return null;
+    const { v } = validated.data;
+    if (sortBy === "name") {
+      if (typeof v !== "string") return null;
+    } else if (sortBy === "size") {
+      if (typeof v !== "number" || !Number.isSafeInteger(v) || v < 0) return null;
+    } else {
+      if (typeof v !== "number" || !Number.isSafeInteger(v) || Math.abs(v) > MAX_SAFE_DATE_MS) {
+        return null;
+      }
+    }
+    return validated.data;
+  } catch {
+    return null;
+  }
+}
+
+export function escapeLikePattern(input: string): string {
+  return input.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+export function deduplicateRootPaths(paths: readonly string[]): string[] {
+  const sorted = [...new Set(paths)].sort((a, b) => a.length - b.length);
+  const result: string[] = [];
+  for (const candidate of sorted) {
+    if (!result.some((prefix) => candidate.startsWith(prefix))) {
+      result.push(candidate);
+    }
+  }
+  return result;
+}
+
+export interface ListFolderParams {
+  readonly ownerId: string;
+  readonly parentId: string | null;
+  readonly sortBy: NodeSortField;
+  readonly sortDir: SortDirection;
+  readonly starred?: boolean | undefined;
+  readonly trashed?: boolean | undefined;
+  readonly cursor?: string | undefined;
+  readonly limit: number;
+}
+
+export interface ListFolderResult {
+  readonly items: NodeRow[];
+  readonly nextCursor: string | null;
+}
+
+export interface SubtreeMoveItem {
+  readonly nodeId: string;
+  readonly oldPath: string;
+  readonly newPath: string;
+  readonly newParentId: string | null;
+}
+
+export interface PermanentDeleteOutcome {
+  readonly deletedCount: number;
+  readonly freedBytes: number;
+  readonly blobKeysToDelete: string[];
+}
+
+export type InsertFileNodeOutcome =
+  | { readonly ok: true; readonly node: NodeRow }
+  | {
+      readonly ok: false;
+      readonly reason: "NAME_CONFLICT" | "QUOTA_EXCEEDED" | "WORKSPACE_QUOTA_EXCEEDED";
+    };
+
+export type InsertFileNodeWithQuotaInput = NewNodeInput & {
+  /** Optional global workspace capacity cap enforced atomically inside the insert transaction. */
+  readonly workspacePlanBytes?: number | undefined;
+};
+
+export interface AdminNodeStats {
+  readonly totalFiles: number;
+  readonly totalFolders: number;
+}
+
+export interface DailyUploadActivityRow {
+  readonly date: string;
+  readonly filesAdded: number;
+  readonly bytesAdded: number;
+}
+
+export interface ExpiredTrashedNodeRef {
+  readonly ownerId: string;
+  readonly path: string;
+}
+
+export interface ThumbnailClaimResult {
+  readonly claimed: boolean;
+  readonly exhausted: boolean;
+  readonly attempts: number;
+}
+
+export interface ThumbnailRecoveryResult {
+  readonly requeued: NodeRow[];
+  readonly failedCount: number;
+}
+
+export interface NodeRepository {
+  findByIdForOwner(ownerId: string, nodeId: string): Promise<NodeRow | null>;
+  /** Find a node by ID without ownership filter - used for ShareScope verification. */
+  findById(nodeId: string): Promise<NodeRow | null>;
+  findManyByIdsForOwner(ownerId: string, nodeIds: readonly string[]): Promise<NodeRow[]>;
+  getBreadcrumbs(ownerId: string, folderPath: string): Promise<BreadcrumbItem[]>;
+  listNodes(params: ListFolderParams): Promise<ListFolderResult>;
+  /** List active (non-trashed) direct children within a share scope. */
+  listChildrenForShare(ownerId: string, parentId: string): Promise<NodeRow[]>;
+  searchActive(params: {
+    ownerId: string;
+    query: string;
+    type?: NodeType | undefined;
+    limit: number;
+  }): Promise<NodeRow[]>;
+  hasActiveSiblingConflict(params: {
+    ownerId: string;
+    parentId: string | null;
+    name: string;
+    excludeNodeId?: string | undefined;
+  }): Promise<boolean>;
+  listActiveSiblingNames(ownerId: string, parentId: string | null): Promise<string[]>;
+  createFolderNode(input: NewNodeInput): Promise<NodeRow>;
+  insertFileNodeWithQuota(input: InsertFileNodeWithQuotaInput): Promise<InsertFileNodeOutcome>;
+  renameNode(params: {
+    ownerId: string;
+    nodeId: string;
+    newName: string;
+    now?: number;
+  }): Promise<NodeRow | null>;
+  setStarred(params: {
+    ownerId: string;
+    nodeId: string;
+    isStarred: boolean;
+    now?: number;
+  }): Promise<NodeRow | null>;
+  moveSubtrees(params: {
+    ownerId: string;
+    moves: readonly SubtreeMoveItem[];
+    now?: number;
+  }): Promise<void>;
+  trashSubtrees(params: {
+    ownerId: string;
+    rootPaths: readonly string[];
+    now?: number;
+  }): Promise<number>;
+  restoreSubtrees(params: {
+    ownerId: string;
+    nodesToRestore: readonly NodeRow[];
+    now?: number;
+  }): Promise<number>;
+  permanentlyDeleteSubtrees(params: {
+    ownerId: string;
+    rootPaths: readonly string[];
+    now?: number;
+  }): Promise<PermanentDeleteOutcome>;
+  permanentlyDeleteAllTrashed(ownerId: string, now?: number): Promise<PermanentDeleteOutcome>;
+  listActiveSubtreeNodes(params: {
+    ownerId: string;
+    rootPaths: readonly string[];
+  }): Promise<NodeRow[]>;
+  getAdminNodeStats(): Promise<AdminNodeStats>;
+  getDailyUploadActivity(sinceMs: number): Promise<DailyUploadActivityRow[]>;
+  updateThumbnailState(params: {
+    ownerId: string;
+    nodeId: string;
+    thumbnailStatus: ThumbnailStatus;
+    thumbnailKey?: string | null | undefined;
+    now?: number | undefined;
+  }): Promise<boolean>;
+  claimThumbnailJob(params: {
+    ownerId: string;
+    nodeId: string;
+    leaseMs: number;
+    maxAttempts?: number | undefined;
+    now?: number | undefined;
+  }): Promise<ThumbnailClaimResult>;
+  recoverStuckThumbnails(params: {
+    pendingBeforeMs: number;
+    now?: number | undefined;
+    maxAttempts?: number | undefined;
+    limit?: number | undefined;
+  }): Promise<ThumbnailRecoveryResult>;
+  listExpiredTrashedRoots(cutoffMs: number, limit?: number): Promise<ExpiredTrashedNodeRef[]>;
+  listPendingThumbnails(limit?: number): Promise<NodeRow[]>;
+}
+
+export function buildNextCursor(
+  lastRow: NodeRow | undefined,
+  hasMore: boolean,
+  sortBy: NodeSortField,
+): string | null {
+  if (!hasMore || !lastRow) return null;
+  const r: 0 | 1 = lastRow.type === "FOLDER" ? 0 : 1;
+  const v =
+    sortBy === "name"
+      ? lastRow.name.toLowerCase()
+      : sortBy === "size"
+        ? lastRow.size
+        : lastRow.updatedAt;
+  return encodeCursor({ r, v, i: lastRow.id });
+}

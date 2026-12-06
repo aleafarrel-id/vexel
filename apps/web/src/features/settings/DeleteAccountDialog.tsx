@@ -7,7 +7,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { LockIcon, MailIcon, TrashIcon, UserRemoveIcon } from "../../lib/icons";
 
 export interface DeleteAccountDialogProps {
@@ -76,6 +76,8 @@ export function DeleteAccountDialog({
     });
   };
 
+  const titleId = useId();
+
   return (
     <Dialog
       isOpen={isOpen}
@@ -85,12 +87,13 @@ export function DeleteAccountDialog({
       purpose="required"
       width={480}
       padding={5}
+      aria-labelledby={titleId}
     >
       <VStack gap={4} width="100%">
         <HStack vAlign="center" gap={3} width="100%">
           <Icon icon={UserRemoveIcon} size="lg" color="error" />
           <VStack gap={0.5} width="100%">
-            <Heading level={2}>
+            <Heading id={titleId} level={2}>
               {mode === "self" ? "Delete your account?" : `Delete ${displayName}?`}
             </Heading>
             <Text type="supporting" size="xsm" color="secondary">
