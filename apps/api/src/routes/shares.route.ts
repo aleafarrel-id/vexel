@@ -231,6 +231,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           ctx,
           nodeId,
           c.req.header("if-none-match"),
+          c.req.query("v"),
         );
 
         return sendStreamOutcome(c, outcome);
@@ -251,12 +252,13 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           getUnlockCookie: (shareId) => getCookie(c, shareUnlockCookieName(shareId)),
           checkDownloadLimit: true,
         });
-        const { stream, archiveFileName } = await shareService.createShareArchiveZipStream(
-          ctx,
-          nodeIds,
-        );
+        const { stream, archiveFileName, estimatedBytes, fileCount } =
+          await shareService.createShareArchiveZipStream(ctx, nodeIds);
 
-        return createZipArchiveResponse(stream, archiveFileName);
+        return createZipArchiveResponse(stream, archiveFileName, {
+          estimatedBytes,
+          fileCount,
+        });
       },
     )
     // POST /api/s/:token/folder - create subfolder (EDITOR only)

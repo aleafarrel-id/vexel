@@ -156,12 +156,12 @@ describe("Smart Caching Integration (R2/S3 Read Reduction, ETag/304 & Anti-IDOR)
     getStreamCalls = 0;
     statCalls = 0;
 
-    // 3. First thumbnail GET -> served from write-through disk cache: 0 S3 calls!
+    // 3. First thumbnail GET without ?v -> served from write-through LRU cache: 0 S3 calls, private no-cache!
     const thumb1 = await app.request(`${APP_ORIGIN}/api/nodes/${photoNode.id}/thumbnail`, {
       headers: { Cookie: aliceCookie },
     });
     expect(thumb1.status).toBe(200);
-    expect(thumb1.headers.get("cache-control")).toBe("private, max-age=86400");
+    expect(thumb1.headers.get("cache-control")).toBe("private, no-cache");
     const thumbEtag = thumb1.headers.get("etag");
     expect(thumbEtag).toBeTruthy();
     expect(getStreamCalls).toBe(0);

@@ -1,10 +1,10 @@
 ---
 title: Database Schema, Cross-DB Rules & Drizzle Patterns
-description: Complete 7-table schema specification, index requirements, Materialized Path rules, and Drizzle ORM builder conventions.
+description: Complete 8-table schema specification, index requirements, Materialized Path rules, and Drizzle ORM builder conventions.
 type: reference
 quadrant: reference
 status: active
-updated: 2026-12-04
+updated: 2026-12-06
 tags:
   - vexel/reference
   - vexel/database
@@ -92,8 +92,10 @@ Unified file and folder hierarchy table.
 | `size` | `INTEGER` | `BIGINT` (number) | `NOT NULL DEFAULT 0`, `CHECK (size >= 0)` (bytes; `0` for `FOLDER`) |
 | `mime_type` | `TEXT` | `TEXT` | Nullable (`NULL` for `FOLDER`) |
 | `storage_key` | `TEXT` | `TEXT` | Nullable (`NULL` for `FOLDER`; e.g., `blobs/<uuidv7>`) |
-| `thumbnail_key` | `TEXT` | `TEXT` | Nullable (e.g., `thumbs/<node_id>.webp`) |
-| `thumbnail_status` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'NONE'`, `CHECK (thumbnail_status IN ('NONE', 'PENDING', 'READY', 'FAILED'))` |
+| `thumbnail_key` | `TEXT` | `TEXT` | Nullable (e.g., `thumbs/<node_id>.webp` or content-hashed video poster key) |
+| `thumbnail_status` | `TEXT` | `TEXT` | `NOT NULL DEFAULT 'NONE'`, `CHECK (thumbnail_status IN ('NONE', 'PENDING', 'PROCESSING', 'READY', 'FAILED'))` |
+| `thumbnail_locked_until` | `INTEGER` | `BIGINT` (number) | Nullable (Unix epoch ms lease expiry while `PROCESSING`; cleared on non-`PROCESSING` transitions) |
+| `thumbnail_attempts` | `INTEGER` | `INTEGER` | `NOT NULL DEFAULT 0` (incremented atomically on each worker claim; capped at 3 before marking `FAILED`) |
 | `checksum_sha256` | `TEXT` | `TEXT` | Nullable (hex SHA-256 of assembled blob) |
 | `is_starred` | `INTEGER` (bool) | `BOOLEAN` | `NOT NULL DEFAULT false` |
 | `deleted_at` | `INTEGER` | `timestamptz` | Nullable (non-null = soft-deleted in Trash) |
@@ -194,6 +196,18 @@ Admin-generated invite tokens and SMTP-free one-time password reset tokens.
 
 ---
 
+### 2.8 `job_locks`
+Transaction-pooler-safe distributed lease table coordinating periodic background jobs (such as `HousekeepingJob`) across multi-container replicas without Redis or session-level `pg_advisory_lock`.
+
+| Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
+| :--- | :--- | :--- | :--- |
+| `job_name` | `TEXT` | `TEXT` | PK (e.g., `'housekeeping'`) |
+| `locked_by` | `TEXT` | `TEXT` | `NOT NULL` (unique per-process `instanceId` UUIDv7 generated at boot) |
+| `locked_until` | `INTEGER` | `BIGINT` (number) | `NOT NULL` (Unix epoch ms lease expiration; another replica can atomically take over once `locked_until < now`) |
+| `updated_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL` (Unix epoch ms) |
+
+---
+
 ## 3. Startup Auto-Migration Sequence & Multi-Replica Safety
 
 On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listener**:
@@ -236,7 +250,9 @@ On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listene
   - `listChildrenForShare(ownerId, parentId)` - Returns active (`deleted_at IS NULL`) direct children ordered deterministically (folders first, case-insensitive name, ID tie-break).
   - `insertFileNodeWithQuota(input)` - Used by `UploadService.completeUpload()` to atomically verify sibling conflict, increment `users.storage_used` conditionally against `storage_quota`, and insert the `FILE` node in one transaction.
   - `permanentlyDeleteAllTrashed(ownerId)` - Atomically removes all trashed items for `ownerId`, returns blob/thumbnail keys to delete from storage, and refunds `users.storage_used`.
-  - `getAdminNodeStats()`, `updateThumbnailState()` (active-only update for `ThumbnailService`), `listPendingThumbnails()` (startup crash recovery leveraging partial index `idx_nodes_pending_thumbnails`), and `listExpiredTrashedRoots(cutoffMs)` (leveraging partial index `idx_nodes_deleted_at` for hourly `HousekeepingJob`).
+  - `getAdminNodeStats()`, `updateThumbnailState()` (active-only update for `ThumbnailService` that preserves `nodes.updated_at`), `claimThumbnailJob()` (atomic `PENDING` / expired `PROCESSING` lease claim with `thumbnail_attempts` increment and max-retry exhaustion), `recoverStuckThumbnails()` (sweeps stale `PENDING` and expired `PROCESSING` rows without mutating `updated_at`), `listPendingThumbnails()` (startup crash recovery leveraging partial index `idx_nodes_pending_thumbnails`), and `listExpiredTrashedRoots(cutoffMs)` (leveraging partial index `idx_nodes_deleted_at` for hourly `HousekeepingJob`).
+- **`JobLockRepository` (`job-lock.repo.ts`):**
+  - `tryAcquireLease(jobName, instanceId, ttlMs, now?)` (atomic `INSERT ... ON CONFLICT DO UPDATE ... WHERE locked_until < now OR locked_by = instanceId`), `renewLease()`, `releaseLease()`, and `releaseAllForInstance()` (called during graceful shutdown).
 - **`InviteRepository` (`invite.repo.ts`):**
   - `listByType(type)` and `deleteById(id)` supporting `/api/admin/invites`.
 - **`ShareRepository` (`share.repo.ts`):**

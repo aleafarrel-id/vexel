@@ -56,6 +56,7 @@ export interface SystemRouteDeps {
   readonly storage: StorageAdapter;
   readonly authService: AuthService;
   readonly rateLimiter: SlidingWindowRateLimiter;
+  readonly isDraining?: (() => boolean) | undefined;
 }
 
 export function createSystemRoutes(deps: SystemRouteDeps) {
@@ -82,6 +83,26 @@ export function createSystemRoutes(deps: SystemRouteDeps) {
           storageDriver: deps.storage.driverName,
         },
         healthy ? 200 : 503,
+      );
+    })
+    .get("/health/ready", async (c) => {
+      if (deps.isDraining?.()) {
+        return c.json(
+          {
+            status: "draining" as const,
+            ready: false as const,
+          },
+          503,
+        );
+      }
+      const dbOk = await deps.db.ping().catch(() => false);
+      return c.json(
+        {
+          status: dbOk ? ("ready" as const) : ("not_ready" as const),
+          ready: dbOk,
+          db: dbOk ? ("ok" as const) : ("error" as const),
+        },
+        dbOk ? 200 : 503,
       );
     })
     .get("/system/status", async (c) => {

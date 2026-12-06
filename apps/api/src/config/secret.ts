@@ -6,6 +6,14 @@ import type { AppEnv } from "./env";
 const MIN_SECRET_LENGTH = 32;
 
 /**
+ * Returns `true` when `APP_SECRET` is explicitly configured via environment variable
+ * with at least 32 characters (required for stateless multi-container deployments).
+ */
+export function hasExplicitAppSecret(env: AppEnv): boolean {
+  return typeof env.APP_SECRET === "string" && env.APP_SECRET.length >= MIN_SECRET_LENGTH;
+}
+
+/**
  * Resolves APP_SECRET from environment or persists a CSPRNG secret in `<DATA_DIR>/config/secret.key`
  * so zero-config homelab containers preserve HMAC cookie signatures across restarts.
  */

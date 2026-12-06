@@ -1,4 +1,3 @@
-import { join } from "node:path";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import pino, { type Logger } from "pino";
@@ -36,6 +35,8 @@ export interface AppDependencies {
   readonly storage: StorageAdapter;
   readonly logger?: Logger | undefined;
   readonly rateLimiter?: SlidingWindowRateLimiter | undefined;
+  readonly instanceId?: string | undefined;
+  readonly isDraining?: (() => boolean) | undefined;
 }
 
 export function createApp(deps: AppDependencies) {
@@ -45,12 +46,19 @@ export function createApp(deps: AppDependencies) {
       level: deps.env.NODE_ENV === "test" ? "silent" : "info",
     });
 
+  const instanceId = deps.instanceId ?? Bun.randomUUIDv7();
+  let internalDraining = false;
+  const isDraining = () => internalDraining || Boolean(deps.isDraining?.());
+  const markDraining = () => {
+    internalDraining = true;
+  };
+
   // Ensure persistent HMAC secret is initialized in <DATA_DIR>/config/secret.key
   const appSecret = resolveAppSecret(deps.env);
 
   const rateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
   const thumbnailCache = new ThumbnailCache({
-    cacheDir: join(deps.env.DATA_DIR, "cache", "thumbs"),
+    maxBytes: deps.env.THUMBNAIL_CACHE_MAX_MB * 1024 * 1024,
   });
   const thumbnailService = new ThumbnailService({
     repos: deps.db.repos,
@@ -64,6 +72,8 @@ export function createApp(deps: AppDependencies) {
     storage: deps.storage,
     logger,
     trashRetentionDays: deps.env.TRASH_RETENTION_DAYS,
+    instanceId,
+    thumbnailService,
     backupDatabase: deps.db.backup
       ? (options) => deps.db.backup?.(options) ?? Promise.resolve(null)
       : undefined,
@@ -145,6 +155,7 @@ export function createApp(deps: AppDependencies) {
         storage: deps.storage,
         authService,
         rateLimiter,
+        isDraining,
       }),
     )
     .route(
@@ -186,6 +197,9 @@ export function createApp(deps: AppDependencies) {
 
   return {
     app,
+    instanceId,
+    isDraining,
+    markDraining,
     authService,
     nodeService,
     shareService,
@@ -193,6 +207,7 @@ export function createApp(deps: AppDependencies) {
     adminService,
     thumbnailService,
     housekeepingJob,
+    thumbnailCache,
     rateLimiter,
     logger,
   };

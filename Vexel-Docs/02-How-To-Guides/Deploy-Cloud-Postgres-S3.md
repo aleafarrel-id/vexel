@@ -4,7 +4,7 @@ description: How-to guide for stateless cloud deployments using Supabase/Neon Po
 type: how-to
 quadrant: how-to
 status: active
-updated: 2026-12-04
+updated: 2026-12-06
 tags:
   - vexel/howto
   - vexel/deployment
@@ -57,7 +57,7 @@ S3_KEY_PREFIX=                      # Optional: namespace prefix to safely share
 > [!warning] Supabase PostgreSQL & Storage Best Practices
 > - **Dual Connection URLs (IPv4 + IPv6 Safe):** Set `DATABASE_URL` to Supabase **Transaction Pooler** (`aws-0-<region>.pooler.supabase.com:6543`, `prepare: false` is configured automatically) and `DIRECT_DATABASE_URL` to Supabase **Session Pooler** (`aws-0-<region>.pooler.supabase.com:5432`) for startup migrations and `pg_advisory_lock`. Using the Session Pooler avoids IPv6-only issues on standard IPv4 networks while still supporting session-level migration locks.
 > - **Auto-TLS (`DB_SSL=auto`):** Vexel automatically enables TLS (`ssl: "require"`) for Supabase, Neon, Railway, Render, and Aiven hosts even when `?sslmode=require` is omitted from the copied URL.
-> - **PostgREST Lockdown (RLS Enabled by Default):** PostgreSQL migrations enable Row-Level Security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`) with zero `anon`/`authenticated` policies on all 7 `public` tables so Supabase PostgREST cannot expose Vexel tables directly, while the backend `postgres` role operates normally.
+> - **PostgREST Lockdown (RLS Enabled by Default):** PostgreSQL migrations enable Row-Level Security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`) with zero `anon`/`authenticated` policies on all 8 `public` tables (including `job_locks`) so Supabase PostgREST cannot expose Vexel tables directly, while the backend `postgres` role operates normally.
 > - **Supabase Storage (S3 Protocol):** Create a **private** bucket (`Public = OFF`), generate S3 Access Keys in *Project Settings -> Storage -> S3 Access Keys*, and set `S3_ENDPOINT=https://<project_ref>.storage.supabase.co/storage/v1/s3`, `S3_REGION=<project_region>`, and `S3_FORCE_PATH_STYLE=true`.
 > - For self-hosted cloud testing with PostgreSQL 17 + **RustFS 1.0.7** (Apache-2.0 S3-compatible storage), use `docker compose -f docker/compose.cloud.yaml up` (or `docker compose -f docker/compose.dev-infra.yaml up -d` when running the API and web dev servers separately with `bun run dev:api` and `bun run dev:web`). In `compose.cloud.yaml`, `TRUST_PROXY` defaults to `false` for safety when port `8080` is directly exposed - set `TRUST_PROXY=true` only behind a trusted reverse proxy that overwrites `X-Forwarded-*` headers.
 
@@ -89,3 +89,72 @@ Configure this exact CORS policy on Cloudflare R2 / AWS S3:
 ## 3. Lifecycle Rule for Aborted Multipart Uploads
 
 In addition to Vexel's hourly `housekeeping.job.ts`, configure a bucket lifecycle rule to **Abort Incomplete Multipart Uploads after 2 days** as a cloud-level billing safeguard against crashed client sessions.
+
+---
+
+## 4. Multi-Container & Auto-Scale Deployment (2+ Replicas, Zero Redis)
+
+Vexel can scale horizontally across multiple stateless containers sharing one PostgreSQL database (including Supabase Free Tier Transaction Pooler) and one S3/R2 bucket **without Redis**:
+
+- **Cross-Container Job Leases (`job_locks`):** `HousekeepingJob` acquires a short-lived row lease (`tryAcquireLease('housekeeping', instanceId, ttlMs)`) compatible with PostgreSQL Transaction Pooling (no session-level advisory locks during runtime).
+- **Single-Read Thumbnail Claims & Stuck Recovery:** Workers atomically claim `PENDING` nodes (`claimThumbnailJob`, max 3 attempts) before downloading source blobs from R2/S3. `HousekeepingJob` recovers stuck `PENDING` / expired `PROCESSING` jobs automatically.
+- **Bounded In-Memory Thumbnail Cache & Immutable Browser Caching:** Each container holds a bounded LRU cache (`THUMBNAIL_CACHE_MAX_MB`, default `48` MiB, compatible with `read_only: true` containers), and serves versioned thumbnail URLs (`?v=<thumbnailVersion>`) with `Cache-Control: private, max-age=31536000, immutable` so renames/moves/stars never invalidate browser caches.
+- **Zero-Downtime Draining:** On `SIGTERM`/`SIGINT`, `GET /api/health/ready` immediately switches to `503 Service Unavailable`, stops new work, drains active HTTP requests and in-flight thumbnails within `SHUTDOWN_TIMEOUT_MS` (default `15000`), releases held leases, and closes the database cleanly.
+
+### Shared `.env` Checklist (Required on Every Replica)
+
+```ini
+APP_URL=https://cloud.yourdomain.com
+APP_SECRET=<same-64-char-hex-secret-on-every-replica>
+COOKIE_SECURE=auto                  # Resolves secure cookies from X-Forwarded-Proto / APP_URL
+TRUST_PROXY=true                    # Extracts real client IP from CF-Connecting-IP / X-Forwarded-For / X-Real-IP
+DB_DRIVER=postgres
+DATABASE_URL=postgresql://...       # Supabase Transaction Pooler (:6543)
+DIRECT_DATABASE_URL=postgresql://...# Supabase Session Pooler (:5432) for startup migrations
+STORAGE_DRIVER=s3
+S3_DIRECT_TRANSFER=true
+ENABLE_WORKERS=true                 # Set false on API-only replicas if you want dedicated worker replicas
+THUMBNAIL_CACHE_MAX_MB=48
+SHUTDOWN_TIMEOUT_MS=15000
+```
+
+### Option A: 2 Hosts Behind Cloudflare Tunnel Replicas (`cloudflared`)
+
+Run one `vexel` + `cloudflared` pair on each host using the **same Cloudflare Tunnel token** (Cloudflare automatically load-balances across active `cloudflared` connectors):
+
+```yaml
+services:
+  vexel:
+    image: ghcr.io/aleafarrel-id/vexel:1
+    restart: unless-stopped
+    read_only: true
+    env_file: .env
+    healthcheck:
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8080/api/health/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN}
+    depends_on:
+      vexel:
+        condition: service_healthy
+```
+
+### Option B: 2 Containers Behind Caddy on One Host
+
+Point Caddy's active health checks at `/api/health/ready` so rolling restarts drain cleanly without dropped requests:
+
+```caddyfile
+cloud.yourdomain.com {
+  reverse_proxy vexel-1:8080 vexel-2:8080 {
+    lb_policy least_conn
+    health_uri /api/health/ready
+    health_interval 5s
+    health_timeout 3s
+  }
+}
+```

@@ -63,6 +63,8 @@ export function mapPgNodeRow(row: typeof nodesPg.$inferSelect): NodeRow {
     storageKey: row.storageKey,
     thumbnailKey: row.thumbnailKey,
     thumbnailStatus: row.thumbnailStatus,
+    thumbnailLockedUntil: row.thumbnailLockedUntil ?? null,
+    thumbnailAttempts: row.thumbnailAttempts,
     checksumSha256: row.checksumSha256,
     isStarred: row.isStarred,
     deletedAt: row.deletedAt ? row.deletedAt.getTime() : null,

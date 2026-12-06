@@ -10,7 +10,7 @@ export type SharePermission = (typeof SHARE_PERMISSIONS)[number];
 export const REGISTRATION_MODES = ["OPEN", "INVITE_ONLY", "CLOSED"] as const;
 export type RegistrationMode = (typeof REGISTRATION_MODES)[number];
 
-export const THUMBNAIL_STATUSES = ["NONE", "PENDING", "READY", "FAILED"] as const;
+export const THUMBNAIL_STATUSES = ["NONE", "PENDING", "PROCESSING", "READY", "FAILED"] as const;
 export type ThumbnailStatus = (typeof THUMBNAIL_STATUSES)[number];
 
 export const UPLOAD_SESSION_STATUSES = ["ACTIVE", "COMPLETED", "ABORTED"] as const;

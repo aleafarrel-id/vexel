@@ -4,6 +4,7 @@ import { serveStatic } from "hono/bun";
 import pino from "pino";
 import { createApp } from "./app";
 import { parseEnv } from "./config/env";
+import { hasExplicitAppSecret } from "./config/secret";
 import { initializeDatabase } from "./db";
 import { createStorageAdapter } from "./storage/factory";
 
@@ -14,7 +15,12 @@ const logger = pino({
 
 const db = await initializeDatabase(env);
 const storage = createStorageAdapter(env);
-const { app, thumbnailService, housekeepingJob } = createApp({ env, db, storage, logger });
+const { app, instanceId, markDraining, thumbnailService, housekeepingJob } = createApp({
+  env,
+  db,
+  storage,
+  logger,
+});
 
 // Single-container production static serving (supports STATIC_DIR, ./public, or ./apps/web/dist)
 const candidateStaticDirs = [
@@ -65,17 +71,47 @@ const server = Bun.serve({
   fetch: app.fetch,
 });
 
-housekeepingJob.start({ initialDelayMs: 10_000 });
-void thumbnailService.recoverPendingJobs().catch((err: unknown) => {
-  logger.warn({ err }, "Failed to recover pending thumbnail jobs on startup");
-});
+if ((env.DB_DRIVER === "postgres" || env.STORAGE_DRIVER === "s3") && !hasExplicitAppSecret(env)) {
+  logger.warn(
+    { dbDriver: env.DB_DRIVER, storageDriver: env.STORAGE_DRIVER },
+    "APP_SECRET is not explicitly configured via environment variable; falling back to local secret file. Multi-container deployments MUST set an identical APP_SECRET (>=32 chars) across all replicas.",
+  );
+}
+
+if (env.DB_DRIVER === "postgres" && (env.STORAGE_DRIVER === "local" || !env.S3_DIRECT_TRANSFER)) {
+  logger.warn(
+    {
+      dbDriver: env.DB_DRIVER,
+      storageDriver: env.STORAGE_DRIVER,
+      s3DirectTransfer: env.S3_DIRECT_TRANSFER,
+    },
+    "Multi-container cloud deployments with PostgreSQL require STORAGE_DRIVER=s3 and S3_DIRECT_TRANSFER=true so all replicas share object storage and bypass container bandwidth for direct transfers.",
+  );
+}
+
+if (env.ENABLE_WORKERS) {
+  housekeepingJob.start({ initialDelayMs: 10_000 });
+  void thumbnailService.recoverPendingJobs().catch((err: unknown) => {
+    logger.warn({ err }, "Failed to recover pending thumbnail jobs on startup");
+  });
+} else {
+  // Prevent API-only replicas from running background sharp thumbnail jobs on upload
+  void thumbnailService.stop();
+  logger.info(
+    { instanceId },
+    "Background workers disabled (ENABLE_WORKERS=false); running in API-only replica mode",
+  );
+}
 
 logger.info(
   {
+    instanceId,
     host: env.HOST,
     port: server.port,
     dbDriver: env.DB_DRIVER,
     storageDriver: env.STORAGE_DRIVER,
+    enableWorkers: env.ENABLE_WORKERS,
+    thumbnailCacheMaxMb: env.THUMBNAIL_CACHE_MAX_MB,
   },
   "Vexel API server listening",
 );
@@ -84,11 +120,48 @@ let shuttingDown = false;
 async function shutdown(signal: string): Promise<void> {
   if (shuttingDown) return;
   shuttingDown = true;
-  logger.info({ signal }, "Shutting down Vexel server gracefully");
-  housekeepingJob.stop();
+  const startedAt = Date.now();
+  const forceExitTimer = setTimeout(() => {
+    logger.error(
+      { signal, timeoutMs: env.SHUTDOWN_TIMEOUT_MS },
+      "Graceful shutdown timed out; forcing exit",
+    );
+    process.exit(1);
+  }, env.SHUTDOWN_TIMEOUT_MS);
+  if (typeof forceExitTimer.unref === "function") {
+    forceExitTimer.unref();
+  }
+
+  logger.info(
+    { signal, instanceId, timeoutMs: env.SHUTDOWN_TIMEOUT_MS },
+    "Draining traffic and shutting down Vexel server gracefully",
+  );
+
+  // 1. Mark draining immediately so GET /api/health/ready returns 503
+  markDraining();
+
+  // 2. Stop housekeeping scheduler and drain in-flight housekeeping & thumbnail jobs
+  const remainingWorkerTimeout = Math.max(
+    1000,
+    env.SHUTDOWN_TIMEOUT_MS - (Date.now() - startedAt) - 3000,
+  );
+  await Promise.all([
+    housekeepingJob.stop(remainingWorkerTimeout),
+    thumbnailService.stop(remainingWorkerTimeout),
+  ]);
+
+  // 3. Stop accepting new HTTP connections and wait for active requests
   await server.stop();
-  await thumbnailService.stop();
+
+  // 4. Release any job_locks leases still held by this instance
+  await db.repos.jobLocks.releaseAllForInstance(instanceId).catch((err: unknown) => {
+    logger.warn({ err, instanceId }, "Failed to release job_locks leases during shutdown");
+  });
+
+  // 5. Checkpoint SQLite WAL (truncate) / close Postgres pool cleanly
   await db.close();
+
+  clearTimeout(forceExitTimer);
   process.exit(0);
 }
 

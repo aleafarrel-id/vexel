@@ -20,6 +20,9 @@ export function resolveClientIp(c: Context, env: AppEnv): string {
       const firstIp = forwardedFor.split(",")[0]?.trim();
       if (firstIp) return firstIp;
     }
+
+    const realIp = c.req.header("x-real-ip")?.trim();
+    if (realIp) return realIp;
   }
   try {
     const remoteAddress = getConnInfo(c).remote.address?.trim();

@@ -13,6 +13,8 @@ const MAX_INPUT_PIXELS = 100_000_000;
 const THUMBNAIL_DIMENSION_PX = 400;
 const THUMBNAIL_WEBP_QUALITY = 78;
 const DEFAULT_MAX_QUEUE_SIZE = 500;
+export const THUMBNAIL_LEASE_MS = 2 * 60 * 1000; // 2-minute atomic processing lease
+export const MAX_THUMBNAIL_ATTEMPTS = 3;
 
 export interface ThumbnailJob {
   readonly nodeId: string;
@@ -106,7 +108,11 @@ export class ThumbnailService {
       throw new AppError("VALIDATION_ERROR", 400, "Invalid or unsupported thumbnail image format.");
     }
 
-    const thumbKey = `thumbs/${params.nodeId}.webp`;
+    const existingNode = await this.repos.nodes.findByIdForOwner(params.ownerId, params.nodeId);
+    if (!existingNode || existingNode.deletedAt !== null || existingNode.type !== "FILE") {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+
     let webpBuffer: Buffer;
     try {
       webpBuffer = await sharp(params.sourceBytes, {
@@ -130,6 +136,8 @@ export class ThumbnailService {
       webpBuffer.byteOffset,
       webpBuffer.byteLength,
     );
+    const contentHash = new Bun.CryptoHasher("sha256").update(webpUint8).digest("hex").slice(0, 8);
+    const thumbKey = `thumbs/${params.nodeId}-${contentHash}.webp`;
 
     await this.storage.putStream({
       key: thumbKey,
@@ -157,6 +165,10 @@ export class ThumbnailService {
     }
 
     await this.cache?.put(thumbKey, webpUint8).catch(() => undefined);
+    if (existingNode.thumbnailKey && existingNode.thumbnailKey !== thumbKey) {
+      await this.cache?.delete(existingNode.thumbnailKey).catch(() => undefined);
+      await this.storage.delete(existingNode.thumbnailKey).catch(() => undefined);
+    }
     return { thumbnailStatus: "READY", thumbnailKey: thumbKey };
   }
 
@@ -203,12 +215,17 @@ export class ThumbnailService {
   }
 
   /**
-   * Stops accepting new jobs and waits for in-flight workers to finish cleanly.
+   * Stops accepting new jobs and waits for in-flight workers to finish cleanly
+   * (optionally bounded by `timeoutMs` for graceful container shutdown).
    */
-  public async stop(): Promise<void> {
+  public async stop(timeoutMs?: number): Promise<void> {
     this.stopped = true;
     this.queue.length = 0;
     this.queuedIds.clear();
+    if (timeoutMs !== undefined && timeoutMs > 0) {
+      await Promise.race([this.waitForIdle(), Bun.sleep(timeoutMs)]);
+      return;
+    }
     await this.waitForIdle();
   }
 
@@ -239,7 +256,25 @@ export class ThumbnailService {
 
   private async runJob(job: ThumbnailJob): Promise<void> {
     const thumbKey = `thumbs/${job.nodeId}.webp`;
+    let claimedAttempts = 0;
     try {
+      const claim = await this.repos.nodes.claimThumbnailJob({
+        ownerId: job.ownerId,
+        nodeId: job.nodeId,
+        leaseMs: THUMBNAIL_LEASE_MS,
+        maxAttempts: MAX_THUMBNAIL_ATTEMPTS,
+      });
+      if (!claim.claimed) {
+        if (claim.exhausted) {
+          this.logger.warn(
+            { nodeId: job.nodeId, attempts: claim.attempts },
+            "Thumbnail job exceeded retry limit and was marked FAILED",
+          );
+        }
+        return;
+      }
+      claimedAttempts = claim.attempts;
+
       const existing = await this.repos.nodes.findByIdForOwner(job.ownerId, job.nodeId);
       if (!existing || existing.deletedAt !== null || existing.type !== "FILE") {
         return;
@@ -316,15 +351,22 @@ export class ThumbnailService {
         await this.cache?.put(thumbKey, webpUint8).catch(() => undefined);
       }
     } catch (err) {
+      const nextStatus = claimedAttempts >= MAX_THUMBNAIL_ATTEMPTS ? "FAILED" : "PENDING";
       this.logger.warn(
-        { err, nodeId: job.nodeId, mimeType: job.mimeType },
+        {
+          err,
+          nodeId: job.nodeId,
+          mimeType: job.mimeType,
+          attempts: claimedAttempts,
+          nextStatus,
+        },
         "Thumbnail generation failed",
       );
       await this.repos.nodes
         .updateThumbnailState({
           ownerId: job.ownerId,
           nodeId: job.nodeId,
-          thumbnailStatus: "FAILED",
+          thumbnailStatus: nextStatus,
         })
         .catch(() => undefined);
     }

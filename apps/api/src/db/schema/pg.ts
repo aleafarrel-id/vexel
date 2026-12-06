@@ -102,6 +102,8 @@ export const nodesPg = pgTable(
     storageKey: text("storage_key"),
     thumbnailKey: text("thumbnail_key"),
     thumbnailStatus: text("thumbnail_status").$type<ThumbnailStatus>().default("NONE").notNull(),
+    thumbnailLockedUntil: bigint("thumbnail_locked_until", { mode: "number" }),
+    thumbnailAttempts: integer("thumbnail_attempts").default(0).notNull(),
     checksumSha256: text("checksum_sha256"),
     isStarred: boolean("is_starred").default(false).notNull(),
     deletedAt: timestamp("deleted_at", { withTimezone: true, mode: "date" }),
@@ -130,7 +132,7 @@ export const nodesPg = pgTable(
     check("chk_nodes_size", sql`${t.size} >= 0`),
     check(
       "chk_nodes_thumbnail_status",
-      sql`${t.thumbnailStatus} IN ('NONE', 'PENDING', 'READY', 'FAILED')`,
+      sql`${t.thumbnailStatus} IN ('NONE', 'PENDING', 'PROCESSING', 'READY', 'FAILED')`,
     ),
   ],
 ).enableRLS();
@@ -253,3 +255,10 @@ export const invitesPg = pgTable(
     check("chk_invites_uses", sql`${t.maxUses} > 0 AND ${t.usedCount} >= 0`),
   ],
 ).enableRLS();
+
+export const jobLocksPg = pgTable("job_locks", {
+  jobName: text("job_name").primaryKey().notNull(),
+  lockedBy: text("locked_by").notNull(),
+  lockedUntil: bigint("locked_until", { mode: "number" }).notNull(),
+  updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
+}).enableRLS();

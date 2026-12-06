@@ -585,7 +585,7 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
 );
 
 describe("PostgreSQL / Supabase Production Hardening", () => {
-  it("uses native uuid/timestamptz/jsonb columns, enforces CHECK constraints, enables RLS on 7 tables, and auto-enables TLS", async () => {
+  it("uses native uuid/timestamptz/jsonb columns, enforces CHECK constraints, enables RLS on 8 tables, and auto-enables TLS", async () => {
     const pglite = new PGlite();
     try {
       const pgDb = drizzlePglite(pglite);
@@ -597,10 +597,10 @@ describe("PostgreSQL / Supabase Production Hardening", () => {
          JOIN pg_namespace n ON n.oid = c.relnamespace
          WHERE n.nspname = 'public'
            AND c.relkind = 'r'
-           AND c.relname IN ('users','sessions','nodes','shares','upload_sessions','system_settings','invites')
+           AND c.relname IN ('users','sessions','nodes','shares','upload_sessions','system_settings','invites','job_locks')
          ORDER BY c.relname`,
       );
-      expect(rlsRes.rows).toHaveLength(7);
+      expect(rlsRes.rows).toHaveLength(8);
       for (const row of rlsRes.rows) {
         expect(row.relrowsecurity).toBe(true);
       }

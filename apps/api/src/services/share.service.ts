@@ -16,6 +16,7 @@ import type { StorageAdapter } from "../storage/adapter";
 import {
   type ThumbnailCache,
   computeStrongEtag,
+  computeThumbnailVersion,
   resolveThumbnailOutcome,
 } from "../storage/thumbnail-cache";
 import type { StreamContentOutcome } from "./node.service";
@@ -533,7 +534,12 @@ export class ShareService {
   async createShareArchiveZipStream(
     ctx: ShareAccessContext,
     nodeIds?: readonly string[] | undefined,
-  ): Promise<{ stream: ReadableStream<Uint8Array>; archiveFileName: string }> {
+  ): Promise<{
+    readonly stream: ReadableStream<Uint8Array>;
+    readonly archiveFileName: string;
+    readonly estimatedBytes: number;
+    readonly fileCount: number;
+  }> {
     if (!ctx.share.allowDownload) {
       throw new AppError("FORBIDDEN", 403, "Downloading is not allowed for this share link.");
     }
@@ -720,6 +726,7 @@ export class ShareService {
     ctx: ShareAccessContext,
     nodeId: string,
     ifNoneMatch?: string | undefined,
+    requestedVersion?: string | undefined,
   ): Promise<StreamContentOutcome> {
     const node = await this.repos.nodes.findById(nodeId);
     if (!node || node.deletedAt !== null) {
@@ -735,7 +742,8 @@ export class ShareService {
       storage: this.storage,
       cache: this.thumbnailCache,
       thumbnailKey: node.thumbnailKey,
-      updatedAt: node.updatedAt,
+      thumbnailVersion: computeThumbnailVersion(node.thumbnailKey),
+      requestedVersion,
       ifNoneMatch,
     });
     if (!outcome) throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");

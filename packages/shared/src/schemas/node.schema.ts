@@ -85,6 +85,7 @@ export const NodeDtoSchema = z.object({
   size: z.number(),
   mimeType: z.string().nullable(),
   thumbnailStatus: z.enum(THUMBNAIL_STATUSES),
+  thumbnailVersion: z.string().nullable().optional(),
   isStarred: z.boolean(),
   isShared: z.boolean().default(false),
   deletedAt: z.number().nullable(),

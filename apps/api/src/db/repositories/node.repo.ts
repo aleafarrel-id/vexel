@@ -5,7 +5,7 @@ import type {
   SortDirection,
   ThumbnailStatus,
 } from "@vexel/shared";
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lte, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { z } from "zod";
 import { nodesPg, usersPg } from "../schema/pg";
@@ -157,6 +157,17 @@ export interface ExpiredTrashedNodeRef {
   readonly path: string;
 }
 
+export interface ThumbnailClaimResult {
+  readonly claimed: boolean;
+  readonly exhausted: boolean;
+  readonly attempts: number;
+}
+
+export interface ThumbnailRecoveryResult {
+  readonly requeued: NodeRow[];
+  readonly failedCount: number;
+}
+
 export interface NodeRepository {
   findByIdForOwner(ownerId: string, nodeId: string): Promise<NodeRow | null>;
   /** Find a node by ID without ownership filter - used for ShareScope verification. */
@@ -227,6 +238,19 @@ export interface NodeRepository {
     thumbnailKey?: string | null | undefined;
     now?: number | undefined;
   }): Promise<boolean>;
+  claimThumbnailJob(params: {
+    ownerId: string;
+    nodeId: string;
+    leaseMs: number;
+    maxAttempts?: number | undefined;
+    now?: number | undefined;
+  }): Promise<ThumbnailClaimResult>;
+  recoverStuckThumbnails(params: {
+    pendingBeforeMs: number;
+    now?: number | undefined;
+    maxAttempts?: number | undefined;
+    limit?: number | undefined;
+  }): Promise<ThumbnailRecoveryResult>;
   listExpiredTrashedRoots(cutoffMs: number, limit?: number): Promise<ExpiredTrashedNodeRef[]>;
   listPendingThumbnails(limit?: number): Promise<NodeRow[]>;
 }
@@ -831,10 +855,10 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
     },
 
     async updateThumbnailState(params) {
-      const now = params.now ?? Date.now();
+      // Never mutate `updatedAt` for internal thumbnail worker state transitions.
       const setClause: Partial<typeof nodesSqlite.$inferInsert> = {
         thumbnailStatus: params.thumbnailStatus,
-        updatedAt: now,
+        ...(params.thumbnailStatus !== "PROCESSING" ? { thumbnailLockedUntil: null } : {}),
       };
       if (params.thumbnailKey !== undefined) {
         setClause.thumbnailKey = params.thumbnailKey;
@@ -851,6 +875,164 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
         )
         .returning({ id: nodesSqlite.id });
       return updated.length > 0;
+    },
+
+    async claimThumbnailJob(params) {
+      const now = params.now ?? Date.now();
+      const maxAttempts = params.maxAttempts ?? 3;
+      const lockedUntil = now + Math.max(5_000, params.leaseMs);
+
+      const claimed = await db
+        .update(nodesSqlite)
+        .set({
+          thumbnailStatus: "PROCESSING",
+          thumbnailLockedUntil: lockedUntil,
+          thumbnailAttempts: sql`${nodesSqlite.thumbnailAttempts} + 1`,
+        })
+        .where(
+          and(
+            eq(nodesSqlite.id, params.nodeId),
+            eq(nodesSqlite.ownerId, params.ownerId),
+            eq(nodesSqlite.type, "FILE"),
+            isNull(nodesSqlite.deletedAt),
+            lt(nodesSqlite.thumbnailAttempts, maxAttempts),
+            or(
+              eq(nodesSqlite.thumbnailStatus, "PENDING"),
+              and(
+                eq(nodesSqlite.thumbnailStatus, "PROCESSING"),
+                or(
+                  isNull(nodesSqlite.thumbnailLockedUntil),
+                  lt(nodesSqlite.thumbnailLockedUntil, now),
+                ),
+              ),
+            ),
+          ),
+        )
+        .returning({ attempts: nodesSqlite.thumbnailAttempts });
+
+      if (claimed[0]) {
+        return { claimed: true, exhausted: false, attempts: claimed[0].attempts };
+      }
+
+      const exhausted = await db
+        .update(nodesSqlite)
+        .set({
+          thumbnailStatus: "FAILED",
+          thumbnailLockedUntil: null,
+        })
+        .where(
+          and(
+            eq(nodesSqlite.id, params.nodeId),
+            eq(nodesSqlite.ownerId, params.ownerId),
+            eq(nodesSqlite.type, "FILE"),
+            isNull(nodesSqlite.deletedAt),
+            gte(nodesSqlite.thumbnailAttempts, maxAttempts),
+            or(
+              eq(nodesSqlite.thumbnailStatus, "PENDING"),
+              and(
+                eq(nodesSqlite.thumbnailStatus, "PROCESSING"),
+                or(
+                  isNull(nodesSqlite.thumbnailLockedUntil),
+                  lt(nodesSqlite.thumbnailLockedUntil, now),
+                ),
+              ),
+            ),
+          ),
+        )
+        .returning({ attempts: nodesSqlite.thumbnailAttempts });
+
+      if (exhausted[0]) {
+        return { claimed: false, exhausted: true, attempts: exhausted[0].attempts };
+      }
+      return { claimed: false, exhausted: false, attempts: 0 };
+    },
+
+    async recoverStuckThumbnails(params) {
+      const now = params.now ?? Date.now();
+      const maxAttempts = params.maxAttempts ?? 3;
+      const limit = params.limit ?? 200;
+
+      const failedRows = await db
+        .update(nodesSqlite)
+        .set({
+          thumbnailStatus: "FAILED",
+          thumbnailLockedUntil: null,
+        })
+        .where(
+          and(
+            eq(nodesSqlite.type, "FILE"),
+            isNull(nodesSqlite.deletedAt),
+            gte(nodesSqlite.thumbnailAttempts, maxAttempts),
+            or(
+              eq(nodesSqlite.thumbnailStatus, "PENDING"),
+              and(
+                eq(nodesSqlite.thumbnailStatus, "PROCESSING"),
+                or(
+                  isNull(nodesSqlite.thumbnailLockedUntil),
+                  lt(nodesSqlite.thumbnailLockedUntil, now),
+                ),
+              ),
+            ),
+          ),
+        )
+        .returning({ id: nodesSqlite.id });
+
+      const stuckRows = await db
+        .select()
+        .from(nodesSqlite)
+        .where(
+          and(
+            eq(nodesSqlite.type, "FILE"),
+            isNull(nodesSqlite.deletedAt),
+            lt(nodesSqlite.thumbnailAttempts, maxAttempts),
+            or(
+              and(
+                eq(nodesSqlite.thumbnailStatus, "PROCESSING"),
+                or(
+                  isNull(nodesSqlite.thumbnailLockedUntil),
+                  lt(nodesSqlite.thumbnailLockedUntil, now),
+                ),
+              ),
+              and(
+                eq(nodesSqlite.thumbnailStatus, "PENDING"),
+                lt(nodesSqlite.createdAt, params.pendingBeforeMs),
+              ),
+            ),
+          ),
+        )
+        .orderBy(asc(nodesSqlite.createdAt), asc(nodesSqlite.id))
+        .limit(limit);
+
+      const processingIds = stuckRows
+        .filter((row) => row.thumbnailStatus === "PROCESSING")
+        .map((row) => row.id);
+
+      if (processingIds.length > 0) {
+        await db
+          .update(nodesSqlite)
+          .set({
+            thumbnailStatus: "PENDING",
+            thumbnailLockedUntil: null,
+          })
+          .where(
+            and(
+              inArray(nodesSqlite.id, processingIds),
+              eq(nodesSqlite.thumbnailStatus, "PROCESSING"),
+              or(
+                isNull(nodesSqlite.thumbnailLockedUntil),
+                lt(nodesSqlite.thumbnailLockedUntil, now),
+              ),
+            ),
+          );
+      }
+
+      const requeued = stuckRows.map((row) => ({
+        ...row,
+        thumbnailStatus: "PENDING" as const,
+        thumbnailLockedUntil: null,
+      }));
+
+      return { requeued, failedCount: failedRows.length };
     },
 
     async listExpiredTrashedRoots(cutoffMs, limit = 500) {
@@ -1462,10 +1644,10 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
     },
 
     async updateThumbnailState(params) {
-      const nowDate = toPgDate(params.now ?? Date.now());
+      // Never mutate `updatedAt` for internal thumbnail worker state transitions.
       const setClause: Partial<typeof nodesPg.$inferInsert> = {
         thumbnailStatus: params.thumbnailStatus,
-        updatedAt: nowDate,
+        ...(params.thumbnailStatus !== "PROCESSING" ? { thumbnailLockedUntil: null } : {}),
       };
       if (params.thumbnailKey !== undefined) {
         setClause.thumbnailKey = params.thumbnailKey;
@@ -1482,6 +1664,147 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         )
         .returning({ id: nodesPg.id });
       return updated.length > 0;
+    },
+
+    async claimThumbnailJob(params) {
+      const now = params.now ?? Date.now();
+      const maxAttempts = params.maxAttempts ?? 3;
+      const lockedUntil = now + Math.max(5_000, params.leaseMs);
+
+      const claimed = await db
+        .update(nodesPg)
+        .set({
+          thumbnailStatus: "PROCESSING",
+          thumbnailLockedUntil: lockedUntil,
+          thumbnailAttempts: sql`${nodesPg.thumbnailAttempts} + 1`,
+        })
+        .where(
+          and(
+            eq(nodesPg.id, params.nodeId),
+            eq(nodesPg.ownerId, params.ownerId),
+            eq(nodesPg.type, "FILE"),
+            isNull(nodesPg.deletedAt),
+            lt(nodesPg.thumbnailAttempts, maxAttempts),
+            or(
+              eq(nodesPg.thumbnailStatus, "PENDING"),
+              and(
+                eq(nodesPg.thumbnailStatus, "PROCESSING"),
+                or(isNull(nodesPg.thumbnailLockedUntil), lt(nodesPg.thumbnailLockedUntil, now)),
+              ),
+            ),
+          ),
+        )
+        .returning({ attempts: nodesPg.thumbnailAttempts });
+
+      if (claimed[0]) {
+        return { claimed: true, exhausted: false, attempts: claimed[0].attempts };
+      }
+
+      const exhausted = await db
+        .update(nodesPg)
+        .set({
+          thumbnailStatus: "FAILED",
+          thumbnailLockedUntil: null,
+        })
+        .where(
+          and(
+            eq(nodesPg.id, params.nodeId),
+            eq(nodesPg.ownerId, params.ownerId),
+            eq(nodesPg.type, "FILE"),
+            isNull(nodesPg.deletedAt),
+            gte(nodesPg.thumbnailAttempts, maxAttempts),
+            or(
+              eq(nodesPg.thumbnailStatus, "PENDING"),
+              and(
+                eq(nodesPg.thumbnailStatus, "PROCESSING"),
+                or(isNull(nodesPg.thumbnailLockedUntil), lt(nodesPg.thumbnailLockedUntil, now)),
+              ),
+            ),
+          ),
+        )
+        .returning({ attempts: nodesPg.thumbnailAttempts });
+
+      if (exhausted[0]) {
+        return { claimed: false, exhausted: true, attempts: exhausted[0].attempts };
+      }
+      return { claimed: false, exhausted: false, attempts: 0 };
+    },
+
+    async recoverStuckThumbnails(params) {
+      const now = params.now ?? Date.now();
+      const maxAttempts = params.maxAttempts ?? 3;
+      const limit = params.limit ?? 200;
+      const pendingBeforeDate = toPgDate(params.pendingBeforeMs);
+
+      const failedRows = await db
+        .update(nodesPg)
+        .set({
+          thumbnailStatus: "FAILED",
+          thumbnailLockedUntil: null,
+        })
+        .where(
+          and(
+            eq(nodesPg.type, "FILE"),
+            isNull(nodesPg.deletedAt),
+            gte(nodesPg.thumbnailAttempts, maxAttempts),
+            or(
+              eq(nodesPg.thumbnailStatus, "PENDING"),
+              and(
+                eq(nodesPg.thumbnailStatus, "PROCESSING"),
+                or(isNull(nodesPg.thumbnailLockedUntil), lt(nodesPg.thumbnailLockedUntil, now)),
+              ),
+            ),
+          ),
+        )
+        .returning({ id: nodesPg.id });
+
+      const stuckRows = await db
+        .select()
+        .from(nodesPg)
+        .where(
+          and(
+            eq(nodesPg.type, "FILE"),
+            isNull(nodesPg.deletedAt),
+            lt(nodesPg.thumbnailAttempts, maxAttempts),
+            or(
+              and(
+                eq(nodesPg.thumbnailStatus, "PROCESSING"),
+                or(isNull(nodesPg.thumbnailLockedUntil), lt(nodesPg.thumbnailLockedUntil, now)),
+              ),
+              and(eq(nodesPg.thumbnailStatus, "PENDING"), lt(nodesPg.createdAt, pendingBeforeDate)),
+            ),
+          ),
+        )
+        .orderBy(asc(nodesPg.createdAt), asc(nodesPg.id))
+        .limit(limit);
+
+      const processingIds = stuckRows
+        .filter((row) => row.thumbnailStatus === "PROCESSING")
+        .map((row) => row.id);
+
+      if (processingIds.length > 0) {
+        await db
+          .update(nodesPg)
+          .set({
+            thumbnailStatus: "PENDING",
+            thumbnailLockedUntil: null,
+          })
+          .where(
+            and(
+              inArray(nodesPg.id, processingIds),
+              eq(nodesPg.thumbnailStatus, "PROCESSING"),
+              or(isNull(nodesPg.thumbnailLockedUntil), lt(nodesPg.thumbnailLockedUntil, now)),
+            ),
+          );
+      }
+
+      const requeued = stuckRows.map((row) => ({
+        ...mapPgNodeRow(row),
+        thumbnailStatus: "PENDING" as const,
+        thumbnailLockedUntil: null,
+      }));
+
+      return { requeued, failedCount: failedRows.length };
     },
 
     async listExpiredTrashedRoots(cutoffMs, limit = 500) {

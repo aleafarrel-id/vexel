@@ -46,6 +46,9 @@ export const EnvSchema = z
       .min(MIN_S3_PART_SIZE_BYTES)
       .default(MIN_S3_PART_SIZE_BYTES),
     MAX_THUMBNAIL_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
+    THUMBNAIL_CACHE_MAX_MB: z.coerce.number().int().min(1).max(1024).default(48),
+    ENABLE_WORKERS: BooleanStringSchema.default("true"),
+    SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(15000),
     TRASH_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
     SQLITE_BACKUP_ENABLED: BooleanStringSchema.default("true"),
     SQLITE_BACKUP_RETENTION_COUNT: z.coerce.number().int().min(1).max(90).default(7),

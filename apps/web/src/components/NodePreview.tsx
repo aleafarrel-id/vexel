@@ -9,6 +9,7 @@ export type NodePreviewItem = Pick<
   NodeDto,
   "id" | "type" | "name" | "mimeType" | "thumbnailStatus" | "deletedAt"
 > & {
+  readonly thumbnailVersion?: string | null | undefined;
   readonly updatedAt?: number | undefined;
 };
 
@@ -75,7 +76,7 @@ function observeVideoVisibility(el: Element, onVisible: () => void): () => void 
  */
 export const NodePreview = memo(function NodePreview({ node, size }: NodePreviewProps) {
   const mediaSource = useNodeMediaSource();
-  const thumbKey = `${node.id}:${node.thumbnailStatus}`;
+  const thumbKey = `${node.id}:${node.thumbnailStatus}:${node.thumbnailVersion ?? ""}`;
   const [failedThumbKey, setFailedThumbKey] = useState<string | null>(null);
   const [videoPoster, setVideoPoster] = useState<{
     readonly nodeId: string;
@@ -141,7 +142,7 @@ export const NodePreview = memo(function NodePreview({ node, size }: NodePreview
     return (
       <img
         data-vexel-node-thumb={size}
-        src={mediaSource.getThumbnailUrl(node.id, node.updatedAt)}
+        src={mediaSource.getThumbnailUrl(node.id, node.thumbnailVersion ?? undefined)}
         alt=""
         loading="lazy"
         decoding="async"

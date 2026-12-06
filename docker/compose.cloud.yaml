@@ -127,9 +127,13 @@ services:
       S3_FORCE_PATH_STYLE: "true"
       S3_DIRECT_TRANSFER: ${S3_DIRECT_TRANSFER:-true}
       S3_KEY_PREFIX: ${S3_KEY_PREFIX:-}
+      # Multi-container & resource tuning (all replicas share PostgreSQL job_locks & atomic thumbnail claims)
+      ENABLE_WORKERS: ${ENABLE_WORKERS:-true}
+      THUMBNAIL_CACHE_MAX_MB: ${THUMBNAIL_CACHE_MAX_MB:-48}
+      SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-15000}
     healthcheck:
-      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8080/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 30s
+      test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8080/api/health/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
       timeout: 5s
       start_period: 15s
       retries: 3

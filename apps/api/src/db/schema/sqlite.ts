@@ -91,6 +91,8 @@ export const nodesSqlite = sqliteTable(
     storageKey: text("storage_key"),
     thumbnailKey: text("thumbnail_key"),
     thumbnailStatus: text("thumbnail_status").$type<ThumbnailStatus>().default("NONE").notNull(),
+    thumbnailLockedUntil: integer("thumbnail_locked_until"),
+    thumbnailAttempts: integer("thumbnail_attempts").default(0).notNull(),
     checksumSha256: text("checksum_sha256"),
     isStarred: integer("is_starred", { mode: "boolean" }).default(false).notNull(),
     deletedAt: integer("deleted_at"),
@@ -220,3 +222,10 @@ export const invitesSqlite = sqliteTable(
     index("idx_invites_expires_at").on(t.expiresAt),
   ],
 );
+
+export const jobLocksSqlite = sqliteTable("job_locks", {
+  jobName: text("job_name").primaryKey().notNull(),
+  lockedBy: text("locked_by").notNull(),
+  lockedUntil: integer("locked_until").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});

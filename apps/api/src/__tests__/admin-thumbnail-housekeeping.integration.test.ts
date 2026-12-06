@@ -434,7 +434,7 @@ describe("Admin Console, Bounded Sharp ThumbnailService & HousekeepingJob Integr
     });
     expect(thumbRes.status).toBe(200);
     expect(thumbRes.headers.get("content-type")).toBe("image/webp");
-    expect(thumbRes.headers.get("cache-control")).toBe("private, max-age=86400");
+    expect(thumbRes.headers.get("cache-control")).toBe("private, no-cache");
     expect(thumbRes.headers.get("x-content-type-options")).toBe("nosniff");
 
     const thumbMeta = await sharp(Buffer.from(await thumbRes.arrayBuffer())).metadata();

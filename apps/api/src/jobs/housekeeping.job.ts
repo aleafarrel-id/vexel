@@ -1,15 +1,24 @@
+import { isThumbnailableMime } from "@vexel/shared";
 import type { Logger } from "pino";
 import type { DatabaseBackupOptions, Repositories } from "../db";
+import type { ThumbnailService } from "../services/thumbnail.service";
 import type { StorageAdapter } from "../storage/adapter";
 
 const DEFAULT_INTERVAL_MS = 60 * 60 * 1000; // Hourly
+const DEFAULT_LEASE_TTL_MS = 5 * 60 * 1000; // 5-minute lease in job_locks
+const DEFAULT_STUCK_PENDING_AGE_MS = 10 * 60 * 1000; // 10 minutes
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+const HOUSEKEEPING_LOCK_NAME = "housekeeping";
 
 export interface HousekeepingJobDeps {
   readonly repos: Repositories;
   readonly storage: StorageAdapter;
   readonly logger: Logger;
   readonly trashRetentionDays: number;
+  readonly instanceId?: string | undefined;
+  readonly leaseTtlMs?: number | undefined;
+  readonly stuckPendingAgeMs?: number | undefined;
+  readonly thumbnailService?: ThumbnailService | undefined;
   readonly intervalMs?: number | undefined;
   readonly backupDatabase?:
     | ((options?: DatabaseBackupOptions) => Promise<string | null>)
@@ -28,22 +37,30 @@ export interface HousekeepingRunSummary {
   readonly staleUploadsPurged: number;
   readonly trashedNodesPurged: number;
   readonly freedBytes: number;
+  readonly thumbnailsRecovered: number;
+  readonly thumbnailsFailed: number;
   readonly backupCreatedPath: string | null;
 }
 
 /**
- * Periodic idempotent housekeeping job that purges:
+ * Periodic idempotent housekeeping job coordinated across multi-container replicas via
+ * the database lease table `job_locks` (no Redis, no PG session advisory locks):
  * 1. Expired authentication sessions
  * 2. Expired registration & password-reset invites
  * 3. Stale active multipart upload sessions (+ temporary disk parts / S3 multipart uploads)
  * 4. Soft-deleted Trash subtrees older than `TRASH_RETENTION_DAYS` (+ blob deletion & quota refund)
- * 5. Rolling online SQLite WAL backups (`VACUUM INTO`) when enabled
+ * 5. Stuck `PENDING` / expired `PROCESSING` thumbnail recovery
+ * 6. Rolling online SQLite WAL backups (`VACUUM INTO`) when enabled
  */
 export class HousekeepingJob {
   private readonly repos: Repositories;
   private readonly storage: StorageAdapter;
   private readonly logger: Logger;
   private readonly trashRetentionDays: number;
+  private readonly instanceId: string;
+  private readonly leaseTtlMs: number;
+  private readonly stuckPendingAgeMs: number;
+  private readonly thumbnailService: ThumbnailService | undefined;
   private readonly intervalMs: number;
   private readonly backupDatabase:
     | ((options?: DatabaseBackupOptions) => Promise<string | null>)
@@ -52,12 +69,20 @@ export class HousekeepingJob {
   private timer: ReturnType<typeof setInterval> | null = null;
   private initialTimer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
+  private activeRunPromise: Promise<HousekeepingRunSummary> | null = null;
 
   constructor(deps: HousekeepingJobDeps) {
     this.repos = deps.repos;
     this.storage = deps.storage;
     this.logger = deps.logger;
     this.trashRetentionDays = Math.max(1, deps.trashRetentionDays);
+    this.instanceId = deps.instanceId ?? Bun.randomUUIDv7();
+    this.leaseTtlMs = Math.max(10_000, deps.leaseTtlMs ?? DEFAULT_LEASE_TTL_MS);
+    this.stuckPendingAgeMs = Math.max(
+      1_000,
+      deps.stuckPendingAgeMs ?? DEFAULT_STUCK_PENDING_AGE_MS,
+    );
+    this.thumbnailService = deps.thumbnailService;
     this.intervalMs = deps.intervalMs ?? DEFAULT_INTERVAL_MS;
     this.backupDatabase = deps.backupDatabase;
   }
@@ -80,13 +105,12 @@ export class HousekeepingJob {
         this.logger.error({ err }, "Scheduled housekeeping tick failed");
       });
     }, this.intervalMs);
-    // Allow graceful process shutdown without waiting for next hourly tick
     if (typeof this.timer.unref === "function") {
       this.timer.unref();
     }
   }
 
-  public stop(): void {
+  public async stop(timeoutMs?: number): Promise<void> {
     if (this.initialTimer) {
       clearTimeout(this.initialTimer);
       this.initialTimer = null;
@@ -95,19 +119,54 @@ export class HousekeepingJob {
       clearInterval(this.timer);
       this.timer = null;
     }
+    if (!this.activeRunPromise) return;
+    if (timeoutMs !== undefined && timeoutMs > 0) {
+      await Promise.race([this.activeRunPromise.catch(() => undefined), Bun.sleep(timeoutMs)]);
+      return;
+    }
+    await this.activeRunPromise.catch(() => undefined);
   }
 
   public async runOnce(now = Date.now()): Promise<HousekeepingRunSummary> {
+    const emptySummary = (skipped: boolean): HousekeepingRunSummary => ({
+      skipped,
+      expiredSessionsDeleted: 0,
+      expiredInvitesDeleted: 0,
+      staleUploadsPurged: 0,
+      trashedNodesPurged: 0,
+      freedBytes: 0,
+      thumbnailsRecovered: 0,
+      thumbnailsFailed: 0,
+      backupCreatedPath: null,
+    });
+
     if (this.running) {
-      return {
-        skipped: true,
-        expiredSessionsDeleted: 0,
-        expiredInvitesDeleted: 0,
-        staleUploadsPurged: 0,
-        trashedNodesPurged: 0,
-        freedBytes: 0,
-        backupCreatedPath: null,
-      };
+      return emptySummary(true);
+    }
+
+    const runPromise = this.executeRunOnce(now, emptySummary);
+    this.activeRunPromise = runPromise;
+    try {
+      return await runPromise;
+    } finally {
+      if (this.activeRunPromise === runPromise) {
+        this.activeRunPromise = null;
+      }
+    }
+  }
+
+  private async executeRunOnce(
+    now: number,
+    emptySummary: (skipped: boolean) => HousekeepingRunSummary,
+  ): Promise<HousekeepingRunSummary> {
+    const acquired = await this.repos.jobLocks.tryAcquireLease(
+      HOUSEKEEPING_LOCK_NAME,
+      this.instanceId,
+      this.leaseTtlMs,
+      now,
+    );
+    if (!acquired) {
+      return emptySummary(true);
     }
 
     this.running = true;
@@ -125,28 +184,29 @@ export class HousekeepingJob {
           })
           .catch((err: unknown) => {
             this.logger.warn(
-              { err, uploadId: upload.id, storageKey: upload.storageKey },
-              "Failed to abort stale multipart upload in storage adapter",
+              { err, uploadId: upload.id, key: upload.storageKey },
+              "Failed to abort expired multipart upload during housekeeping",
             );
           });
       }
 
-      const trashCutoff = now - this.trashRetentionDays * MS_PER_DAY;
-      const expiredTrash = await this.repos.nodes.listExpiredTrashedRoots(trashCutoff);
-
-      const pathsByOwner = new Map<string, string[]>();
-      for (const entry of expiredTrash) {
-        const list = pathsByOwner.get(entry.ownerId);
+      const cutoffMs = now - this.trashRetentionDays * MS_PER_DAY;
+      const expiredTrashRoots = await this.repos.nodes.listExpiredTrashedRoots(cutoffMs, 200);
+      const rootsByOwner = new Map<string, string[]>();
+      for (const root of expiredTrashRoots) {
+        const list = rootsByOwner.get(root.ownerId);
         if (list) {
-          list.push(entry.path);
+          list.push(root.path);
         } else {
-          pathsByOwner.set(entry.ownerId, [entry.path]);
+          rootsByOwner.set(root.ownerId, [root.path]);
         }
       }
 
       let trashedNodesPurged = 0;
       let freedBytes = 0;
-      for (const [ownerId, rootPaths] of pathsByOwner.entries()) {
+      const blobsToDelete: string[] = [];
+
+      for (const [ownerId, rootPaths] of rootsByOwner.entries()) {
         const outcome = await this.repos.nodes.permanentlyDeleteSubtrees({
           ownerId,
           rootPaths,
@@ -154,13 +214,46 @@ export class HousekeepingJob {
         });
         trashedNodesPurged += outcome.deletedCount;
         freedBytes += outcome.freedBytes;
-        if (outcome.blobKeysToDelete.length > 0) {
-          await this.storage.deleteMany(outcome.blobKeysToDelete).catch((err: unknown) => {
-            this.logger.warn(
-              { err, ownerId, count: outcome.blobKeysToDelete.length },
-              "Failed to delete some purged trash blobs from storage",
-            );
-          });
+        blobsToDelete.push(...outcome.blobKeysToDelete);
+      }
+
+      if (blobsToDelete.length > 0) {
+        await this.storage.deleteMany(blobsToDelete).catch((err: unknown) => {
+          this.logger.warn(
+            { err, blobCount: blobsToDelete.length },
+            "Failed to remove some expired trash blobs during housekeeping",
+          );
+        });
+      }
+
+      let thumbnailsRecovered = 0;
+      let thumbnailsFailed = 0;
+      const recovery = await this.repos.nodes.recoverStuckThumbnails({
+        pendingBeforeMs: now - this.stuckPendingAgeMs,
+        now,
+      });
+      thumbnailsFailed = recovery.failedCount;
+      for (const node of recovery.requeued) {
+        if (!node.storageKey || !node.mimeType || !isThumbnailableMime(node.mimeType)) {
+          await this.repos.nodes
+            .updateThumbnailState({
+              ownerId: node.ownerId,
+              nodeId: node.id,
+              thumbnailStatus: "FAILED",
+            })
+            .catch(() => undefined);
+          thumbnailsFailed += 1;
+          continue;
+        }
+        if (
+          this.thumbnailService?.enqueue({
+            nodeId: node.id,
+            ownerId: node.ownerId,
+            storageKey: node.storageKey,
+            mimeType: node.mimeType,
+          })
+        ) {
+          thumbnailsRecovered += 1;
         }
       }
 
@@ -168,8 +261,11 @@ export class HousekeepingJob {
       if (this.backupDatabase) {
         try {
           backupCreatedPath = await this.backupDatabase({ now });
-        } catch (err) {
-          this.logger.error({ err }, "Automated database backup failed during housekeeping");
+          if (backupCreatedPath) {
+            this.logger.info({ backupCreatedPath }, "Created rolling SQLite WAL backup");
+          }
+        } catch (err: unknown) {
+          this.logger.warn({ err }, "Rolling SQLite backup failed during housekeeping");
         }
       }
 
@@ -180,18 +276,29 @@ export class HousekeepingJob {
         staleUploadsPurged: expiredUploads.length,
         trashedNodesPurged,
         freedBytes,
+        thumbnailsRecovered,
+        thumbnailsFailed,
         backupCreatedPath,
       };
 
-      const totalTouched =
-        expiredSessionsDeleted + expiredInvitesDeleted + expiredUploads.length + trashedNodesPurged;
-      if (totalTouched > 0 || backupCreatedPath !== null) {
-        this.logger.info(summary, "Housekeeping cycle completed");
+      if (
+        expiredSessionsDeleted > 0 ||
+        expiredInvitesDeleted > 0 ||
+        expiredUploads.length > 0 ||
+        trashedNodesPurged > 0 ||
+        thumbnailsRecovered > 0 ||
+        thumbnailsFailed > 0 ||
+        backupCreatedPath !== null
+      ) {
+        this.logger.info(summary, "Housekeeping sweep completed");
       }
 
       return summary;
     } finally {
       this.running = false;
+      await this.repos.jobLocks.releaseLease(HOUSEKEEPING_LOCK_NAME, this.instanceId).catch(() => {
+        // Best-effort release; lease TTL guarantees eventual expiry on DB hiccup
+      });
     }
   }
 }

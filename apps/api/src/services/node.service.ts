@@ -24,6 +24,7 @@ import type { ByteRange, StorageAdapter } from "../storage/adapter";
 import {
   type ThumbnailCache,
   computeStrongEtag,
+  computeThumbnailVersion,
   matchesIfNoneMatch,
   resolveThumbnailOutcome,
 } from "../storage/thumbnail-cache";
@@ -43,6 +44,7 @@ export function toNodeDto(row: NodeRow, options?: { readonly isShared?: boolean 
     size: row.size,
     mimeType: row.mimeType,
     thumbnailStatus: row.thumbnailStatus,
+    thumbnailVersion: computeThumbnailVersion(row.thumbnailKey),
     isStarred: row.isStarred,
     isShared: Boolean(options?.isShared),
     deletedAt: row.deletedAt,
@@ -125,6 +127,13 @@ function isCompressibleMime(mimeType: string | null): boolean {
   );
 }
 
+export interface ArchiveZipStreamResult {
+  readonly stream: ReadableStream<Uint8Array>;
+  readonly archiveFileName: string;
+  readonly estimatedBytes: number;
+  readonly fileCount: number;
+}
+
 /**
  * Streams an on-the-fly ZIP archive from a pre-validated list of root nodes and
  * their active subtree descendants without buffering full files in memory.
@@ -133,7 +142,7 @@ export function buildArchiveZipStream(params: {
   readonly storage: StorageAdapter;
   readonly selectedRoots: readonly NodeRow[];
   readonly allSubtreeNodes: readonly NodeRow[];
-}): { stream: ReadableStream<Uint8Array>; archiveFileName: string } {
+}): ArchiveZipStreamResult {
   const { storage, selectedRoots, allSubtreeNodes } = params;
   const byId = new Map(allSubtreeNodes.map((n) => [n.id, n]));
   const selectedSet = new Set(selectedRoots.map((n) => n.id));
@@ -168,6 +177,8 @@ export function buildArchiveZipStream(params: {
     selectedRoots.length === 1 && selectedRoots[0]
       ? `${selectedRoots[0].name}.zip`
       : "vexel-archive.zip";
+  const estimatedBytes = fileEntries.reduce((sum, entry) => sum + Math.max(0, entry.size), 0);
+  const fileCount = fileEntries.length;
 
   let streamAborted = false;
   let activeReader: { cancel(reason?: unknown): Promise<void> } | null = null;
@@ -282,7 +293,7 @@ export function buildArchiveZipStream(params: {
     },
   });
 
-  return { stream, archiveFileName };
+  return { stream, archiveFileName, estimatedBytes, fileCount };
 }
 
 export type StreamContentOutcome = HttpStreamOutcome;
@@ -1191,6 +1202,7 @@ export class NodeService {
     ownerId: string,
     nodeId: string,
     ifNoneMatch?: string | undefined,
+    requestedVersion?: string | undefined,
   ): Promise<StreamContentOutcome> {
     const node = await this.repos.nodes.findByIdForOwner(ownerId, nodeId);
     if (
@@ -1207,7 +1219,8 @@ export class NodeService {
       storage: this.storage,
       cache: this.thumbnailCache,
       thumbnailKey: node.thumbnailKey,
-      updatedAt: node.updatedAt,
+      thumbnailVersion: computeThumbnailVersion(node.thumbnailKey),
+      requestedVersion,
       ifNoneMatch,
     });
     if (!outcome) {
@@ -1223,7 +1236,7 @@ export class NodeService {
   public async createArchiveZipStream(params: {
     ownerId: string;
     nodeIds: readonly string[];
-  }): Promise<{ stream: ReadableStream<Uint8Array>; archiveFileName: string }> {
+  }): Promise<ArchiveZipStreamResult> {
     const uniqueIds = [...new Set(params.nodeIds)];
     const selectedRoots = await this.repos.nodes.findManyByIdsForOwner(params.ownerId, uniqueIds);
     if (selectedRoots.length !== uniqueIds.length) {

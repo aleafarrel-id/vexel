@@ -175,6 +175,7 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
         user.id,
         id,
         c.req.header("if-none-match"),
+        c.req.query("v"),
       );
       return sendStreamOutcome(c, outcome);
     })
@@ -210,12 +211,16 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
       async (c) => {
         const user = c.get("user");
         const { nodeIds } = c.req.valid("json");
-        const { stream, archiveFileName } = await deps.nodeService.createArchiveZipStream({
-          ownerId: user.id,
-          nodeIds,
-        });
+        const { stream, archiveFileName, estimatedBytes, fileCount } =
+          await deps.nodeService.createArchiveZipStream({
+            ownerId: user.id,
+            nodeIds,
+          });
 
-        return createZipArchiveResponse(stream, archiveFileName);
+        return createZipArchiveResponse(stream, archiveFileName, {
+          estimatedBytes,
+          fileCount,
+        });
       },
     );
 }

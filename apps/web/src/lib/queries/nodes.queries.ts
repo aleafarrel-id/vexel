@@ -90,7 +90,9 @@ export function useInfiniteNodesList(params: ListNodesParams, enabled = true) {
     staleTime: 15_000,
     refetchInterval: (query) =>
       query.state.data?.pages.some((page) =>
-        page.items.some((item) => item.thumbnailStatus === "PENDING"),
+        page.items.some(
+          (item) => item.thumbnailStatus === "PENDING" || item.thumbnailStatus === "PROCESSING",
+        ),
       )
         ? 2500
         : false,
@@ -105,7 +107,11 @@ export function useNodesSearch(query: string, enabled = true) {
     enabled: enabled && trimmed.length > 0,
     staleTime: 10_000,
     refetchInterval: (q) =>
-      q.state.data?.items.some((item) => item.thumbnailStatus === "PENDING") ? 2500 : false,
+      q.state.data?.items.some(
+        (item) => item.thumbnailStatus === "PENDING" || item.thumbnailStatus === "PROCESSING",
+      )
+        ? 2500
+        : false,
   });
 }
 
@@ -123,32 +129,17 @@ export function getNodeThumbnailUrl(nodeId: string, version?: string | number): 
   return version !== undefined ? `${base}?v=${encodeURIComponent(String(version))}` : base;
 }
 
-export async function downloadNodesArchive(nodeIds: string[]): Promise<void> {
-  const res = await apiClient.api.nodes.archive.$post({ json: { nodeIds } });
-  if (!res.ok) {
-    throw await parseApiError(res, "Unable to download archive.");
-  }
-  const blob = await res.blob();
-  const disposition = res.headers.get("content-disposition") ?? "";
-  const match = /filename\*=UTF-8''([^;]+)|filename="([^"]+)"/i.exec(disposition);
-  let rawName = match?.[2];
-  if (match?.[1]) {
-    try {
-      rawName = decodeURIComponent(match[1]);
-    } catch {
-      rawName = match[2];
-    }
-  }
-  const fileName = (rawName ?? "vexel-download.zip").replace(/[/\\]/g, "_");
-
-  const objectUrl = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = objectUrl;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(objectUrl);
+export async function downloadNodesArchive(
+  nodeIds: string[],
+  displayLabel?: string,
+): Promise<void> {
+  const { startArchiveDownload } = await import("../../features/drive/downloads/download-engine");
+  await startArchiveDownload({
+    url: "/api/nodes/archive",
+    body: { nodeIds },
+    displayLabel: displayLabel ?? "vexel-download.zip",
+    fallbackFileName: "vexel-download.zip",
+  });
 }
 
 export function useCreateFolder() {

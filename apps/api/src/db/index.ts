@@ -13,6 +13,11 @@ import {
   createSqliteInviteRepository,
 } from "./repositories/invite.repo";
 import {
+  type JobLockRepository,
+  createPgJobLockRepository,
+  createSqliteJobLockRepository,
+} from "./repositories/job-lock.repo";
+import {
   type NodeRepository,
   createPgNodeRepository,
   createSqliteNodeRepository,
@@ -52,6 +57,7 @@ export interface Repositories {
   readonly nodes: NodeRepository;
   readonly shares: ShareRepository;
   readonly uploadSessions: UploadSessionRepository;
+  readonly jobLocks: JobLockRepository;
 }
 
 export interface DatabaseBackupOptions {
@@ -82,6 +88,7 @@ export function createPgRepositories(db: AnyPgDatabase): Repositories {
     nodes: createPgNodeRepository(db),
     shares: createPgShareRepository(db),
     uploadSessions: createPgUploadSessionRepository(db),
+    jobLocks: createPgJobLockRepository(db),
   };
 }
 
@@ -171,6 +178,7 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
       nodes: createSqliteNodeRepository(db),
       shares: createSqliteShareRepository(db),
       uploadSessions: createSqliteUploadSessionRepository(db),
+      jobLocks: createSqliteJobLockRepository(db),
     };
 
     await repos.settings.seedDefaults();

@@ -66,6 +66,8 @@ export interface NodeRow {
   readonly storageKey: string | null;
   readonly thumbnailKey: string | null;
   readonly thumbnailStatus: ThumbnailStatus;
+  readonly thumbnailLockedUntil: number | null;
+  readonly thumbnailAttempts: number;
   readonly checksumSha256: string | null;
   readonly isStarred: boolean;
   readonly deletedAt: number | null;
@@ -162,4 +164,11 @@ export interface NewInviteInput {
   readonly maxUses?: number;
   readonly expiresAt: number;
   readonly createdAt?: number;
+}
+
+export interface JobLockRow {
+  readonly jobName: string;
+  readonly lockedBy: string;
+  readonly lockedUntil: number;
+  readonly updatedAt: number;
 }
