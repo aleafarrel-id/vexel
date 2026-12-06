@@ -195,7 +195,7 @@ export function DriveWorkspaceShell() {
     const sectionTitle = isSearchActive
       ? `Search: ${debouncedSearch}`
       : (activeFolderName ?? activeDestination.label);
-    document.title = `${sectionTitle} — ${instanceName}`;
+    document.title = `${sectionTitle} | ${instanceName}`;
   }, [activeDestination.label, activeFolderName, debouncedSearch, instanceName, isSearchActive]);
   const isLoadingItems = isSearchActive ? searchQuery.isPending : listQuery.isPending;
   const activeError = isSearchActive ? searchQuery.error : listQuery.error;

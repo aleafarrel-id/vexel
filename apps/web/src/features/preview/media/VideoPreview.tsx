@@ -447,6 +447,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
         {/* Bottom Auto-Hiding Control Dock */}
         <VStack
           data-vexel-video-controls=""
+          data-vexel-media-scrubber=""
           width="100%"
           gap={isCompactControls ? 1.5 : 2}
           paddingInline={isCompactControls ? 3 : 4}

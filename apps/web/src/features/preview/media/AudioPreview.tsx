@@ -292,7 +292,7 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
         </HStack>
 
         {/* Interactive Seek Scrubber */}
-        <VStack gap={1} width="100%">
+        <VStack data-vexel-media-scrubber="" gap={1} width="100%">
           <Slider
             label="Playback position"
             isLabelHidden

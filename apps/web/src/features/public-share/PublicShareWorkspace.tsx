@@ -447,7 +447,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   );
 
   useEffect(() => {
-    document.title = `${info.name} — Shared on Vexel`;
+    document.title = `${info.name} | Vexel`;
   }, [info.name]);
 
   return (

@@ -505,6 +505,12 @@
   flex-shrink: 0;
 }
 
+/* Hide the disabled circular thumb while media duration metadata is still loading
+   so its dark fill does not mask the left edge of the scrubber track. */
+[data-vexel-media-scrubber] [role="slider"][aria-disabled="true"]:not(:focus-visible) {
+  opacity: 0;
+}
+
 /* Escaped plain-text & code viewer */
 [data-vexel-text-preview-wrap] {
   min-height: 0;
