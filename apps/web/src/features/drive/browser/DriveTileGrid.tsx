@@ -2,7 +2,6 @@ import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Icon } from "@astryxdesign/core/Icon";
-import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
@@ -12,6 +11,7 @@ import { type NodeDto, formatBytes } from "@vexel/shared";
 import {
   type CSSProperties,
   type MouseEvent,
+  type ReactNode,
   type RefObject,
   memo,
   useCallback,
@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { MiddleTruncateName } from "../../../components/MiddleTruncateName";
 import { NodePreview } from "../../../components/NodePreview";
 import { StarSolidIcon } from "../../../lib/icons";
 import { formatNodeDate } from "../layout/drive-destinations";
@@ -28,6 +29,7 @@ import type { DriveSelectionController } from "./use-drive-selection";
 import {
   TILE_ESTIMATED_ROW_HEIGHT_PX,
   TILE_GAP_PX,
+  TILE_PHONE_VIRTUALIZE_THRESHOLD,
   TILE_VIRTUALIZE_THRESHOLD,
   computeTileColumnCount,
   shouldPrefetchNextPage,
@@ -36,26 +38,7 @@ import {
 const INTERACTIVE_TILE_TARGET_SELECTOR =
   'button, a, input, label, [role="checkbox"], [data-vexel-node-open]';
 const DND_IGNORE_TILE_TARGET_SELECTOR = 'input, label, [role="checkbox"]';
-const SKELETON_TILE_KEYS = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const GRID_PREFETCH_ROW_THRESHOLD = 3;
-
-export function DriveTileGridSkeleton() {
-  return (
-    <VStack data-vexel-drive-tiles="" width="100%" aria-busy="true">
-      {SKELETON_TILE_KEYS.map((key, index) => (
-        <Card key={key} variant="muted" padding={3}>
-          <VStack gap={3}>
-            <Skeleton width="100%" height={96} index={index * 2} />
-            <VStack gap={1}>
-              <Skeleton width="72%" height={16} index={index * 2 + 1} />
-              <Skeleton width="45%" height={12} index={index * 2 + 2} />
-            </VStack>
-          </VStack>
-        </Card>
-      ))}
-    </VStack>
-  );
-}
 
 export interface DriveTileGridProps {
   readonly items: readonly NodeDto[];
@@ -69,6 +52,61 @@ export interface DriveTileGridProps {
   readonly isFetchingNextPage?: boolean | undefined;
   readonly onLoadMore?: (() => void) | undefined;
   readonly scrollResetKey?: string | undefined;
+}
+
+function DriveTileDndWrap({
+  nodeId,
+  canDrop,
+  children,
+}: {
+  readonly nodeId: string;
+  readonly canDrop: boolean;
+  readonly children: ReactNode;
+}) {
+  const {
+    setNodeRef: setDragRef,
+    listeners,
+    isDragging,
+  } = useDraggable({
+    id: toDragNodeId(nodeId),
+  });
+
+  const { setNodeRef: setDropRef, isOver } = useDroppable({
+    id: toDropFolderId(nodeId),
+    disabled: !canDrop,
+  });
+
+  const setCombinedRef = useCallback(
+    (el: HTMLElement | null) => {
+      setDragRef(el);
+      setDropRef(el);
+    },
+    [setDragRef, setDropRef],
+  );
+
+  const handleTileMouseDown = (event: MouseEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    if (event.target instanceof Element && event.target.closest(DND_IGNORE_TILE_TARGET_SELECTOR)) {
+      return;
+    }
+    const handler = listeners?.onMouseDown as ((evt: MouseEvent<HTMLElement>) => void) | undefined;
+    handler?.(event);
+  };
+
+  return (
+    <VStack
+      ref={setCombinedRef}
+      data-vexel-tile-dnd-wrap=""
+      data-vexel-draggable="true"
+      data-vexel-dragging={isDragging ? "true" : undefined}
+      data-vexel-drop-target={isOver && canDrop ? "active" : undefined}
+      gap={0}
+      height="100%"
+      onMouseDown={handleTileMouseDown}
+    >
+      {children}
+    </VStack>
+  );
 }
 
 const DriveTileCard = memo(function DriveTileCard({
@@ -99,37 +137,6 @@ const DriveTileCard = memo(function DriveTileCard({
   const isFolder = node.type === "FOLDER";
   const hasThumbnail = !isFolder && node.thumbnailStatus === "READY";
   const canDrop = isDndEnabled && isFolder && !isDropDisabled;
-
-  const {
-    setNodeRef: setDragRef,
-    listeners,
-    isDragging,
-  } = useDraggable({
-    id: toDragNodeId(node.id),
-    disabled: !isDndEnabled,
-  });
-
-  const { setNodeRef: setDropRef, isOver } = useDroppable({
-    id: toDropFolderId(node.id),
-    disabled: !canDrop,
-  });
-
-  const setCombinedRef = useCallback(
-    (el: HTMLElement | null) => {
-      setDragRef(el);
-      setDropRef(el);
-    },
-    [setDragRef, setDropRef],
-  );
-
-  const handleTileMouseDown = (event: MouseEvent<HTMLElement>) => {
-    if (!isDndEnabled || event.button !== 0) return;
-    if (event.target instanceof Element && event.target.closest(DND_IGNORE_TILE_TARGET_SELECTOR)) {
-      return;
-    }
-    const handler = listeners?.onMouseDown as ((evt: MouseEvent<HTMLElement>) => void) | undefined;
-    handler?.(event);
-  };
 
   const handleTileClick = (event: MouseEvent<HTMLElement>) => {
     if (event.target instanceof Element && event.target.closest(INTERACTIVE_TILE_TARGET_SELECTOR)) {
@@ -165,83 +172,88 @@ const DriveTileCard = memo(function DriveTileCard({
         isTrashView && node.deletedAt ? node.deletedAt : node.updatedAt,
       )}`;
 
-  return (
-    <VStack
-      ref={setCombinedRef}
-      data-vexel-tile-dnd-wrap=""
-      data-vexel-draggable={isDndEnabled ? "true" : undefined}
-      data-vexel-dragging={isDragging ? "true" : undefined}
-      data-vexel-drop-target={isOver && canDrop ? "active" : undefined}
-      gap={0}
+  const card = (
+    <Card
+      data-vexel-node-row={node.id}
+      data-vexel-drive-tile=""
+      data-selected={isSelected ? "selected" : undefined}
+      aria-selected={isSelected}
+      variant="muted"
+      padding={3}
       height="100%"
-      onMouseDown={handleTileMouseDown}
+      onClick={handleTileClick}
+      onDoubleClick={handleTileDoubleClick}
     >
-      <Card
-        data-vexel-node-row={node.id}
-        data-vexel-drive-tile=""
-        data-selected={isSelected ? "selected" : undefined}
-        aria-selected={isSelected}
-        variant="muted"
-        padding={3}
-        height="100%"
-        onClick={handleTileClick}
-        onDoubleClick={handleTileDoubleClick}
-      >
-        <VStack gap={2} height="100%">
-          <VStack
-            data-vexel-tile-preview=""
-            data-has-thumb={hasThumbnail ? "true" : undefined}
-            hAlign="center"
-            vAlign="center"
-          >
-            <VStack data-vexel-tile-check="">
-              <CheckboxInput
-                size="sm"
-                label={`Select ${node.name}`}
-                isLabelHidden
-                value={isSelected}
-                onChange={(checked) => onSetSelected(node.id, checked)}
-              />
+      <VStack gap={2} height="100%">
+        <VStack
+          data-vexel-tile-preview=""
+          data-has-thumb={hasThumbnail ? "true" : undefined}
+          hAlign="center"
+          vAlign="center"
+        >
+          <VStack data-vexel-tile-check="">
+            <CheckboxInput
+              size="sm"
+              label={`Select ${node.name}`}
+              isLabelHidden
+              value={isSelected}
+              onChange={(checked) => onSetSelected(node.id, checked)}
+            />
+          </VStack>
+          {!isTrashView && node.isStarred && (
+            <VStack data-vexel-tile-star="" aria-hidden="true">
+              <Icon icon={StarSolidIcon} color="accent" size="sm" />
             </VStack>
-            {!isTrashView && node.isStarred && (
-              <VStack data-vexel-tile-star="" aria-hidden="true">
-                <Icon icon={StarSolidIcon} color="accent" size="sm" />
-              </VStack>
-            )}
-            <NodePreview node={node} size="lg" />
-          </VStack>
-
-          <VStack data-vexel-tile-caption="" gap={0.5} align="start">
-            <HStack vAlign="center" gap={1} width="100%">
-              {isTrashView ? (
-                <Text type="label" maxLines={1}>
-                  {node.name}
-                </Text>
-              ) : isFolder ? (
-                <Button
-                  data-vexel-node-open=""
-                  variant="ghost"
-                  size="sm"
-                  label={node.name}
-                  onClick={() => onOpenFolder(node)}
-                />
-              ) : (
-                <Button
-                  data-vexel-node-open=""
-                  variant="ghost"
-                  size="sm"
-                  label={node.name}
-                  onClick={() => onOpenFile(node)}
-                />
-              )}
-            </HStack>
-            <Text type="supporting" size="xsm" hasTabularNumbers maxLines={1}>
-              {subtitle}
-            </Text>
-          </VStack>
+          )}
+          <NodePreview node={node} size="lg" />
         </VStack>
-      </Card>
-    </VStack>
+
+        <VStack data-vexel-tile-caption="" gap={0.5} align="start">
+          <VStack data-vexel-truncate-wrap="" gap={0} width="100%">
+            {isTrashView ? (
+              <MiddleTruncateName name={node.name} isFolder={isFolder} />
+            ) : isFolder ? (
+              <Button
+                data-vexel-node-open=""
+                variant="ghost"
+                size="sm"
+                label={node.name}
+                onClick={() => onOpenFolder(node)}
+              >
+                <MiddleTruncateName name={node.name} isFolder />
+              </Button>
+            ) : (
+              <Button
+                data-vexel-node-open=""
+                variant="ghost"
+                size="sm"
+                label={node.name}
+                onClick={() => onOpenFile(node)}
+              >
+                <MiddleTruncateName name={node.name} />
+              </Button>
+            )}
+          </VStack>
+          <Text type="supporting" size="xsm" hasTabularNumbers maxLines={1}>
+            {subtitle}
+          </Text>
+        </VStack>
+      </VStack>
+    </Card>
+  );
+
+  if (!isDndEnabled) {
+    return (
+      <VStack data-vexel-tile-dnd-wrap="" gap={0} height="100%">
+        {card}
+      </VStack>
+    );
+  }
+
+  return (
+    <DriveTileDndWrap nodeId={node.id} canDrop={canDrop}>
+      {card}
+    </DriveTileDndWrap>
   );
 });
 
@@ -264,7 +276,10 @@ export function DriveTileGrid({
   const isPhoneViewport = useMediaQuery("(max-width: 639px)");
   const hasSelectionRef = useRef(false);
   hasSelectionRef.current = selection.selectedCount > 0;
-  const isVirtualized = items.length > TILE_VIRTUALIZE_THRESHOLD;
+  const tileVirtualizeThreshold = isPhoneViewport
+    ? TILE_PHONE_VIRTUALIZE_THRESHOLD
+    : TILE_VIRTUALIZE_THRESHOLD;
+  const isVirtualized = items.length > tileVirtualizeThreshold;
   const hasMeasuredColsRef = useRef(false);
   const resizeRafRef = useRef<number | null>(null);
   const activeDragIdSet = useMemo(() => new Set(activeDragIds), [activeDragIds]);
@@ -306,7 +321,7 @@ export function DriveTileGrid({
     getScrollElement: () => scrollEl,
     estimateSize: () => estimatedRowHeight,
     gap: TILE_GAP_PX,
-    overscan: 4,
+    overscan: isPhoneViewport ? 2 : 4,
     initialRect: { width: 960, height: 720 },
   });
 

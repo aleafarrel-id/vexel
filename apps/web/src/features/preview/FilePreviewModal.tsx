@@ -12,11 +12,16 @@ import { FileTypeIcon } from "../../components/FileTypeIcon";
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, DownloadIcon } from "../../lib/icons";
 import { useNodeMediaSource } from "../../lib/media-source";
 import { formatNodeDate } from "../drive/layout/drive-destinations";
+import "../../styles/features/file-preview.css";
 import { PreviewLoadingBar } from "./PreviewLoadingBar";
-import { ImagePreview } from "./image/ImagePreview";
 import { resolvePreviewKind } from "./preview-kind";
-import { TextPreview } from "./text/TextPreview";
 
+const LazyImagePreview = lazy(() =>
+  import("./image/ImagePreview").then((mod) => ({ default: mod.ImagePreview })),
+);
+const LazyTextPreview = lazy(() =>
+  import("./text/TextPreview").then((mod) => ({ default: mod.TextPreview })),
+);
 const LazyPdfPreview = lazy(() =>
   import("./pdf/PdfPreview").then((mod) => ({ default: mod.PdfPreview })),
 );
@@ -218,7 +223,11 @@ export function FilePreviewModal({
           </HStack>
 
           <VStack data-vexel-preview-body="" width="100%">
-            {previewKind === "image" && <ImagePreview key={activeNode.id} node={activeNode} />}
+            {previewKind === "image" && (
+              <Suspense fallback={<PreviewLoadingBar label="Loading image…" placement="center" />}>
+                <LazyImagePreview key={activeNode.id} node={activeNode} />
+              </Suspense>
+            )}
             {previewKind === "pdf" && (
               <Suspense
                 fallback={<PreviewLoadingBar label="Preparing document…" placement="center" />}
@@ -261,7 +270,11 @@ export function FilePreviewModal({
                 <LazyAudioPreview key={activeNode.id} node={activeNode} />
               </Suspense>
             )}
-            {previewKind === "text" && <TextPreview key={activeNode.id} node={activeNode} />}
+            {previewKind === "text" && (
+              <Suspense fallback={<PreviewLoadingBar label="Loading file…" placement="center" />}>
+                <LazyTextPreview key={activeNode.id} node={activeNode} />
+              </Suspense>
+            )}
             {previewKind === "unsupported" && (
               <Center axis="both" height="100%" width="100%" padding={6}>
                 <Card data-vexel-preview-card="" variant="default" padding={6} width={400}>

@@ -3,6 +3,7 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import type { ShareDto, SharePermission } from "@vexel/shared";
 import { type ShareExpiryPreset, type ShareFormDraft, formatShareDate } from "./share-form";
 
@@ -25,6 +26,7 @@ export function ShareLinkSettingsForm({
   isDisabled = false,
   onChange,
 }: ShareLinkSettingsFormProps) {
+  const isPhoneViewport = useMediaQuery("(max-width: 639px)");
   const hasExistingExpiry =
     existingShare?.expiresAt !== null && existingShare?.expiresAt !== undefined;
 
@@ -87,9 +89,9 @@ export function ShareLinkSettingsForm({
         >
           {hasExistingExpiry && <SegmentedControlItem value="keep" label="Keep" />}
           <SegmentedControlItem value="never" label="Never" />
-          <SegmentedControlItem value="24h" label="24 hours" />
-          <SegmentedControlItem value="7d" label="7 days" />
-          <SegmentedControlItem value="30d" label="30 days" />
+          <SegmentedControlItem value="24h" label={isPhoneViewport ? "24h" : "24 hours"} />
+          <SegmentedControlItem value="7d" label={isPhoneViewport ? "7d" : "7 days"} />
+          <SegmentedControlItem value="30d" label={isPhoneViewport ? "30d" : "30 days"} />
         </SegmentedControl>
       </VStack>
 

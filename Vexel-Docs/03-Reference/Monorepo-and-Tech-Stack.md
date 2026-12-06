@@ -138,7 +138,7 @@ vexel/
 - **Runtime & Package Manager:** `Bun >= 1.2` (`bun@1.4.x` workspaces)
 - **Compiler:** `TypeScript ^5.8` (`strict: true`, `noUncheckedIndexedAccess: true`, `verbatimModuleSyntax: true`)
 - **Formatter & Linter:** `@biomejs/biome`
-- **Testing:** `bun:test` (shared and API unit/integration tests, plus web unit tests under `apps/web/src/__tests__`). Browser-level E2E tooling is not configured yet; it belongs to Phase 4.
+- **Testing:** `bun:test` (shared tests in `packages/shared/src/__tests__`, API unit/integration tests in `apps/api/src/__tests__` + repository/storage sibling `__tests__`, and all web unit tests consolidated under `apps/web/src/__tests__` with zero test files inside `components/` or `features/`). Browser-level E2E tooling is not configured yet.
 
 ### 2.2 Backend (`apps/api`)
 | Package | Responsibility |
@@ -157,12 +157,12 @@ vexel/
 | :--- | :--- |
 | `@astryxdesign/core`, `@astryxdesign/cli` | Official Astryx Design System components, tokens, templates, and CLI (`0.7.17` exact pin) |
 | `react`, `react-dom` (`^19.0`) | Core declarative UI runtime |
-| `vite`, `@vitejs/plugin-react` | Dev server & production static bundler |
-| `@tanstack/react-router` | Type-safe routing and route guards; richer drive search state remains planned |
-| `@tanstack/react-query` | Server cache and request deduplication; optimistic drive mutations remain planned |
-| `@tanstack/react-virtual` | Installed for planned Grid/List virtualization; not yet used by the current drive shell |
-| `zustand` | Current auth/theme state; selection, layout preferences, and upload queue remain planned |
-| `@dnd-kit/core`, `@dnd-kit/utilities` | Installed for planned accessible drag-and-drop; not yet used by the current drive shell |
+| `vite`, `@vitejs/plugin-react` | Dev server & production static bundler with route/feature code-splitting (`vendor-react`, `vendor-tanstack`, `vendor-stylex-theme`, and on-demand feature/previewer chunks) |
+| `@tanstack/react-router` | Type-safe routing, search-param state, and route guards |
+| `@tanstack/react-query` | Server cache, infinite cursor pagination, request deduplication, and optimistic mutations |
+| `@tanstack/react-virtual` | Lazy-loaded Grid tile row virtualization (`DriveTileGrid.tsx`) |
+| `zustand` | Client state for auth, theme, layout/column preferences, and resumable upload queue |
+| `@dnd-kit/core`, `@dnd-kit/utilities` | Desktop drag-and-drop file organization (hooks and sensors skipped on touch/compact viewports) |
 | `hono` (`hc` client) | Zero-codegen type-safe RPC client bound to `AppType` |
 | `react-icons` | SVG icon components used alongside Astryx icons (never emoji) |
 

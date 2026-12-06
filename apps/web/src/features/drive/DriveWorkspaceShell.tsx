@@ -67,8 +67,8 @@ import {
 import { useSystemStatus, useSystemStorage } from "../../lib/queries/system.queries";
 import { useAppToast } from "../../lib/toast";
 import { useAuthStore } from "../../stores/auth.store";
+import { useUploadStore } from "../../stores/upload.store";
 import { useViewStore } from "../../stores/view.store";
-import { DriveDetailsDockedPanel, DriveDetailsOverlay } from "./browser/DriveDetailsPane";
 import { DriveDragOverlayPill, DroppableBreadcrumbTarget } from "./browser/DriveDndPrimitives";
 import { DriveFileList } from "./browser/DriveFileList";
 import { DriveSelectionBar } from "./browser/DriveSelectionBar";
@@ -91,10 +91,18 @@ import { DriveSidebar } from "./layout/DriveSidebar";
 import { DRIVE_DESTINATIONS, type DriveDestinationId } from "./layout/drive-destinations";
 import { resolveStorageMeter } from "./layout/storage-meter";
 import { DriveDropOverlay } from "./uploads/DriveDropOverlay";
-import { UploadQueueCard } from "./uploads/UploadQueueCard";
 import { enqueueFileUploads, enqueueStructuredUpload } from "./uploads/upload-engine";
 import { useDriveDropzone } from "./uploads/use-drive-dropzone";
 
+const LazyDriveDetailsDockedPanel = lazy(() =>
+  import("./browser/DriveDetailsPane").then((mod) => ({ default: mod.DriveDetailsDockedPanel })),
+);
+const LazyDriveDetailsOverlay = lazy(() =>
+  import("./browser/DriveDetailsPane").then((mod) => ({ default: mod.DriveDetailsOverlay })),
+);
+const LazyUploadQueueCard = lazy(() =>
+  import("./uploads/UploadQueueCard").then((mod) => ({ default: mod.UploadQueueCard })),
+);
 const LazyFilePreviewModal = lazy(() =>
   import("../preview/FilePreviewModal").then((mod) => ({ default: mod.FilePreviewModal })),
 );
@@ -197,8 +205,10 @@ export function DriveWorkspaceShell() {
   const [hasMountedShare, setHasMountedShare] = useState(false);
   const [hasMountedPicker, setHasMountedPicker] = useState(false);
   const [hasMountedPreview, setHasMountedPreview] = useState(false);
+  const [hasMountedDetails, setHasMountedDetails] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
+  const hasUploadTasks = useUploadStore((s) => s.tasks.length > 0);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [activeDragIds, setActiveDragIds] = useState<readonly string[]>([]);
@@ -307,6 +317,9 @@ export function DriveWorkspaceShell() {
   useEffect(() => {
     if (previewNode !== null && !hasMountedPreview) setHasMountedPreview(true);
   }, [hasMountedPreview, previewNode]);
+  useEffect(() => {
+    if (isDetailsOpen && !hasMountedDetails) setHasMountedDetails(true);
+  }, [hasMountedDetails, isDetailsOpen]);
   const activeItemCount = isSearchActive
     ? searchQuery.data?.items.length
     : listQuery.data
@@ -339,7 +352,7 @@ export function DriveWorkspaceShell() {
   });
 
   const { isDragOver, dropzoneHandlers } = useDriveDropzone({
-    isEnabled: canUploadHere,
+    isEnabled: canUploadHere && !isCoarsePointer,
     targetFolderId: currentFolderId,
     onError: (message) => {
       showToast({ type: "error", title: "Upload error", description: message });
@@ -1019,7 +1032,7 @@ export function DriveWorkspaceShell() {
 
   return (
     <DndContext
-      sensors={dndSensors}
+      sensors={isInternalDndEnabled ? dndSensors : undefined}
       collisionDetection={pointerWithin}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
@@ -1318,8 +1331,10 @@ export function DriveWorkspaceShell() {
               </LayoutContent>
             }
             end={
-              isNodeView && !isNarrowDetailsViewport ? (
-                <DriveDetailsDockedPanel isOpen={isDetailsOpen} {...detailsPaneSharedProps} />
+              isNodeView && !isNarrowDetailsViewport && hasMountedDetails ? (
+                <Suspense fallback={null}>
+                  <LazyDriveDetailsDockedPanel isOpen={isDetailsOpen} {...detailsPaneSharedProps} />
+                </Suspense>
               ) : undefined
             }
             footer={
@@ -1346,7 +1361,11 @@ export function DriveWorkspaceShell() {
             </VStack>
           </Drawer>
         )}
-        {isNodeView && <DriveDetailsOverlay isOpen={isDetailsOpen} {...detailsPaneSharedProps} />}
+        {isNodeView && hasMountedDetails && (
+          <Suspense fallback={null}>
+            <LazyDriveDetailsOverlay isOpen={isDetailsOpen} {...detailsPaneSharedProps} />
+          </Suspense>
+        )}
         <DragOverlay dropAnimation={null}>
           {activeDragNodes.length > 0 ? <DriveDragOverlayPill nodes={activeDragNodes} /> : null}
         </DragOverlay>
@@ -1441,7 +1460,11 @@ export function DriveWorkspaceShell() {
           onCancel={() => setIsEmptyTrashConfirmOpen(false)}
           onConfirm={handleConfirmEmptyTrash}
         />
-        <UploadQueueCard />
+        {hasUploadTasks && (
+          <Suspense fallback={null}>
+            <LazyUploadQueueCard />
+          </Suspense>
+        )}
         <input
           ref={fileInputRef}
           data-vexel-hidden-input=""

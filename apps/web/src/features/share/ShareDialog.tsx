@@ -1,5 +1,6 @@
 import { Badge } from "@astryxdesign/core/Badge";
 import { Banner } from "@astryxdesign/core/Banner";
+import { BottomSheet } from "@astryxdesign/core/BottomSheet";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Dialog } from "@astryxdesign/core/Dialog";
@@ -10,6 +11,7 @@ import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import type { NodeDto, ShareDto } from "@vexel/shared";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FileTypeIcon } from "../../components/FileTypeIcon";
@@ -51,6 +53,7 @@ export interface ShareDialogProps {
  */
 export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
   const isOpen = node !== null;
+  const isPhoneViewport = useMediaQuery("(max-width: 639px)");
   const [latchedNode, setLatchedNode] = useState<ShareDialogTarget | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [copiedJustNow, setCopiedJustNow] = useState(false);
@@ -211,6 +214,222 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
     activeNode?.isShared && !activeShare && !sharesQuery.isPending && !isMutating,
   );
 
+  const shareContent = activeNode && (
+    <VStack
+      data-vexel-share-dialog=""
+      gap={isPhoneViewport ? 4 : 5}
+      width="100%"
+      paddingBlockEnd={isPhoneViewport ? 3 : 0}
+    >
+      {/* Header */}
+      <HStack vAlign="center" gap={3} width="100%">
+        {isFolder ? (
+          <FolderGlyph size="lg" />
+        ) : (
+          <FileTypeIcon fileName={activeNode.name} mimeType={activeNode.mimeType} size="sm" />
+        )}
+        <VStack data-vexel-truncate-wrap="" gap={0.5} width="100%">
+          <Heading level={2} maxLines={1}>
+            Share &ldquo;{activeNode.name}&rdquo;
+          </Heading>
+          <Text type="supporting" size="xsm">
+            {activeShare
+              ? "Anyone with this link can access this item."
+              : "Create a private shareable link with optional protections."}
+          </Text>
+        </VStack>
+      </HStack>
+
+      {/* Body */}
+      {sharesQuery.isPending ? (
+        <VStack gap={3} width="100%">
+          <Skeleton width="100%" height={40} />
+          <Skeleton width="100%" height={36} index={1} />
+          <Skeleton width="75%" height={20} index={2} />
+        </VStack>
+      ) : sharesQuery.error ? (
+        <Banner
+          status="error"
+          title="Could not load sharing details"
+          description={
+            sharesQuery.error instanceof Error ? sharesQuery.error.message : "Please try again."
+          }
+          endContent={
+            <Button
+              variant="secondary"
+              size="sm"
+              label="Try again"
+              onClick={() => void sharesQuery.refetch()}
+            />
+          }
+        />
+      ) : activeShare ? (
+        <VStack gap={4} width="100%">
+          {/* Active Link Copy Card */}
+          <Card variant="muted" padding={3} width="100%">
+            <VStack gap={2} width="100%">
+              <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap" width="100%">
+                <HStack vAlign="center" gap={1.5}>
+                  <Badge
+                    variant={shareState?.tone === "active" ? "success" : "warning"}
+                    label={shareState?.label ?? "Active"}
+                  />
+                  {activeShare.requiresPassword && (
+                    <Badge
+                      variant="neutral"
+                      label="Password"
+                      icon={<Icon icon={LockIcon} size="xsm" />}
+                    />
+                  )}
+                </HStack>
+                <Text type="supporting" size="xsm" hasTabularNumbers>
+                  {activeShare.maxDownloads !== null
+                    ? `${activeShare.downloadCount} / ${activeShare.maxDownloads} downloads`
+                    : `${activeShare.downloadCount} ${activeShare.downloadCount === 1 ? "download" : "downloads"}`}
+                  {activeShare.expiresAt !== null
+                    ? ` · Ends ${formatShareDate(activeShare.expiresAt)}`
+                    : ""}
+                </Text>
+              </HStack>
+
+              <HStack vAlign="center" gap={2} width="100%">
+                <VStack data-vexel-share-url-input="" gap={0}>
+                  <TextInput
+                    label="Share link"
+                    isLabelHidden
+                    size="md"
+                    isReadOnly
+                    value={shareUrl}
+                    width="100%"
+                  />
+                </VStack>
+                <Button
+                  variant="primary"
+                  size="md"
+                  label={copiedJustNow ? "Copied" : "Copy link"}
+                  icon={<Icon icon={copiedJustNow ? CheckCircleIcon : CopyIcon} size="sm" />}
+                  onClick={() => void handleCopyLink(shareUrl)}
+                />
+              </HStack>
+            </VStack>
+          </Card>
+
+          <Divider />
+
+          <ShareLinkSettingsForm
+            isFolder={isFolder}
+            existingShare={activeShare}
+            draft={draft}
+            isDisabled={isMutating}
+            onChange={handlePatchDraft}
+          />
+        </VStack>
+      ) : (
+        <VStack gap={4} width="100%">
+          {isInheritedOnly && (
+            <Card variant="muted" padding={3} width="100%">
+              <HStack vAlign="center" gap={2}>
+                <Icon icon={PeopleIcon} color="accent" size="sm" />
+                <Text type="supporting" size="sm">
+                  This item is currently shared through a parent folder. You can also create a
+                  dedicated link just for this item below.
+                </Text>
+              </HStack>
+            </Card>
+          )}
+
+          <ShareLinkSettingsForm
+            isFolder={isFolder}
+            existingShare={null}
+            draft={draft}
+            isDisabled={isMutating}
+            onChange={handlePatchDraft}
+          />
+        </VStack>
+      )}
+
+      {formError && <Banner status="error" title={formError} />}
+
+      <Divider />
+
+      {/* Footer */}
+      <HStack
+        hAlign={activeShare ? "between" : "end"}
+        vAlign="center"
+        gap={2}
+        width="100%"
+        wrap="wrap"
+        paddingBlockStart={isPhoneViewport ? 1 : 0}
+      >
+        {activeShare && (
+          <Button
+            variant="ghost"
+            label="Stop sharing"
+            isLoading={isRevoking}
+            isDisabled={isCreating || isUpdating}
+            onClick={handleStopSharing}
+          />
+        )}
+
+        <HStack vAlign="center" gap={2}>
+          {activeShare ? (
+            <>
+              {hasUnsavedChanges && (
+                <Button
+                  variant="primary"
+                  label="Save changes"
+                  isLoading={isUpdating}
+                  isDisabled={isRevoking}
+                  onClick={handleSaveChanges}
+                />
+              )}
+              <Button
+                variant={hasUnsavedChanges ? "secondary" : "primary"}
+                label="Done"
+                isDisabled={isMutating}
+                onClick={onClose}
+              />
+            </>
+          ) : (
+            <>
+              <Button
+                variant="primary"
+                label="Create link"
+                icon={<Icon icon={LinkIcon} size="sm" />}
+                isLoading={isCreating}
+                isDisabled={sharesQuery.isPending}
+                onClick={handleCreateLink}
+              />
+              <Button
+                variant="secondary"
+                label="Cancel"
+                isDisabled={isMutating}
+                onClick={onClose}
+              />
+            </>
+          )}
+        </HStack>
+      </HStack>
+    </VStack>
+  );
+
+  if (isPhoneViewport) {
+    return (
+      <BottomSheet
+        isOpen={isOpen}
+        onOpenChange={(open) => {
+          if (!open && !isMutating) onClose();
+        }}
+        purpose={hasUnsavedChanges ? "form" : "info"}
+        height="tall"
+        padding={4}
+        label={activeNode ? `Share "${activeNode.name}"` : "Share"}
+      >
+        {shareContent}
+      </BottomSheet>
+    );
+  }
+
   return (
     <Dialog
       isOpen={isOpen}
@@ -222,196 +441,7 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
       maxHeight="86dvh"
       padding={6}
     >
-      {activeNode && (
-        <VStack data-vexel-share-dialog="" gap={5} width="100%">
-          {/* Header */}
-          <HStack vAlign="center" gap={3} width="100%">
-            {isFolder ? (
-              <FolderGlyph size="lg" />
-            ) : (
-              <FileTypeIcon fileName={activeNode.name} mimeType={activeNode.mimeType} size="sm" />
-            )}
-            <VStack data-vexel-truncate-wrap="" gap={0.5} width="100%">
-              <Heading level={2} maxLines={1}>
-                Share &ldquo;{activeNode.name}&rdquo;
-              </Heading>
-              <Text type="supporting" size="xsm">
-                {activeShare
-                  ? "Anyone with this link can access this item."
-                  : "Create a private shareable link with optional protections."}
-              </Text>
-            </VStack>
-          </HStack>
-
-          {/* Body */}
-          {sharesQuery.isPending ? (
-            <VStack gap={3} width="100%">
-              <Skeleton width="100%" height={40} />
-              <Skeleton width="100%" height={36} index={1} />
-              <Skeleton width="75%" height={20} index={2} />
-            </VStack>
-          ) : sharesQuery.error ? (
-            <Banner
-              status="error"
-              title="Could not load sharing details"
-              description={
-                sharesQuery.error instanceof Error ? sharesQuery.error.message : "Please try again."
-              }
-              endContent={
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  label="Try again"
-                  onClick={() => void sharesQuery.refetch()}
-                />
-              }
-            />
-          ) : activeShare ? (
-            <VStack gap={4} width="100%">
-              {/* Active Link Copy Card */}
-              <Card variant="muted" padding={3} width="100%">
-                <VStack gap={2} width="100%">
-                  <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap" width="100%">
-                    <HStack vAlign="center" gap={1.5}>
-                      <Badge
-                        variant={shareState?.tone === "active" ? "success" : "warning"}
-                        label={shareState?.label ?? "Active"}
-                      />
-                      {activeShare.requiresPassword && (
-                        <Badge
-                          variant="neutral"
-                          label="Password"
-                          icon={<Icon icon={LockIcon} size="xsm" />}
-                        />
-                      )}
-                    </HStack>
-                    <Text type="supporting" size="xsm" hasTabularNumbers>
-                      {activeShare.maxDownloads !== null
-                        ? `${activeShare.downloadCount} / ${activeShare.maxDownloads} downloads`
-                        : `${activeShare.downloadCount} ${activeShare.downloadCount === 1 ? "download" : "downloads"}`}
-                      {activeShare.expiresAt !== null
-                        ? ` · Ends ${formatShareDate(activeShare.expiresAt)}`
-                        : ""}
-                    </Text>
-                  </HStack>
-
-                  <HStack vAlign="center" gap={2} width="100%">
-                    <VStack data-vexel-share-url-input="" gap={0}>
-                      <TextInput
-                        label="Share link"
-                        isLabelHidden
-                        size="md"
-                        isReadOnly
-                        value={shareUrl}
-                        width="100%"
-                      />
-                    </VStack>
-                    <Button
-                      variant="primary"
-                      size="md"
-                      label={copiedJustNow ? "Copied" : "Copy link"}
-                      icon={<Icon icon={copiedJustNow ? CheckCircleIcon : CopyIcon} size="sm" />}
-                      onClick={() => void handleCopyLink(shareUrl)}
-                    />
-                  </HStack>
-                </VStack>
-              </Card>
-
-              <Divider />
-
-              <ShareLinkSettingsForm
-                isFolder={isFolder}
-                existingShare={activeShare}
-                draft={draft}
-                isDisabled={isMutating}
-                onChange={handlePatchDraft}
-              />
-            </VStack>
-          ) : (
-            <VStack gap={4} width="100%">
-              {isInheritedOnly && (
-                <Card variant="muted" padding={3} width="100%">
-                  <HStack vAlign="center" gap={2}>
-                    <Icon icon={PeopleIcon} color="accent" size="sm" />
-                    <Text type="supporting" size="sm">
-                      This item is currently shared through a parent folder. You can also create a
-                      dedicated link just for this item below.
-                    </Text>
-                  </HStack>
-                </Card>
-              )}
-
-              <ShareLinkSettingsForm
-                isFolder={isFolder}
-                existingShare={null}
-                draft={draft}
-                isDisabled={isMutating}
-                onChange={handlePatchDraft}
-              />
-            </VStack>
-          )}
-
-          {formError && <Banner status="error" title={formError} />}
-
-          {/* Footer */}
-          <HStack
-            hAlign={activeShare ? "between" : "end"}
-            vAlign="center"
-            gap={2}
-            width="100%"
-            wrap="wrap"
-          >
-            {activeShare && (
-              <Button
-                variant="ghost"
-                label="Stop sharing"
-                isLoading={isRevoking}
-                isDisabled={isCreating || isUpdating}
-                onClick={handleStopSharing}
-              />
-            )}
-
-            <HStack vAlign="center" gap={2}>
-              {activeShare ? (
-                <>
-                  {hasUnsavedChanges && (
-                    <Button
-                      variant="primary"
-                      label="Save changes"
-                      isLoading={isUpdating}
-                      isDisabled={isRevoking}
-                      onClick={handleSaveChanges}
-                    />
-                  )}
-                  <Button
-                    variant={hasUnsavedChanges ? "secondary" : "primary"}
-                    label="Done"
-                    isDisabled={isMutating}
-                    onClick={onClose}
-                  />
-                </>
-              ) : (
-                <>
-                  <Button
-                    variant="primary"
-                    label="Create link"
-                    icon={<Icon icon={LinkIcon} size="sm" />}
-                    isLoading={isCreating}
-                    isDisabled={sharesQuery.isPending}
-                    onClick={handleCreateLink}
-                  />
-                  <Button
-                    variant="secondary"
-                    label="Cancel"
-                    isDisabled={isMutating}
-                    onClick={onClose}
-                  />
-                </>
-              )}
-            </HStack>
-          </HStack>
-        </VStack>
-      )}
+      {shareContent}
     </Dialog>
   );
 }

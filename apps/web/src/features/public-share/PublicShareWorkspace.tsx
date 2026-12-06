@@ -50,13 +50,13 @@ import {
   usePublicShareNodes,
 } from "../../lib/queries/public-share.queries";
 import { useAppToast } from "../../lib/toast";
+import { useUploadStore } from "../../stores/upload.store";
 import { useViewStore } from "../../stores/view.store";
 import { DriveFileList } from "../drive/browser/DriveFileList";
 import { DriveViewBar } from "../drive/browser/DriveViewBar";
 import { blurFocusedRowControl, useDriveSelection } from "../drive/browser/use-drive-selection";
 import { ConfirmDeleteDialog } from "../drive/dialogs/DriveDialogs";
 import { type DriveDestination, formatNodeDate } from "../drive/layout/drive-destinations";
-import { UploadQueueCard } from "../drive/uploads/UploadQueueCard";
 import { enqueueFileUploads } from "../drive/uploads/upload-engine";
 import { formatShareDate } from "../share/share-form";
 import { GuestCreateFolderDialog, GuestRenameDialog } from "./PublicShareDialogs";
@@ -64,6 +64,9 @@ import { sortGuestNodes } from "./public-share-helpers";
 
 const LazyFilePreviewModal = lazy(() =>
   import("../preview/FilePreviewModal").then((mod) => ({ default: mod.FilePreviewModal })),
+);
+const LazyUploadQueueCard = lazy(() =>
+  import("../drive/uploads/UploadQueueCard").then((mod) => ({ default: mod.UploadQueueCard })),
 );
 
 const GUEST_DESTINATION: DriveDestination = {
@@ -73,7 +76,7 @@ const GUEST_DESTINATION: DriveDestination = {
   activeIcon: FolderSolidIcon,
   emptyTitle: "This folder is empty",
   emptyDescription: "No files have been added to this folder yet.",
-  illustrationSrc: "/empty-state.svg",
+  illustrationSrc: "/folder-empty-state.svg",
 };
 
 const KEEP_SELECTION_CLICK_SELECTOR =
@@ -177,6 +180,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   const [deletingNodes, setDeletingNodes] = useState<readonly NodeDto[]>([]);
   const [hasMountedPreview, setHasMountedPreview] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
+  const hasUploadTasks = useUploadStore((s) => s.tasks.length > 0);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -577,7 +581,11 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
             onCancel={() => setDeletingNodes([])}
             onConfirm={handleConfirmDelete}
           />
-          <UploadQueueCard />
+          {hasUploadTasks && (
+            <Suspense fallback={null}>
+              <LazyUploadQueueCard />
+            </Suspense>
+          )}
           <input
             ref={fileInputRef}
             data-vexel-hidden-input=""

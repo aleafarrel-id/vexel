@@ -28,6 +28,8 @@ import {
   type MutableRefObject,
   type PointerEvent as ReactPointerEvent,
   type Ref,
+  Suspense,
+  lazy,
   memo,
   useCallback,
   useEffect,
@@ -37,15 +39,17 @@ import {
   useState,
 } from "react";
 import { EmptyIllustration } from "../../../components/EmptyIllustration";
+import { MiddleTruncateName } from "../../../components/MiddleTruncateName";
 import { NodePreview } from "../../../components/NodePreview";
 import { ErrorCircleIcon, FileIcon, PeopleIcon, StarSolidIcon } from "../../../lib/icons";
 import { type DriveViewMode, useViewStore } from "../../../stores/view.store";
 import { type DriveDestination, formatNodeDate } from "../layout/drive-destinations";
-import { DriveTileGrid, DriveTileGridSkeleton } from "./DriveTileGrid";
 import { toDragNodeId, toDropFolderId } from "./drive-dnd";
 import type { DriveSelectionController } from "./use-drive-selection";
 import {
   LIST_DEFAULT_ROW_HEIGHT_PX,
+  LIST_PHONE_VIRTUALIZE_THRESHOLD,
+  LIST_VIRTUALIZE_THRESHOLD,
   type ListWindowRange,
   computeStableListWindow,
   shouldPrefetchNextPage,
@@ -55,23 +59,15 @@ interface RowDndListeners {
   readonly onMouseDown?: ((event: MouseEvent<HTMLElement>) => void) | undefined;
 }
 
-/**
- * Attaches `@dnd-kit/core` draggable & droppable registration directly onto the
- * enclosing `<tr>` of each mounted virtualized table row without re-rendering the table.
- */
-function DriveTableRowDndCell({
-  node,
-  isDndEnabled,
-  isDropDisabled,
-  listenersMapRef,
-}: {
+interface DriveTableRowDndProps {
   readonly node: NodeDto;
-  readonly isDndEnabled: boolean;
   readonly isDropDisabled: boolean;
   readonly listenersMapRef: MutableRefObject<Map<string, RowDndListeners>>;
-}) {
+}
+
+function DriveTableRowDndMount({ node, isDropDisabled, listenersMapRef }: DriveTableRowDndProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const canDrop = isDndEnabled && node.type === "FOLDER" && !isDropDisabled;
+  const canDrop = node.type === "FOLDER" && !isDropDisabled;
 
   const {
     setNodeRef: setDragRef,
@@ -79,7 +75,6 @@ function DriveTableRowDndCell({
     isDragging,
   } = useDraggable({
     id: toDragNodeId(node.id),
-    disabled: !isDndEnabled,
   });
 
   const { setNodeRef: setDropRef, isOver } = useDroppable({
@@ -121,7 +116,7 @@ function DriveTableRowDndCell({
     const onMouseDown = listeners?.onMouseDown as
       | ((event: MouseEvent<HTMLElement>) => void)
       | undefined;
-    if (isDndEnabled && onMouseDown) {
+    if (onMouseDown) {
       map.set(node.id, { onMouseDown });
     } else {
       map.delete(node.id);
@@ -129,7 +124,7 @@ function DriveTableRowDndCell({
     return () => {
       map.delete(node.id);
     };
-  }, [isDndEnabled, listeners, listenersMapRef, node.id]);
+  }, [listeners, listenersMapRef, node.id]);
 
   return (
     <VStack ref={hostRef} gap={0} hAlign="center" vAlign="center">
@@ -138,20 +133,77 @@ function DriveTableRowDndCell({
   );
 }
 
+/**
+ * Attaches `@dnd-kit/core` draggable & droppable registration directly onto the
+ * enclosing `<tr>` of each mounted virtualized table row without re-rendering the table.
+ * Skips mounting DnD hooks entirely on touch/compact viewports where DnD is disabled.
+ */
+function DriveTableRowDndCell({
+  node,
+  isDndEnabled,
+  isDropDisabled,
+  listenersMapRef,
+}: {
+  readonly node: NodeDto;
+  readonly isDndEnabled: boolean;
+  readonly isDropDisabled: boolean;
+  readonly listenersMapRef: MutableRefObject<Map<string, RowDndListeners>>;
+}) {
+  if (!isDndEnabled) {
+    return (
+      <VStack gap={0} hAlign="center" vAlign="center">
+        <NodePreview node={node} size="sm" />
+      </VStack>
+    );
+  }
+  return (
+    <DriveTableRowDndMount
+      node={node}
+      isDropDisabled={isDropDisabled}
+      listenersMapRef={listenersMapRef}
+    />
+  );
+}
+
 const INTERACTIVE_ROW_TARGET_SELECTOR =
   'button, a, input, label, [role="checkbox"], [role="separator"], [data-vexel-node-open]';
 const DND_IGNORE_ROW_TARGET_SELECTOR =
   'input, label, [role="checkbox"], [role="separator"], [data-resize-handle], [data-vexel-share-cell-btn]';
 
+const LazyDriveTileGrid = lazy(() =>
+  import("./DriveTileGrid").then((mod) => ({ default: mod.DriveTileGrid })),
+);
+
 const SKELETON_NAME_WIDTHS = [156, 204, 132, 180, 96];
+const SKELETON_TILE_KEYS = ["a", "b", "c", "d", "e", "f", "g", "h"];
 const LIST_PREFETCH_ROW_THRESHOLD = 15;
+
+function DriveTileGridSkeleton() {
+  return (
+    <VStack data-vexel-drive-tiles="" width="100%" aria-busy="true">
+      {SKELETON_TILE_KEYS.map((key, index) => (
+        <Card key={key} variant="muted" padding={3}>
+          <VStack gap={3}>
+            <Skeleton width="100%" height={96} index={index * 2} />
+            <VStack gap={1}>
+              <Skeleton width="72%" height={16} index={index * 2 + 1} />
+              <Skeleton width="45%" height={12} index={index * 2 + 2} />
+            </VStack>
+          </VStack>
+        </Card>
+      ))}
+    </VStack>
+  );
+}
 
 function DriveFileListSkeleton({
   isTrashView,
   showSharingColumn,
+  isPhoneViewport,
 }: {
   readonly isTrashView: boolean;
   readonly showSharingColumn: boolean;
+  readonly isPhoneViewport: boolean;
 }) {
   return (
     <Card data-vexel-drive-table="" variant="muted" padding={0} width="100%" aria-busy="true">
@@ -165,8 +217,12 @@ function DriveFileListSkeleton({
               <Skeleton width={16} height={16} />
             </TableHeaderCell>
             <TableHeaderCell>Name</TableHeaderCell>
-            <TableHeaderCell>{isTrashView ? "Deleted" : "Modified"}</TableHeaderCell>
-            <TableHeaderCell>File size</TableHeaderCell>
+            {!isPhoneViewport && (
+              <>
+                <TableHeaderCell>{isTrashView ? "Deleted" : "Modified"}</TableHeaderCell>
+                <TableHeaderCell>File size</TableHeaderCell>
+              </>
+            )}
             {showSharingColumn && <TableHeaderCell>Sharing</TableHeaderCell>}
           </TableRow>
         </TableHeader>
@@ -180,14 +236,29 @@ function DriveFileListSkeleton({
                 <Skeleton width={24} height={24} index={rowIndex * 5 + 1} />
               </TableCell>
               <TableCell>
-                <Skeleton width={nameWidth} height={16} index={rowIndex * 5 + 2} />
+                {isPhoneViewport ? (
+                  <VStack gap={1}>
+                    <Skeleton
+                      width={Math.min(nameWidth, 160)}
+                      height={14}
+                      index={rowIndex * 5 + 2}
+                    />
+                    <Skeleton width={108} height={12} index={rowIndex * 5 + 3} />
+                  </VStack>
+                ) : (
+                  <Skeleton width={nameWidth} height={16} index={rowIndex * 5 + 2} />
+                )}
               </TableCell>
-              <TableCell>
-                <Skeleton width={96} height={16} index={rowIndex * 5 + 3} />
-              </TableCell>
-              <TableCell>
-                <Skeleton width={48} height={16} index={rowIndex * 5 + 4} />
-              </TableCell>
+              {!isPhoneViewport && (
+                <>
+                  <TableCell>
+                    <Skeleton width={96} height={16} index={rowIndex * 5 + 3} />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton width={48} height={16} index={rowIndex * 5 + 4} />
+                  </TableCell>
+                </>
+              )}
               {showSharingColumn && (
                 <TableCell>
                   <Skeleton width={56} height={16} index={rowIndex * 5 + 5} />
@@ -283,6 +354,10 @@ export const DriveFileList = memo(function DriveFileList({
     totalCount: items.length,
   };
 
+  const listVirtualizeThreshold = isPhoneViewport
+    ? LIST_PHONE_VIRTUALIZE_THRESHOLD
+    : LIST_VIRTUALIZE_THRESHOLD;
+
   const [windowRange, setWindowRange] = useState<ListWindowRange>(
     () =>
       computeStableListWindow({
@@ -291,6 +366,7 @@ export const DriveFileList = memo(function DriveFileList({
         viewportHeight: 720,
         rowHeight: LIST_DEFAULT_ROW_HEIGHT_PX,
         prevRange: null,
+        virtualizeThreshold: listVirtualizeThreshold,
       }).range,
   );
   const windowRangeRef = useRef(windowRange);
@@ -308,6 +384,7 @@ export const DriveFileList = memo(function DriveFileList({
         viewportHeight,
         rowHeight: rowHeightRef.current,
         prevRange: forceReset ? null : windowRangeRef.current,
+        virtualizeThreshold: listVirtualizeThreshold,
       });
 
       if (
@@ -333,7 +410,7 @@ export const DriveFileList = memo(function DriveFileList({
         prefetch.onLoadMore();
       }
     },
-    [isListActive, items.length, tableScrollEl],
+    [isListActive, items.length, listVirtualizeThreshold, tableScrollEl],
   );
 
   // Recompute window when list items, active state, or scroll container changes.
@@ -444,18 +521,19 @@ export const DriveFileList = memo(function DriveFileList({
         width: proportional(2.5, { minWidth: 180 }),
         sortable: !isSearchActive,
         renderCell: (node) => {
+          const isFolder = node.type === "FOLDER";
           const name = isTrashView ? (
-            <Text type="label" maxLines={1}>
-              {node.name}
-            </Text>
-          ) : node.type === "FOLDER" ? (
+            <MiddleTruncateName name={node.name} isFolder={isFolder} />
+          ) : isFolder ? (
             <Button
               data-vexel-node-open=""
               variant="ghost"
               size="sm"
               label={node.name}
               onClick={() => onOpenFolder(node)}
-            />
+            >
+              <MiddleTruncateName name={node.name} isFolder />
+            </Button>
           ) : (
             <Button
               data-vexel-node-open=""
@@ -463,7 +541,9 @@ export const DriveFileList = memo(function DriveFileList({
               size="sm"
               label={node.name}
               onClick={() => onOpenFile(node)}
-            />
+            >
+              <MiddleTruncateName name={node.name} />
+            </Button>
           );
 
           return (
@@ -751,14 +831,19 @@ export const DriveFileList = memo(function DriveFileList({
     return viewMode === "tiles" ? (
       <DriveTileGridSkeleton />
     ) : (
-      <DriveFileListSkeleton isTrashView={isTrashView} showSharingColumn={isSharingColumnVisible} />
+      <DriveFileListSkeleton
+        isTrashView={isTrashView}
+        showSharingColumn={isSharingColumnVisible}
+        isPhoneViewport={isPhoneViewport}
+      />
     );
   }
 
   if (error) {
     return (
-      <VStack height="100%" vAlign="center" hAlign="center">
+      <VStack height="100%" vAlign="center" hAlign="center" paddingInline={4}>
         <EmptyState
+          isCompact={isPhoneViewport}
           headingLevel={2}
           title="Unable to load files"
           description={error.message || "Check your connection and try again."}
@@ -771,8 +856,9 @@ export const DriveFileList = memo(function DriveFileList({
 
   if (items.length === 0) {
     return (
-      <VStack height="100%" vAlign="center" hAlign="center">
+      <VStack height="100%" vAlign="center" hAlign="center" paddingInline={4}>
         <EmptyState
+          isCompact={isPhoneViewport}
           headingLevel={2}
           title={isSearchActive ? `No results for "${searchQuery}"` : destination.emptyTitle}
           description={
@@ -792,19 +878,21 @@ export const DriveFileList = memo(function DriveFileList({
 
   if (viewMode === "tiles") {
     return (
-      <DriveTileGrid
-        items={items}
-        isTrashView={isTrashView}
-        isDndEnabled={isDndEnabled}
-        activeDragIds={activeDragIds}
-        selection={selection}
-        onOpenFolder={onOpenFolder}
-        onOpenFile={onOpenFile}
-        hasNextPage={hasNextPage}
-        isFetchingNextPage={isFetchingNextPage}
-        onLoadMore={onLoadMore}
-        scrollResetKey={scrollResetKey}
-      />
+      <Suspense fallback={<DriveTileGridSkeleton />}>
+        <LazyDriveTileGrid
+          items={items}
+          isTrashView={isTrashView}
+          isDndEnabled={isDndEnabled}
+          activeDragIds={activeDragIds}
+          selection={selection}
+          onOpenFolder={onOpenFolder}
+          onOpenFile={onOpenFile}
+          hasNextPage={hasNextPage}
+          isFetchingNextPage={isFetchingNextPage}
+          onLoadMore={onLoadMore}
+          scrollResetKey={scrollResetKey}
+        />
+      </Suspense>
     );
   }
 
@@ -814,7 +902,7 @@ export const DriveFileList = memo(function DriveFileList({
       variant="muted"
       padding={0}
       width="100%"
-      onPointerDownCapture={captureResizePointer}
+      onPointerDownCapture={isPhoneViewport ? undefined : captureResizePointer}
     >
       <Table<NodeDto>
         data={visibleItems}
@@ -822,7 +910,7 @@ export const DriveFileList = memo(function DriveFileList({
         idKey="id"
         density="spacious"
         dividers="rows"
-        hasHover
+        hasHover={!isCoarsePointer}
         textOverflow="truncate"
         rowIndexStart={firstVisibleIndex + 1}
         rowCount={items.length}

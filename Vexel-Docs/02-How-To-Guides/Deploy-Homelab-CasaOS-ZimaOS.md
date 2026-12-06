@@ -27,7 +27,7 @@ related:
 > **Verified locally on Docker Engine (`linux/amd64`, hardened `read_only: true` + `cap_drop: ALL`):**
 > - **Runtime Image Size:** `452 MB` (`oven/bun:1.4.5-slim` + Sharp/libvips + prebuilt Astryx SPA)
 > - **Post-Workload RAM:** `~45.5 MiB` (after setup, multipart upload, Sharp WebP thumbnailing, Range seeks, and online SQLite backup)
-> - **HTTP Compression:** Selective `gzip` cuts `/assets/vendor-astryx-*.js` transfer by **66.9%** (`1,153.7 KB -> 381.5 KB`) and paginated `/api/nodes` JSON by **88.8%** while bypassing `/content`, `/thumbnail`, `/archive`, and `Range` streams.
+> - **HTTP Compression:** Selective `gzip` cuts large JS bundle transfers by **~67%** (measured at `1,153.7 KB -> 381.5 KB` prior to subsequent Astryx component chunk splitting) and paginated `/api/nodes` JSON by **88.8%** while bypassing `/content`, `/thumbnail`, `/archive`, and `Range` streams.
 >
 > *(Note: `linux/arm64` hardware execution and registry multi-arch publishing remain deployment targets until verified on ARM64 hardware.)*
 

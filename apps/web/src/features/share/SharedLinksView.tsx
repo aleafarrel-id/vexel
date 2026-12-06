@@ -21,6 +21,7 @@ import {
   useTableSortable,
 } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import type { ShareDto, SortDirection } from "@vexel/shared";
 import {
   type MouseEvent,
@@ -31,6 +32,7 @@ import {
 } from "react";
 import { EmptyIllustration } from "../../components/EmptyIllustration";
 import { FileTypeIcon } from "../../components/FileTypeIcon";
+import { MiddleTruncateName } from "../../components/MiddleTruncateName";
 import { NodePreview } from "../../components/NodePreview";
 import { copyTextToClipboard } from "../../lib/clipboard";
 import { ErrorCircleIcon, FileIcon, LockIcon, RetryIcon } from "../../lib/icons";
@@ -57,7 +59,13 @@ const KEEP_SELECTION_CLICK_SELECTOR =
 
 const SKELETON_NAME_WIDTHS = [164, 212, 140, 184];
 
-function SharedLinksTableSkeleton() {
+function SharedLinksTableSkeleton({
+  isPhoneViewport,
+  isCompactViewport,
+}: {
+  readonly isPhoneViewport: boolean;
+  readonly isCompactViewport: boolean;
+}) {
   return (
     <Card data-vexel-drive-table="" variant="muted" padding={0} width="100%" aria-busy="true">
       <Table density="spacious" dividers="rows" textOverflow="truncate">
@@ -70,11 +78,19 @@ function SharedLinksTableSkeleton() {
               <Skeleton width={16} height={16} />
             </TableHeaderCell>
             <TableHeaderCell>Name</TableHeaderCell>
-            <TableHeaderCell>Access</TableHeaderCell>
-            <TableHeaderCell>Status</TableHeaderCell>
-            <TableHeaderCell>Downloads</TableHeaderCell>
-            <TableHeaderCell>Expires</TableHeaderCell>
-            <TableHeaderCell>Created</TableHeaderCell>
+            {!isPhoneViewport && (
+              <>
+                <TableHeaderCell>Access</TableHeaderCell>
+                <TableHeaderCell>Status</TableHeaderCell>
+                <TableHeaderCell>Downloads</TableHeaderCell>
+              </>
+            )}
+            {!isCompactViewport && (
+              <>
+                <TableHeaderCell>Expires</TableHeaderCell>
+                <TableHeaderCell>Created</TableHeaderCell>
+              </>
+            )}
           </TableRow>
         </TableHeader>
         <TableBody>
@@ -87,23 +103,42 @@ function SharedLinksTableSkeleton() {
                 <Skeleton width={24} height={24} index={rowIndex * 6 + 1} />
               </TableCell>
               <TableCell>
-                <Skeleton width={nameWidth} height={16} index={rowIndex * 6 + 2} />
+                {isPhoneViewport ? (
+                  <VStack gap={1}>
+                    <Skeleton
+                      width={Math.min(nameWidth, 160)}
+                      height={14}
+                      index={rowIndex * 6 + 2}
+                    />
+                    <Skeleton width={116} height={12} index={rowIndex * 6 + 3} />
+                  </VStack>
+                ) : (
+                  <Skeleton width={nameWidth} height={16} index={rowIndex * 6 + 2} />
+                )}
               </TableCell>
-              <TableCell>
-                <Skeleton width={64} height={16} index={rowIndex * 6 + 3} />
-              </TableCell>
-              <TableCell>
-                <Skeleton width={56} height={20} index={rowIndex * 6 + 4} />
-              </TableCell>
-              <TableCell>
-                <Skeleton width={40} height={16} index={rowIndex * 6 + 5} />
-              </TableCell>
-              <TableCell>
-                <Skeleton width={76} height={16} index={rowIndex * 6 + 6} />
-              </TableCell>
-              <TableCell>
-                <Skeleton width={76} height={16} index={rowIndex * 6 + 7} />
-              </TableCell>
+              {!isPhoneViewport && (
+                <>
+                  <TableCell>
+                    <Skeleton width={64} height={16} index={rowIndex * 6 + 3} />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton width={56} height={20} index={rowIndex * 6 + 4} />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton width={40} height={16} index={rowIndex * 6 + 5} />
+                  </TableCell>
+                </>
+              )}
+              {!isCompactViewport && (
+                <>
+                  <TableCell>
+                    <Skeleton width={76} height={16} index={rowIndex * 6 + 6} />
+                  </TableCell>
+                  <TableCell>
+                    <Skeleton width={76} height={16} index={rowIndex * 6 + 7} />
+                  </TableCell>
+                </>
+              )}
             </TableRow>
           ))}
         </TableBody>
@@ -137,6 +172,9 @@ export function SharedLinksView({
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>({});
   const [managingShareId, setManagingShareId] = useState<string | null>(null);
   const [revokingShares, setRevokingShares] = useState<readonly ShareDto[]>([]);
+  const isPhoneViewport = useMediaQuery("(max-width: 639px)");
+  const isCompactViewport = useMediaQuery("(max-width: 1023px)");
+  const isCoarsePointer = useMediaQuery("(pointer: coarse)");
 
   const sortedShares = useMemo(
     () => sortOwnerShares(sharesQuery.data ?? [], sortBy, sortDir),
@@ -249,104 +287,130 @@ export function SharedLinksView({
       {
         key: "name",
         header: "Name",
-        width: proportional(2.2, { minWidth: 180 }),
+        width: proportional(2.2, { minWidth: isPhoneViewport ? 120 : 180 }),
         sortable: true,
         renderCell: (share) => {
           const itemName = share.node?.name ?? "Unavailable item";
           const isInTrash = Boolean(share.node && share.node.deletedAt !== null);
+          const state = getShareStateLabel(share);
+          const accessLabel = `${share.permission === "EDITOR" ? "Can edit" : "Can view"}${
+            !share.allowDownload ? " · View only" : ""
+          }`;
+          const downloadsLabel =
+            share.maxDownloads !== null
+              ? `${share.downloadCount}/${share.maxDownloads} downloads`
+              : `${share.downloadCount} ${share.downloadCount === 1 ? "download" : "downloads"}`;
 
           return (
-            <HStack data-vexel-name-cell="" vAlign="center" hAlign="between" gap={2} width="100%">
-              <VStack data-vexel-truncate-wrap="" gap={0}>
-                {share.node && !isInTrash ? (
-                  <Button
-                    data-vexel-node-open=""
-                    variant="ghost"
-                    size="sm"
-                    label={itemName}
-                    onClick={() => setManagingShareId(share.id)}
-                  />
-                ) : (
-                  <Text type="label" maxLines={1}>
-                    {itemName}
-                  </Text>
-                )}
-              </VStack>
-              {share.requiresPassword && (
-                <VStack
-                  data-vexel-row-star=""
-                  vAlign="center"
-                  hAlign="center"
-                  aria-label="Password protected"
-                >
-                  <Icon icon={LockIcon} color="secondary" size="xsm" />
+            <VStack data-vexel-name-cell-wrap="" gap={0.5} width="100%">
+              <HStack data-vexel-name-cell="" vAlign="center" hAlign="between" gap={2} width="100%">
+                <VStack data-vexel-truncate-wrap="" gap={0}>
+                  {share.node && !isInTrash ? (
+                    <Button
+                      data-vexel-node-open=""
+                      variant="ghost"
+                      size="sm"
+                      label={itemName}
+                      onClick={() => setManagingShareId(share.id)}
+                    >
+                      <MiddleTruncateName name={itemName} isFolder={share.node.type === "FOLDER"} />
+                    </Button>
+                  ) : (
+                    <MiddleTruncateName name={itemName} isFolder={share.node?.type === "FOLDER"} />
+                  )}
                 </VStack>
+                {share.requiresPassword && (
+                  <VStack
+                    data-vexel-row-star=""
+                    vAlign="center"
+                    hAlign="center"
+                    aria-label="Password protected"
+                  >
+                    <Icon icon={LockIcon} color="secondary" size="xsm" />
+                  </VStack>
+                )}
+              </HStack>
+              {isPhoneViewport && (
+                <Text type="supporting" size="xsm" color="secondary" hasTabularNumbers maxLines={1}>
+                  {`${accessLabel} · ${state.label} · ${downloadsLabel}`}
+                </Text>
               )}
-            </HStack>
+            </VStack>
           );
         },
       },
-      {
-        key: "access",
-        header: "Access",
-        sortable: false,
-        width: proportional(0.7, { minWidth: 96 }),
-        renderCell: (share) => (
-          <Text type="supporting">
-            {share.permission === "EDITOR" ? "Can edit" : "Can view"}
-            {!share.allowDownload ? " · View only" : ""}
-          </Text>
-        ),
-      },
-      {
-        key: "status",
-        header: "Status",
-        sortable: false,
-        width: proportional(0.7, { minWidth: 96 }),
-        renderCell: (share) => {
-          const state = getShareStateLabel(share);
-          return (
-            <Badge variant={state.tone === "active" ? "success" : "warning"} label={state.label} />
-          );
-        },
-      },
-      {
-        key: "downloads",
-        header: "Downloads",
-        sortable: true,
-        width: proportional(0.6, { minWidth: 88 }),
-        renderCell: (share) => (
-          <Text type="supporting" hasTabularNumbers>
-            {share.maxDownloads !== null
-              ? `${share.downloadCount} / ${share.maxDownloads}`
-              : String(share.downloadCount)}
-          </Text>
-        ),
-      },
-      {
-        key: "expiresAt",
-        header: "Expires",
-        sortable: true,
-        width: proportional(0.75, { minWidth: 96 }),
-        renderCell: (share) => (
-          <Text type="supporting" hasTabularNumbers>
-            {share.expiresAt !== null ? formatShareDate(share.expiresAt) : "Never"}
-          </Text>
-        ),
-      },
-      {
-        key: "createdAt",
-        header: "Created",
-        sortable: true,
-        width: proportional(0.75, { minWidth: 96 }),
-        renderCell: (share) => (
-          <Text type="supporting" hasTabularNumbers>
-            {formatShareDate(share.createdAt)}
-          </Text>
-        ),
-      },
+      ...(!isPhoneViewport
+        ? [
+            {
+              key: "access",
+              header: "Access",
+              sortable: false,
+              width: proportional(0.7, { minWidth: 96 }),
+              renderCell: (share: ShareDto) => (
+                <Text type="supporting">
+                  {share.permission === "EDITOR" ? "Can edit" : "Can view"}
+                  {!share.allowDownload ? " · View only" : ""}
+                </Text>
+              ),
+            } satisfies TableColumn<ShareDto>,
+            {
+              key: "status",
+              header: "Status",
+              sortable: false,
+              width: proportional(0.7, { minWidth: 96 }),
+              renderCell: (share: ShareDto) => {
+                const state = getShareStateLabel(share);
+                return (
+                  <Badge
+                    variant={state.tone === "active" ? "success" : "warning"}
+                    label={state.label}
+                  />
+                );
+              },
+            } satisfies TableColumn<ShareDto>,
+            {
+              key: "downloads",
+              header: "Downloads",
+              sortable: true,
+              width: proportional(0.6, { minWidth: 88 }),
+              renderCell: (share: ShareDto) => (
+                <Text type="supporting" hasTabularNumbers>
+                  {share.maxDownloads !== null
+                    ? `${share.downloadCount} / ${share.maxDownloads}`
+                    : String(share.downloadCount)}
+                </Text>
+              ),
+            } satisfies TableColumn<ShareDto>,
+          ]
+        : []),
+      ...(!isCompactViewport
+        ? [
+            {
+              key: "expiresAt",
+              header: "Expires",
+              sortable: true,
+              width: proportional(0.75, { minWidth: 96 }),
+              renderCell: (share: ShareDto) => (
+                <Text type="supporting" hasTabularNumbers>
+                  {share.expiresAt !== null ? formatShareDate(share.expiresAt) : "Never"}
+                </Text>
+              ),
+            } satisfies TableColumn<ShareDto>,
+            {
+              key: "createdAt",
+              header: "Created",
+              sortable: true,
+              width: proportional(0.75, { minWidth: 96 }),
+              renderCell: (share: ShareDto) => (
+                <Text type="supporting" hasTabularNumbers>
+                  {formatShareDate(share.createdAt)}
+                </Text>
+              ),
+            } satisfies TableColumn<ShareDto>,
+          ]
+        : []),
     ],
-    [],
+    [isCompactViewport, isPhoneViewport],
   );
 
   const resizeColumns = useMemo(
@@ -441,13 +505,20 @@ export function SharedLinksView({
 
   const plugins = useMemo(
     () => ({
-      columnResize: columnResizePlugin,
+      ...(isPhoneViewport ? {} : { columnResize: columnResizePlugin }),
       selection: selectionPlugin,
       sort: sortPlugin,
       rowClick: rowClickPlugin,
       scroll: scrollPlugin,
     }),
-    [columnResizePlugin, rowClickPlugin, scrollPlugin, selectionPlugin, sortPlugin],
+    [
+      columnResizePlugin,
+      isPhoneViewport,
+      rowClickPlugin,
+      scrollPlugin,
+      selectionPlugin,
+      sortPlugin,
+    ],
   );
 
   const countLabel =
@@ -498,10 +569,14 @@ export function SharedLinksView({
 
       <VStack data-vexel-drive-viewport="" gap={0} width="100%">
         {sharesQuery.isPending ? (
-          <SharedLinksTableSkeleton />
+          <SharedLinksTableSkeleton
+            isPhoneViewport={isPhoneViewport}
+            isCompactViewport={isCompactViewport}
+          />
         ) : sharesQuery.error ? (
-          <VStack height="100%" vAlign="center" hAlign="center">
+          <VStack height="100%" vAlign="center" hAlign="center" paddingInline={4}>
             <EmptyState
+              isCompact={isPhoneViewport}
               headingLevel={2}
               title="Unable to load shared links"
               description={
@@ -520,8 +595,9 @@ export function SharedLinksView({
             />
           </VStack>
         ) : sortedShares.length === 0 ? (
-          <VStack height="100%" vAlign="center" hAlign="center">
+          <VStack height="100%" vAlign="center" hAlign="center" paddingInline={4}>
             <EmptyState
+              isCompact={isPhoneViewport}
               headingLevel={2}
               title={destination.emptyTitle}
               description={destination.emptyDescription}
@@ -535,7 +611,7 @@ export function SharedLinksView({
             variant="muted"
             padding={0}
             width="100%"
-            onPointerDownCapture={captureResizePointer}
+            onPointerDownCapture={isPhoneViewport ? undefined : captureResizePointer}
           >
             <Table<ShareDto>
               data={sortedShares}
@@ -543,7 +619,7 @@ export function SharedLinksView({
               idKey="id"
               density="spacious"
               dividers="rows"
-              hasHover
+              hasHover={!isCoarsePointer}
               textOverflow="truncate"
               plugins={plugins}
             />

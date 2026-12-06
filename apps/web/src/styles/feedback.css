@@ -1,7 +1,14 @@
 /* ==========================================================================
    Toasts & Standard Dialog Motion
    ========================================================================== */
+[data-toast-id] {
+  --_toast-slide-y: var(--spacing-5);
+  transition-duration: 240ms !important;
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
 .astryx-toast {
+  --_vexel-toast-enter-transform: translate3d(var(--spacing-6), 0, 0) scale(0.97);
   background-color: var(--color-background-card) !important;
   color: var(--color-text-primary) !important;
   border: 1px solid var(--color-border);
@@ -10,7 +17,7 @@
   overflow: hidden;
   touch-action: pan-y;
   cursor: grab;
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms
     cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
@@ -55,7 +62,37 @@
 @starting-style {
   .astryx-toast {
     opacity: 0;
-    transform: translate3d(var(--spacing-8), 0, 0) scale(0.97);
+    transform: var(--_vexel-toast-enter-transform);
+  }
+}
+
+/* Lift toast viewport above mobile bottom navigation & make mobile toasts compact */
+@media (max-width: 1023px) {
+  :root {
+    --astryx-layer-inset-block-end: calc(4.75rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  [popover="manual"]:has([data-toast-id]) {
+    padding-block-end: var(--spacing-3) !important;
+  }
+}
+
+@media (max-width: 639px) {
+  [popover="manual"]:has([data-toast-id]) {
+    align-items: center !important;
+  }
+
+  [data-toast-id] {
+    width: auto !important;
+    max-width: min(22rem, calc(100vw - 1.5rem)) !important;
+  }
+
+  .astryx-toast {
+    --_vexel-toast-enter-transform: translate3d(0, var(--spacing-4), 0) scale(0.96);
+    width: auto !important;
+    max-width: min(22rem, calc(100vw - 1.5rem));
+    padding-block: var(--spacing-2) !important;
+    padding-inline: var(--spacing-3) !important;
   }
 }
 
@@ -141,6 +178,7 @@
     transition-timing-function: linear;
   }
 
+  [data-toast-id],
   .astryx-toast {
     transition-duration: 0.01ms !important;
   }

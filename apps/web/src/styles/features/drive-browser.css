@@ -74,6 +74,9 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  -webkit-overflow-scrolling: touch;
   padding-inline-end: var(--spacing-1);
 }
 
@@ -100,17 +103,19 @@
     var(--duration-fast-max) ease-out;
 }
 
-[data-vexel-drive-tile]:hover {
-  background-color: var(--color-background-hover);
+@media (hover: hover) and (pointer: fine) {
+  [data-vexel-drive-tile]:hover {
+    background-color: var(--color-background-hover);
+  }
+
+  [data-vexel-drive-tile][data-selected="selected"]:hover {
+    background-color: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  }
 }
 
 [data-vexel-drive-tile][data-selected="selected"] {
   background-color: color-mix(in srgb, var(--color-accent) 16%, transparent);
   border-color: color-mix(in srgb, var(--color-accent) 48%, transparent);
-}
-
-[data-vexel-drive-tile][data-selected="selected"]:hover {
-  background-color: color-mix(in srgb, var(--color-accent) 22%, transparent);
 }
 
 [data-vexel-tile-preview] {
@@ -193,6 +198,9 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+  overscroll-behavior: contain;
+  overflow-anchor: none;
+  -webkit-overflow-scrolling: touch;
   position: relative;
 }
 
@@ -201,6 +209,7 @@
   top: 0;
   z-index: 4;
   background-color: var(--color-background-surface);
+  will-change: transform;
 }
 
 [data-vexel-drive-table] thead th {
@@ -281,8 +290,10 @@
   --color-text-secondary: var(--color-text-primary);
 }
 
-[data-vexel-drive-table] tbody tr[aria-selected="true"]:hover {
-  background-color: color-mix(in srgb, var(--color-accent) 22%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  [data-vexel-drive-table] tbody tr[aria-selected="true"]:hover {
+    background-color: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  }
 }
 
 [data-vexel-drive-table] .astryx-checkbox-indicator {
@@ -344,6 +355,36 @@
   outline-offset: -2px !important;
 }
 
+[data-vexel-node-open] > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+[data-vexel-middle-name] {
+  display: inline-flex !important;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+[data-vexel-middle-name-head] {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: inherit !important;
+  color: inherit !important;
+}
+
+[data-vexel-middle-name-tail] {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  font: inherit !important;
+  color: inherit !important;
+}
+
 [data-vexel-row-star] {
   flex-shrink: 0;
   padding-inline-end: var(--spacing-2);
@@ -371,9 +412,11 @@
   width: 100%;
 }
 
-dialog:has([data-vexel-share-dialog]) {
-  width: min(580px, calc(100vw - 2rem)) !important;
-  max-width: min(580px, calc(100vw - 2rem)) !important;
+@media (min-width: 640px) {
+  dialog:has([data-vexel-share-dialog]) {
+    width: min(580px, calc(100vw - 2rem)) !important;
+    max-width: min(580px, calc(100vw - 2rem)) !important;
+  }
 }
 
 [data-vexel-share-url-input] {
@@ -927,6 +970,7 @@ dialog:has([data-vexel-share-dialog]) {
   [data-vexel-drive-tile] {
     transition: none;
     touch-action: manipulation;
+    contain: layout style;
   }
 
   [data-vexel-command-slot] {

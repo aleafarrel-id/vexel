@@ -3,6 +3,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { type ToastContentRenderProps, useToast } from "@astryxdesign/core/Toast";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { type ReactNode, type PointerEvent as ReactPointerEvent, useCallback, useRef } from "react";
 import { CheckCircleIcon, CloseIcon, ErrorCircleIcon } from "../lib/icons";
 
@@ -29,6 +30,7 @@ function SlidingToastContent({
   readonly type: "info" | "error";
   readonly toast: ToastContentRenderProps;
 }) {
+  const isPhoneViewport = useMediaQuery("(max-width: 639px)");
   const containerRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
     pointerId: number;
@@ -110,12 +112,22 @@ function SlidingToastContent({
     resetTransform();
   };
 
+  const handleDismissClick = () => {
+    const host = containerRef.current?.closest(".astryx-toast") as HTMLElement | null;
+    if (host) {
+      host.setAttribute("data-vexel-dismissing", "true");
+      host.style.setProperty("--_vexel-toast-drag-x", isPhoneViewport ? "0px" : "24px");
+      host.style.setProperty("--_vexel-toast-drag-opacity", "0");
+    }
+    toast.dismiss();
+  };
+
   return (
     <HStack
       ref={containerRef}
       vAlign="center"
       hAlign="between"
-      gap={3}
+      gap={isPhoneViewport ? 2 : 3}
       width="100%"
       data-vexel-toast-inner=""
       onPointerDown={handlePointerDown}
@@ -123,20 +135,31 @@ function SlidingToastContent({
       onPointerUp={finishDrag}
       onPointerCancel={finishDrag}
     >
-      <HStack data-vexel-toast-body="" vAlign="center" gap={3}>
+      <HStack data-vexel-toast-body="" vAlign="center" gap={isPhoneViewport ? 2 : 3}>
         <VStack data-vexel-toast-icon="" gap={0} vAlign="center" hAlign="center">
           <Icon
             icon={type === "error" ? ErrorCircleIcon : CheckCircleIcon}
-            size="md"
+            size={isPhoneViewport ? "sm" : "md"}
             color={type === "error" ? "error" : "accent"}
           />
         </VStack>
         <VStack data-vexel-toast-text="" gap={0.5}>
-          <Text type="label" color="primary" weight="semibold">
+          <Text
+            type="label"
+            color="primary"
+            weight="semibold"
+            size={isPhoneViewport ? "sm" : undefined}
+            maxLines={isPhoneViewport ? (type === "error" ? 2 : 1) : undefined}
+          >
             {title}
           </Text>
-          {description ? (
-            <Text type="supporting" color="secondary" size="sm">
+          {description && (!isPhoneViewport || type === "error") ? (
+            <Text
+              type="supporting"
+              color="secondary"
+              size={isPhoneViewport ? "xsm" : "sm"}
+              maxLines={isPhoneViewport ? 2 : undefined}
+            >
               {description}
             </Text>
           ) : null}
@@ -150,7 +173,7 @@ function SlidingToastContent({
           isIconOnly
           label="Dismiss notification"
           icon={<Icon icon={CloseIcon} size="sm" color="secondary" />}
-          onClick={toast.dismiss}
+          onClick={handleDismissClick}
         />
       </VStack>
     </HStack>
@@ -176,12 +199,16 @@ export function useAppToast() {
         />
       );
 
+      const isPhone =
+        typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches;
+      const defaultDuration = isPhone ? 2600 : 4200;
+
       showAstryxToast({
         body: options.description ? `${options.title}: ${options.description}` : options.title,
         type: toastType,
         uniqueID: options.uniqueID,
         isAutoHide: options.isAutoHide ?? toastType !== "error",
-        autoHideDuration: options.autoHideDuration ?? 4500,
+        autoHideDuration: options.autoHideDuration ?? defaultDuration,
         renderContent: renderBody,
       });
     },

@@ -5,22 +5,16 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { SideNav, SideNavItem, SideNavSection } from "@astryxdesign/core/SideNav";
+import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import type { PublicUser } from "@vexel/shared";
-import { useEffect, useId, useMemo, useState } from "react";
+import { Fragment, Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CloseIcon, SearchIcon } from "../../lib/icons";
+import "../../styles/features/settings-dialog.css";
 import type { StorageMeterState } from "../drive/layout/storage-meter";
-import { AdminInvitesPanel } from "./panels/AdminInvitesPanel";
-import { AdminOverviewPanel } from "./panels/AdminOverviewPanel";
-import { AdminUsersPanel } from "./panels/AdminUsersPanel";
-import { AdminWorkspacePanel } from "./panels/AdminWorkspacePanel";
-import { AppearancePanel } from "./panels/AppearancePanel";
-import { KeyboardShortcutsPanel } from "./panels/KeyboardShortcutsPanel";
-import { ProfilePanel } from "./panels/ProfilePanel";
-import { SecurityPanel } from "./panels/SecurityPanel";
 import {
   type SettingsPanelId,
   type SettingsPanelMeta,
@@ -28,6 +22,42 @@ import {
   getVisibleSettingsPanels,
   searchSettingsPanels,
 } from "./settings-registry";
+
+const LazyProfilePanel = lazy(() =>
+  import("./panels/ProfilePanel").then((mod) => ({ default: mod.ProfilePanel })),
+);
+const LazySecurityPanel = lazy(() =>
+  import("./panels/SecurityPanel").then((mod) => ({ default: mod.SecurityPanel })),
+);
+const LazyAppearancePanel = lazy(() =>
+  import("./panels/AppearancePanel").then((mod) => ({ default: mod.AppearancePanel })),
+);
+const LazyKeyboardShortcutsPanel = lazy(() =>
+  import("./panels/KeyboardShortcutsPanel").then((mod) => ({
+    default: mod.KeyboardShortcutsPanel,
+  })),
+);
+const LazyAdminOverviewPanel = lazy(() =>
+  import("./panels/AdminOverviewPanel").then((mod) => ({ default: mod.AdminOverviewPanel })),
+);
+const LazyAdminWorkspacePanel = lazy(() =>
+  import("./panels/AdminWorkspacePanel").then((mod) => ({ default: mod.AdminWorkspacePanel })),
+);
+const LazyAdminUsersPanel = lazy(() =>
+  import("./panels/AdminUsersPanel").then((mod) => ({ default: mod.AdminUsersPanel })),
+);
+const LazyAdminInvitesPanel = lazy(() =>
+  import("./panels/AdminInvitesPanel").then((mod) => ({ default: mod.AdminInvitesPanel })),
+);
+
+function SettingsPanelFallback() {
+  return (
+    <VStack gap={4} width="100%" aria-busy="true">
+      <Skeleton width="100%" height={116} />
+      <Skeleton width="100%" height={116} index={1} />
+    </VStack>
+  );
+}
 
 const NARROW_VIEWPORT_QUERY = "(max-width: 640px)";
 
@@ -55,28 +85,34 @@ function SettingsPanelBody({
   readonly onSignOut: () => void;
   readonly onSelectPanel: (panelId: SettingsPanelId) => void;
 }) {
-  switch (panelId) {
-    case "profile":
-      return <ProfilePanel user={user} storageMeter={storageMeter} />;
-    case "security":
-      return <SecurityPanel isLoggingOut={isLoggingOut} onSignOut={onSignOut} />;
-    case "appearance":
-      return <AppearancePanel />;
-    case "shortcuts":
-      return <KeyboardShortcutsPanel />;
-    case "admin-overview":
-      return user.role === "ADMIN" ? (
-        <AdminOverviewPanel onOpenWorkspaceSettings={() => onSelectPanel("admin-workspace")} />
-      ) : null;
-    case "admin-workspace":
-      return user.role === "ADMIN" ? <AdminWorkspacePanel /> : null;
-    case "admin-users":
-      return user.role === "ADMIN" ? <AdminUsersPanel currentUserId={user.id} /> : null;
-    case "admin-invites":
-      return user.role === "ADMIN" ? (
-        <AdminInvitesPanel onOpenWorkspaceSettings={() => onSelectPanel("admin-workspace")} />
-      ) : null;
-  }
+  const renderPanel = () => {
+    switch (panelId) {
+      case "profile":
+        return <LazyProfilePanel user={user} storageMeter={storageMeter} />;
+      case "security":
+        return <LazySecurityPanel isLoggingOut={isLoggingOut} onSignOut={onSignOut} />;
+      case "appearance":
+        return <LazyAppearancePanel />;
+      case "shortcuts":
+        return <LazyKeyboardShortcutsPanel />;
+      case "admin-overview":
+        return user.role === "ADMIN" ? (
+          <LazyAdminOverviewPanel
+            onOpenWorkspaceSettings={() => onSelectPanel("admin-workspace")}
+          />
+        ) : null;
+      case "admin-workspace":
+        return user.role === "ADMIN" ? <LazyAdminWorkspacePanel /> : null;
+      case "admin-users":
+        return user.role === "ADMIN" ? <LazyAdminUsersPanel currentUserId={user.id} /> : null;
+      case "admin-invites":
+        return user.role === "ADMIN" ? (
+          <LazyAdminInvitesPanel onOpenWorkspaceSettings={() => onSelectPanel("admin-workspace")} />
+        ) : null;
+    }
+  };
+
+  return <Suspense fallback={<SettingsPanelFallback />}>{renderPanel()}</Suspense>;
 }
 
 /**
@@ -99,6 +135,8 @@ export function WorkspaceSettingsDialog({
 
   const [activePanelId, setActivePanelId] = useState<SettingsPanelId>("profile");
   const [searchQuery, setSearchQuery] = useState("");
+  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
+  const mobileSearchWrapRef = useRef<HTMLDivElement | null>(null);
 
   const visibleGroups = useMemo(() => getVisibleSettingsGroups(isAdmin), [isAdmin]);
   const visiblePanels = useMemo(() => getVisibleSettingsPanels(isAdmin), [isAdmin]);
@@ -111,10 +149,19 @@ export function WorkspaceSettingsDialog({
   useEffect(() => {
     if (!isOpen) return;
     setSearchQuery("");
+    setIsMobileSearchOpen(false);
     if (!visiblePanels.some((panel) => panel.id === activePanelId)) {
       setActivePanelId("profile");
     }
   }, [activePanelId, isOpen, visiblePanels]);
+
+  useEffect(() => {
+    if (!isNarrow || !isMobileSearchOpen) return;
+    const raf = window.requestAnimationFrame(() => {
+      mobileSearchWrapRef.current?.querySelector<HTMLInputElement>("input")?.focus();
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [isMobileSearchOpen, isNarrow]);
 
   const activePanel: SettingsPanelMeta | undefined =
     visiblePanels.find((panel) => panel.id === activePanelId) ?? visiblePanels[0];
@@ -124,41 +171,67 @@ export function WorkspaceSettingsDialog({
   const handleSelectPanel = (panelId: SettingsPanelId) => {
     setActivePanelId(panelId);
     setSearchQuery("");
+    setIsMobileSearchOpen(false);
+  };
+
+  const handleToggleMobileSearch = () => {
+    setIsMobileSearchOpen((prev) => {
+      if (prev) {
+        setSearchQuery("");
+      }
+      return !prev;
+    });
   };
 
   const handleClose = () => {
     onOpenChange(false);
   };
 
+  const showMobileSearch = isMobileSearchOpen || isSearching;
+
   const mobileContent = user && activePanel && (
     <VStack data-vexel-settings-shell="mobile" gap={0}>
-      <HStack hAlign="between" vAlign="center" paddingInline={4} paddingBlock={3}>
-        <Heading id={titleId} level={2}>
+      <HStack hAlign="between" vAlign="center" paddingInline={4} paddingBlock={3} gap={2}>
+        <Heading id={titleId} level={2} maxLines={1}>
           {isAdmin ? "Workspace Settings" : "Settings"}
         </Heading>
-        <IconButton
-          variant="ghost"
-          size="sm"
-          label="Close settings"
-          icon={<Icon icon={CloseIcon} size="md" />}
-          onClick={handleClose}
-        />
+        <HStack vAlign="center" gap={1}>
+          <IconButton
+            variant={showMobileSearch ? "secondary" : "ghost"}
+            size="sm"
+            label={showMobileSearch ? "Hide settings search" : "Search settings"}
+            aria-expanded={showMobileSearch}
+            icon={<Icon icon={SearchIcon} size="md" />}
+            onClick={handleToggleMobileSearch}
+          />
+          <IconButton
+            variant="ghost"
+            size="sm"
+            label="Close settings"
+            icon={<Icon icon={CloseIcon} size="md" />}
+            onClick={handleClose}
+          />
+        </HStack>
       </HStack>
-      <Divider />
-      <VStack paddingInline={4} paddingBlock={2} width="100%">
-        <TextInput
-          type="search"
-          size="sm"
-          label="Search settings"
-          isLabelHidden
-          placeholder="Search settings"
-          startIcon={SearchIcon}
-          hasClear
-          value={searchQuery}
-          onChange={setSearchQuery}
-          width="100%"
-        />
-      </VStack>
+      {showMobileSearch && (
+        <>
+          <Divider />
+          <VStack ref={mobileSearchWrapRef} paddingInline={4} paddingBlock={2} width="100%">
+            <TextInput
+              type="search"
+              size="sm"
+              label="Search settings"
+              isLabelHidden
+              placeholder="Search settings"
+              startIcon={SearchIcon}
+              hasClear
+              value={searchQuery}
+              onChange={setSearchQuery}
+              width="100%"
+            />
+          </VStack>
+        </>
+      )}
       <Divider />
       <HStack data-vexel-settings-mobile-body="" height="100%" width="100%" gap={0} align="stretch">
         <VStack
@@ -169,22 +242,50 @@ export function WorkspaceSettingsDialog({
           paddingInline={1.5}
           aria-label="Settings sections"
         >
-          {matchedPanels.map((panel) => {
-            const isSelected = panel.id === activePanel.id;
-            return (
-              <IconButton
-                key={panel.id}
-                variant={isSelected ? "primary" : "ghost"}
-                size="md"
-                label={panel.label}
-                aria-current={isSelected ? "page" : undefined}
-                icon={<Icon icon={panel.icon} size="md" />}
-                onClick={() => handleSelectPanel(panel.id)}
-              />
-            );
-          })}
+          {isSearching
+            ? matchedPanels.map((panel) => {
+                const isSelected = panel.id === activePanel.id;
+                return (
+                  <IconButton
+                    key={panel.id}
+                    variant={isSelected ? "primary" : "ghost"}
+                    size="md"
+                    label={panel.label}
+                    aria-current={isSelected ? "page" : undefined}
+                    icon={<Icon icon={panel.icon} size="md" />}
+                    onClick={() => handleSelectPanel(panel.id)}
+                  />
+                );
+              })
+            : visibleGroups.map((group, groupIndex) => {
+                const groupPanels = visiblePanels.filter((p) => p.group === group.id);
+                if (groupPanels.length === 0) return null;
+                return (
+                  <Fragment key={group.id}>
+                    {groupIndex > 0 && (
+                      <VStack data-vexel-settings-rail-divider="" gap={0} aria-hidden="true">
+                        <Divider variant="subtle" />
+                      </VStack>
+                    )}
+                    {groupPanels.map((panel) => {
+                      const isSelected = panel.id === activePanel.id;
+                      return (
+                        <IconButton
+                          key={panel.id}
+                          variant={isSelected ? "primary" : "ghost"}
+                          size="md"
+                          label={panel.label}
+                          aria-current={isSelected ? "page" : undefined}
+                          icon={<Icon icon={panel.icon} size="md" />}
+                          onClick={() => handleSelectPanel(panel.id)}
+                        />
+                      );
+                    })}
+                  </Fragment>
+                );
+              })}
         </VStack>
-        <VStack data-vexel-settings-pane="" padding={3} gap={4}>
+        <VStack data-vexel-settings-pane="" padding={3} gap={3}>
           {isSearching && matchedPanels.length === 0 ? (
             <Text type="supporting" color="secondary">
               No matching settings
@@ -192,8 +293,8 @@ export function WorkspaceSettingsDialog({
           ) : (
             <>
               <VStack gap={0.5}>
-                <Heading level={2}>{activePanel.title}</Heading>
-                <Text type="supporting" color="secondary">
+                <Heading level={3}>{activePanel.title}</Heading>
+                <Text type="supporting" size="xsm" color="secondary">
                   {activePanel.description}
                 </Text>
               </VStack>

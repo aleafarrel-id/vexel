@@ -1,6 +1,10 @@
 import { describe, expect, it } from "bun:test";
 import type { ShareDto } from "@vexel/shared";
-import { formatNodePathLabel, formatNodeTypeLabel, formatShareAccessSummary } from "./details-meta";
+import {
+  formatNodePathLabel,
+  formatNodeTypeLabel,
+  formatShareAccessSummary,
+} from "../features/drive/browser/details-meta";
 
 describe("DriveDetailsPane metadata helpers", () => {
   it("formats folder and file type labels cleanly", () => {

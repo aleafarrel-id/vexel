@@ -6,6 +6,7 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { formatBytes } from "@vexel/shared";
 import { useEffect } from "react";
+import "../../../styles/features/upload-queue.css";
 import { FileTypeIcon } from "../../../components/FileTypeIcon";
 import {
   CheckCircleIcon,

@@ -26,13 +26,20 @@ dialog:has([data-vexel-settings-shell]:not([data-vexel-settings-shell="mobile"])
 
 [data-vexel-settings-mobile-rail] {
   flex-shrink: 0;
-  width: 3.375rem;
+  width: 3.25rem;
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
   border-inline-end: 1px solid var(--color-border);
   background-color: color-mix(in srgb, var(--color-background-card) 55%, transparent);
+}
+
+[data-vexel-settings-rail-divider] {
+  width: 1.75rem;
+  padding-block: var(--spacing-1);
 }
 
 [data-vexel-settings-mobile-rail]::-webkit-scrollbar {
@@ -58,9 +65,15 @@ dialog:has([data-vexel-settings-shell]:not([data-vexel-settings-shell="mobile"])
   height: 100%;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   container-type: inline-size;
   container-name: settings-panel;
   position: relative;
+}
+
+[data-vexel-settings-shell="mobile"] [data-vexel-settings-pane] {
+  padding-block-end: var(--spacing-6);
 }
 
 [data-vexel-settings-close-anchor] {
@@ -112,14 +125,23 @@ dialog:has([data-vexel-settings-shell]:not([data-vexel-settings-shell="mobile"])
 }
 
 @container settings-panel (max-width: 480px) {
+  [data-vexel-settings-row] {
+    padding: var(--spacing-3) !important;
+  }
+
   [data-vexel-settings-row-line] {
     flex-direction: column;
     align-items: stretch;
-    gap: var(--spacing-2-5, var(--spacing-2));
+    gap: var(--spacing-2);
   }
 
   [data-vexel-settings-row-text] {
     max-width: none;
+  }
+
+  [data-vexel-settings-row-desc] {
+    font-size: var(--font-size-xsm, 0.75rem);
+    line-height: 1.45;
   }
 
   [data-vexel-settings-row-control] {

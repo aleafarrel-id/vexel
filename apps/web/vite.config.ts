@@ -31,17 +31,18 @@ export default defineConfig({
           if (id.includes("/react/") || id.includes("/react-dom/") || id.includes("/scheduler/")) {
             return "vendor-react";
           }
-          if (id.includes("@tanstack/")) {
+          if (
+            id.includes("@tanstack/react-router") ||
+            id.includes("@tanstack/router-core") ||
+            id.includes("@tanstack/react-query") ||
+            id.includes("@tanstack/query-core") ||
+            id.includes("@tanstack/history") ||
+            id.includes("@tanstack/store")
+          ) {
             return "vendor-tanstack";
           }
-          if (id.includes("@astryxdesign/") || id.includes("@stylexjs/")) {
-            return "vendor-astryx";
-          }
-          if (id.includes("react-icons/")) {
-            return "vendor-icons";
-          }
-          if (id.includes("/zod/")) {
-            return "vendor-zod";
+          if (id.includes("@stylexjs/") || id.includes("@astryxdesign/theme-")) {
+            return "vendor-stylex-theme";
           }
         },
       },

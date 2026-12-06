@@ -5,7 +5,9 @@ export const TILE_GAP_PX = 12; // var(--spacing-3)
 export const LIST_DEFAULT_ROW_HEIGHT_PX = 53;
 export const TILE_ESTIMATED_ROW_HEIGHT_PX = 188;
 export const TILE_VIRTUALIZE_THRESHOLD = 120;
+export const TILE_PHONE_VIRTUALIZE_THRESHOLD = 24;
 export const LIST_VIRTUALIZE_THRESHOLD = 80;
+export const LIST_PHONE_VIRTUALIZE_THRESHOLD = 28;
 export const LIST_WINDOW_OVERSCAN = 8;
 export const LIST_WINDOW_STEP = 6; // Even step preserves row parity on surviving rows
 export const LIST_WINDOW_HYSTERESIS = 3;
@@ -17,7 +19,7 @@ export interface ListWindowRange {
 
 /**
  * Computes a hysteresis-buffered, even-stepped row window for Astryx `<Table>`.
- * - Folders up to `LIST_VIRTUALIZE_THRESHOLD` render all rows without scroll-driven React updates.
+ * - Folders up to `virtualizeThreshold` render all rows without scroll-driven React updates.
  * - Larger lists snap `start` to even multiples of `LIST_WINDOW_STEP` and keep the current range
  *   stable until the viewport approaches either buffer edge, eliminating per-frame table re-renders
  *   and `data-parity` thrashing during fast scrolling.
@@ -28,8 +30,16 @@ export function computeStableListWindow(params: {
   readonly viewportHeight: number;
   readonly rowHeight: number;
   readonly prevRange: ListWindowRange | null;
+  readonly virtualizeThreshold?: number | undefined;
 }): { readonly range: ListWindowRange; readonly lastVisibleIndex: number } {
-  const { totalCount, scrollTop, viewportHeight, rowHeight, prevRange } = params;
+  const {
+    totalCount,
+    scrollTop,
+    viewportHeight,
+    rowHeight,
+    prevRange,
+    virtualizeThreshold = LIST_VIRTUALIZE_THRESHOLD,
+  } = params;
   if (totalCount <= 0) {
     return { range: { start: 0, end: -1 }, lastVisibleIndex: -1 };
   }
@@ -43,7 +53,7 @@ export function computeStableListWindow(params: {
     Math.ceil((clampedScrollTop + safeViewportHeight) / safeRowHeight),
   );
 
-  if (totalCount <= LIST_VIRTUALIZE_THRESHOLD) {
+  if (totalCount <= virtualizeThreshold) {
     const fullEnd = totalCount - 1;
     if (prevRange && prevRange.start === 0 && prevRange.end === fullEnd) {
       return { range: prevRange, lastVisibleIndex: visEnd };

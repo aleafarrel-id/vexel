@@ -37,19 +37,6 @@
   overflow: hidden;
 }
 
-[data-vexel-truncate-wrap] {
-  min-width: 0;
-  max-width: 100%;
-  overflow: hidden;
-  align-items: stretch !important;
-}
-
-[data-vexel-truncate-wrap] > * {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-}
-
 [data-vexel-preview-body] {
   position: relative;
   flex: 1;

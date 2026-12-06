@@ -74,28 +74,20 @@ export function SettingsRow({
   readonly detail?: ReactNode;
 }) {
   return (
-    <VStack padding={4} gap={2} width="100%">
+    <VStack data-vexel-settings-row="" padding={4} gap={2} width="100%">
       <HStack data-vexel-settings-row-line="" width="100%">
-        <HStack data-vexel-settings-row-text="" gap={2} align="start">
-          <VStack paddingBlockStart={0.5}>
+        <VStack data-vexel-settings-row-text="" gap={0.5} width="100%">
+          <HStack gap={1.5} vAlign="center" wrap="wrap">
             <Icon icon={icon} size="sm" color="secondary" />
-          </VStack>
-          <VStack data-vexel-settings-row-copy="" gap={0.5} width="100%">
-            {titleAccessory == null ? (
-              <Text type="label">{title}</Text>
-            ) : (
-              <HStack gap={1.5} vAlign="center" wrap="wrap">
-                <Text type="label">{title}</Text>
-                {titleAccessory}
-              </HStack>
-            )}
-            {description != null && (
-              <Text type="supporting" color="secondary">
-                {description}
-              </Text>
-            )}
-          </VStack>
-        </HStack>
+            <Text type="label">{title}</Text>
+            {titleAccessory}
+          </HStack>
+          {description != null && (
+            <Text data-vexel-settings-row-desc="" type="supporting" color="secondary">
+              {description}
+            </Text>
+          )}
+        </VStack>
         {control != null && (
           <VStack data-vexel-settings-row-control="" gap={0}>
             {control}
