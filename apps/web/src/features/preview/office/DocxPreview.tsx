@@ -8,7 +8,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { DocxDocument, DocxScrollViewer } from "@silurus/ooxml/docx";
-import type { NodeDto } from "@vexel/shared";
+import type { NodeDto } from "@vexel/shared/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronDownIcon,

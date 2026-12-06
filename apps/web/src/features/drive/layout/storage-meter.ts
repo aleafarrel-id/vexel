@@ -1,4 +1,4 @@
-import { type DiskSpace, formatBytes } from "@vexel/shared";
+import { type DiskSpace, formatBytes } from "@vexel/shared/core";
 
 export interface StorageMeterState {
   readonly label: string;

@@ -4,7 +4,7 @@ import type {
   SharePermission,
   SortDirection,
   UpdateShareRequest,
-} from "@vexel/shared";
+} from "@vexel/shared/core";
 
 export type ShareSortField = "name" | "downloads" | "expiresAt" | "createdAt";
 

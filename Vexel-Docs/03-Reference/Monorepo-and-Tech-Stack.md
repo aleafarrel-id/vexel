@@ -157,12 +157,12 @@ vexel/
 | :--- | :--- |
 | `@astryxdesign/core`, `@astryxdesign/cli` | Official Astryx Design System components, tokens, templates, and CLI (`0.7.17` exact pin) |
 | `react`, `react-dom` (`^19.0`) | Core declarative UI runtime |
-| `vite`, `@vitejs/plugin-react` | Dev server & production static bundler with route/feature code-splitting (`vendor-react`, `vendor-tanstack`, `vendor-stylex-theme`, and on-demand feature/previewer chunks) |
+| `vite`, `@vitejs/plugin-react` | Dev server & production static bundler with route/feature code-splitting (`vendor-react`, `vendor-tanstack`, `vendor-stylex-theme`, zero-Zod `@vexel/shared/core` frontend subpath, and on-demand feature/previewer/desktop-only chunks) |
 | `@tanstack/react-router` | Type-safe routing, search-param state, and route guards |
 | `@tanstack/react-query` | Server cache, infinite cursor pagination, request deduplication, and optimistic mutations |
 | `@tanstack/react-virtual` | Lazy-loaded Grid tile row virtualization (`DriveTileGrid.tsx`) |
 | `zustand` | Client state for auth, theme, layout/column preferences, and resumable upload queue |
-| `@dnd-kit/core`, `@dnd-kit/utilities` | Desktop drag-and-drop file organization (hooks and sensors skipped on touch/compact viewports) |
+| `@dnd-kit/core`, `@dnd-kit/utilities` | Desktop-only lazy-loaded drag-and-drop runtime (`DriveDndRuntime.tsx` via `drive-dnd-loader.ts`); never downloaded or parsed on touch/compact viewports or public shares |
 | `hono` (`hc` client) | Zero-codegen type-safe RPC client bound to `AppType` |
 | `react-icons` | SVG icon components used alongside Astryx icons (never emoji) |
 

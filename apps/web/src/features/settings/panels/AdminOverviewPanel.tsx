@@ -7,7 +7,7 @@ import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { Token } from "@astryxdesign/core/Token";
-import { formatBytes } from "@vexel/shared";
+import { formatBytes } from "@vexel/shared/core";
 import { useMemo } from "react";
 import {
   CloudIcon,

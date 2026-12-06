@@ -3,7 +3,7 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { type NodeDto, preserveFileExtension, splitFileNameExtension } from "@vexel/shared";
+import { type NodeDto, preserveFileExtension, splitFileNameExtension } from "@vexel/shared/core";
 import { useEffect, useState } from "react";
 import { useCreateFolder, useRenameNode } from "../../../lib/queries/nodes.queries";
 import { useAppToast } from "../../../lib/toast";

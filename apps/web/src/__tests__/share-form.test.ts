@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { ShareDto } from "@vexel/shared";
+import type { ShareDto } from "@vexel/shared/core";
 import {
   buildCreateSharePayload,
   buildShareLinkUrl,

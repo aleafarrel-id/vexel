@@ -11,7 +11,12 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type NodeDto, type NodeSortField, type SortDirection, formatBytes } from "@vexel/shared";
+import {
+  type NodeDto,
+  type NodeSortField,
+  type SortDirection,
+  formatBytes,
+} from "@vexel/shared/core";
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
 import { NodePreview } from "../../../components/NodePreview";
 import {

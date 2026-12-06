@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { INVITE_TYPES, REGISTRATION_MODES, USER_ROLES } from "../constants";
 import { UUID_V7_REGEX } from "../ids";
+import { EmailSchema } from "./auth.schema";
 
 // ---------------------------------------------------------------------------
 // Admin overview
@@ -53,6 +54,11 @@ export const UpdateAdminUserSchema = z
     message: "At least one field must be updated.",
   });
 export type UpdateAdminUserRequest = z.infer<typeof UpdateAdminUserSchema>;
+
+export const DeleteAdminUserRequestSchema = z.object({
+  confirmEmail: EmailSchema,
+});
+export type DeleteAdminUserRequest = z.infer<typeof DeleteAdminUserRequestSchema>;
 
 export const AdminUserDtoSchema = z.object({
   id: z.string(),

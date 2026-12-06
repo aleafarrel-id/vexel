@@ -1,4 +1,4 @@
-import type { PublicUser } from "@vexel/shared";
+import type { PublicUser } from "@vexel/shared/core";
 import { create } from "zustand";
 
 interface AuthState {

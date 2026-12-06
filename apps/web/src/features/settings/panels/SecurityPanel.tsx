@@ -1,26 +1,74 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Token } from "@astryxdesign/core/Token";
-import { useState } from "react";
-import { DesktopIcon, KeyIcon, LockIcon } from "../../../lib/icons";
-import { useChangePassword } from "../../../lib/queries/auth.queries";
+import { useNavigate } from "@tanstack/react-router";
+import type { PublicUser } from "@vexel/shared/core";
+import { useCallback, useState } from "react";
+import { DesktopIcon, KeyIcon, LockIcon, TrashIcon } from "../../../lib/icons";
+import { useChangePassword, useDeleteOwnAccount } from "../../../lib/queries/auth.queries";
 import { useAppToast } from "../../../lib/toast";
+import { DeleteAccountDialog } from "../DeleteAccountDialog";
 import { SETTINGS_CONTROL_WIDTH, SettingsCard, SettingsRow } from "../SettingsPrimitives";
 
 export interface SecurityPanelProps {
+  readonly user: PublicUser;
   readonly isLoggingOut: boolean;
   readonly onSignOut: () => void;
+  readonly onAccountDeleted?: () => void;
 }
 
-export function SecurityPanel({ isLoggingOut, onSignOut }: SecurityPanelProps) {
+export function SecurityPanel({
+  user,
+  isLoggingOut,
+  onSignOut,
+  onAccountDeleted,
+}: SecurityPanelProps) {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const { mutate: changePassword, isPending } = useChangePassword();
+  const { mutate: deleteOwnAccount, isPending: isDeletingAccount } = useDeleteOwnAccount();
+  const navigate = useNavigate();
   const showToast = useAppToast();
+
+  const clearDeleteError = useCallback(() => {
+    setDeleteError(null);
+  }, []);
+
+  const handleConfirmDeleteAccount = (payload: {
+    readonly confirmEmail: string;
+    readonly currentPassword?: string | undefined;
+  }) => {
+    if (!payload.currentPassword) return;
+    setDeleteError(null);
+    deleteOwnAccount(
+      {
+        confirmEmail: payload.confirmEmail,
+        currentPassword: payload.currentPassword,
+      },
+      {
+        onSuccess: () => {
+          setIsDeleteDialogOpen(false);
+          onAccountDeleted?.();
+          showToast({
+            title: "Account deleted",
+            description: "Your account and all stored files have been permanently removed.",
+            uniqueID: "settings-account-deleted",
+          });
+          void navigate({ to: "/login", replace: true });
+        },
+        onError: (err) => {
+          setDeleteError(err instanceof Error ? err.message : "Unable to delete your account.");
+        },
+      },
+    );
+  };
 
   const handleSubmit = () => {
     if (!currentPassword) {
@@ -159,6 +207,37 @@ export function SecurityPanel({ isLoggingOut, onSignOut }: SecurityPanelProps) {
           }
         />
       </SettingsCard>
+
+      <VStack data-vexel-danger-zone="" width="100%" gap={0}>
+        <SettingsCard title="Danger zone">
+          <SettingsRow
+            title="Delete account"
+            description="Permanently delete your account, all uploaded files and folders, and every shared link you created. This cannot be undone."
+            icon={TrashIcon}
+            control={
+              <Button
+                variant="destructive"
+                size="sm"
+                label="Delete account"
+                icon={<Icon icon={TrashIcon} size="sm" />}
+                onClick={() => setIsDeleteDialogOpen(true)}
+              />
+            }
+          />
+        </SettingsCard>
+      </VStack>
+
+      <DeleteAccountDialog
+        isOpen={isDeleteDialogOpen}
+        mode="self"
+        targetName={user.name}
+        targetEmail={user.email}
+        isPending={isDeletingAccount}
+        errorMessage={deleteError}
+        onClearError={clearDeleteError}
+        onCancel={() => setIsDeleteDialogOpen(false)}
+        onConfirm={handleConfirmDeleteAccount}
+      />
     </VStack>
   );
 }

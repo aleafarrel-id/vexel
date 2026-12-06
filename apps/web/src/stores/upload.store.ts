@@ -1,4 +1,4 @@
-import type { UploadedPartDto } from "@vexel/shared";
+import type { UploadedPartDto } from "@vexel/shared/core";
 import { create } from "zustand";
 
 export type UploadTaskStatus = "queued" | "uploading" | "paused" | "completed" | "error";

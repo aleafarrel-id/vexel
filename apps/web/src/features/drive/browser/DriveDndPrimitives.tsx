@@ -1,105 +1,101 @@
-import { Badge } from "@astryxdesign/core/Badge";
-import { Card } from "@astryxdesign/core/Card";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { Text } from "@astryxdesign/core/Text";
-import { useDroppable } from "@dnd-kit/core";
-import type { NodeDto } from "@vexel/shared";
-import type { ReactNode } from "react";
-import { FileTypeIcon } from "../../../components/FileTypeIcon";
-import { FolderGlyph } from "../../../components/FolderGlyph";
+import { NodePreview } from "../../../components/NodePreview";
+import {
+  type DriveDndProviderProps,
+  type DriveTableRowDndMountProps,
+  type DriveTileDndWrapProps,
+  type DroppableBreadcrumbTargetProps,
+  type DroppableSidebarTargetProps,
+  useDriveDndRuntime,
+} from "./drive-dnd-loader";
 
-export interface DroppableSidebarTargetProps {
-  readonly dropId: string;
-  readonly isDisabled: boolean;
-  readonly children: ReactNode;
+export type {
+  DndUniqueId,
+  DriveDndProviderProps,
+  DriveDndRuntimeImpl,
+  DriveTableRowDndMountProps,
+  DriveTileDndWrapProps,
+  DroppableBreadcrumbTargetProps,
+  DroppableSidebarTargetProps,
+  RowDndListeners,
+} from "./drive-dnd-loader";
+export { loadDriveDndRuntimeIfDesktop, useDriveDndRuntime } from "./drive-dnd-loader";
+
+/**
+ * Wraps the Drive shell in `@dnd-kit`'s `DndContext` + `DragOverlay` only on desktop
+ * once the lazy DnD runtime is loaded; renders children directly on mobile/touch.
+ */
+export function DriveDndProvider({
+  isEnabled,
+  ...props
+}: DriveDndProviderProps & { readonly isEnabled: boolean }) {
+  const runtime = useDriveDndRuntime();
+  if (!isEnabled || !runtime) {
+    return <>{props.children}</>;
+  }
+  const Provider = runtime.Provider;
+  return <Provider {...props} />;
 }
 
 /**
  * Wraps a Drive sidebar destination (`My Files`, `Starred`, `Trash`) so dragged
- * items can be moved to root, starred, trashed, or restored with one gesture.
+ * items can be moved to root, starred, trashed, or restored on desktop.
  */
-export function DroppableSidebarTarget({
-  dropId,
-  isDisabled,
-  children,
-}: DroppableSidebarTargetProps) {
-  const { isOver, setNodeRef } = useDroppable({
-    id: dropId,
-    disabled: isDisabled,
-  });
-
-  return (
-    <VStack
-      ref={setNodeRef}
-      data-vexel-sidebar-drop=""
-      data-vexel-drop-target={isOver && !isDisabled ? "active" : undefined}
-      gap={0}
-      width="100%"
-    >
-      {children}
-    </VStack>
-  );
-}
-
-export interface DroppableBreadcrumbTargetProps {
-  readonly dropId: string;
-  readonly isDisabled: boolean;
-  readonly children: ReactNode;
+export function DroppableSidebarTarget(props: DroppableSidebarTargetProps) {
+  const runtime = useDriveDndRuntime();
+  if (props.isDisabled || !runtime) {
+    return (
+      <VStack data-vexel-sidebar-drop="" gap={0} width="100%">
+        {props.children}
+      </VStack>
+    );
+  }
+  const Impl = runtime.DroppableSidebarTarget;
+  return <Impl {...props} />;
 }
 
 /**
  * Wraps an ancestor breadcrumb segment so dragged Drive items can be dropped
- * directly onto `My Files` or any parent folder in the breadcrumb trail.
+ * directly onto `My Files` or any parent folder in the breadcrumb trail on desktop.
  */
-export function DroppableBreadcrumbTarget({
-  dropId,
-  isDisabled,
-  children,
-}: DroppableBreadcrumbTargetProps) {
-  const { isOver, setNodeRef } = useDroppable({
-    id: dropId,
-    disabled: isDisabled,
-  });
-
-  return (
-    <HStack
-      as="span"
-      ref={setNodeRef}
-      data-vexel-breadcrumb-drop=""
-      data-vexel-drop-target={isOver && !isDisabled ? "active" : undefined}
-      vAlign="center"
-      gap={0}
-    >
-      {children}
-    </HStack>
-  );
-}
-
-export interface DriveDragOverlayPillProps {
-  readonly nodes: readonly NodeDto[];
+export function DroppableBreadcrumbTarget(props: DroppableBreadcrumbTargetProps) {
+  const runtime = useDriveDndRuntime();
+  if (props.isDisabled || !runtime) {
+    return (
+      <HStack as="span" data-vexel-breadcrumb-drop="" vAlign="center" gap={0}>
+        {props.children}
+      </HStack>
+    );
+  }
+  const Impl = runtime.DroppableBreadcrumbTarget;
+  return <Impl {...props} />;
 }
 
 /**
- * Compact floating drag preview pill rendered inside `@dnd-kit`'s `DragOverlay`.
+ * Attaches desktop `@dnd-kit` draggable & droppable hooks to the enclosing table row,
+ * falling back to a plain `<NodePreview>` on mobile/touch or while DnD is disabled.
  */
-export function DriveDragOverlayPill({ nodes }: DriveDragOverlayPillProps) {
-  const primary = nodes[0];
-  if (!primary) return null;
-  const count = nodes.length;
+export function DriveTableRowDndMount(props: DriveTableRowDndMountProps) {
+  const runtime = useDriveDndRuntime();
+  if (!runtime) {
+    return (
+      <VStack gap={0} hAlign="center" vAlign="center">
+        <NodePreview node={props.node} size="sm" />
+      </VStack>
+    );
+  }
+  const Impl = runtime.TableRowDndMount;
+  return <Impl {...props} />;
+}
 
-  return (
-    <Card data-vexel-drag-pill="" variant="default" padding={2}>
-      <HStack vAlign="center" gap={2}>
-        {primary.type === "FOLDER" ? (
-          <FolderGlyph size="sm" />
-        ) : (
-          <FileTypeIcon fileName={primary.name} mimeType={primary.mimeType} size="sm" />
-        )}
-        <Text type="label" maxLines={1}>
-          {count === 1 ? primary.name : `Move ${count} items`}
-        </Text>
-        {count > 1 && <Badge variant="info" label={String(count)} />}
-      </HStack>
-    </Card>
-  );
+/**
+ * Wraps a Drive tile card with desktop `@dnd-kit` draggable/droppable hooks when loaded.
+ */
+export function DriveTileDndWrap(props: DriveTileDndWrapProps) {
+  const runtime = useDriveDndRuntime();
+  if (!runtime) {
+    return <>{props.children}</>;
+  }
+  const Impl = runtime.TileDndWrap;
+  return <Impl {...props} />;
 }

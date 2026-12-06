@@ -69,7 +69,11 @@ export function createApp(deps: AppDependencies) {
       : undefined,
   });
 
-  const authService = new AuthService(deps.db.repos);
+  const authService = new AuthService(deps.db.repos, {
+    storage: deps.storage,
+    thumbnailCache,
+    logger,
+  });
   const nodeService = new NodeService(
     deps.db.repos,
     deps.storage,
@@ -83,6 +87,8 @@ export function createApp(deps: AppDependencies) {
     db: deps.db,
     storage: deps.storage,
     thumbnailService,
+    thumbnailCache,
+    logger,
   });
 
   const baseApp = new Hono<HonoAppBindings>();

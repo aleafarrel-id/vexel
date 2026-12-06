@@ -1,5 +1,4 @@
 import { Button } from "@astryxdesign/core/Button";
-import { Center } from "@astryxdesign/core/Center";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Icon } from "@astryxdesign/core/Icon";
 import { type ErrorComponentProps, useRouter } from "@tanstack/react-router";
@@ -8,21 +7,7 @@ import { ApiClientError } from "../lib/api-client";
 import { ErrorCircleIcon } from "../lib/icons";
 import { EmptyIllustration } from "./EmptyIllustration";
 
-export function RoutePendingFallback() {
-  return (
-    <Center axis="both" minHeight="100dvh" width="100%">
-      <img
-        src="/vexel-logo.svg"
-        alt=""
-        role="img"
-        aria-label="Loading Vexel workspace"
-        width={64}
-        height={64}
-        data-vexel-logo-pulse=""
-      />
-    </Center>
-  );
-}
+export { RoutePendingFallback } from "./RoutePendingFallback";
 
 export function RouteNotFoundPage() {
   return (

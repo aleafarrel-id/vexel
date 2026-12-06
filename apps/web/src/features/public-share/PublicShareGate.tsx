@@ -5,7 +5,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import type { SharePublicInfoDto } from "@vexel/shared";
+import type { SharePublicInfoDto } from "@vexel/shared/core";
 import { useState } from "react";
 import { EmptyIllustration } from "../../components/EmptyIllustration";
 import { FileTypeIcon } from "../../components/FileTypeIcon";

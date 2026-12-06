@@ -5,7 +5,7 @@ import type {
   NodeDto,
   NodeSortField,
   SortDirection,
-} from "@vexel/shared";
+} from "@vexel/shared/core";
 import { apiClient, parseApiError } from "../api-client";
 import { authKeys } from "./auth.queries";
 import {

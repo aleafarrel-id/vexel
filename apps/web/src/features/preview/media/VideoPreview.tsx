@@ -8,7 +8,7 @@ import { Spinner } from "@astryxdesign/core/Spinner";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import type { NodeDto } from "@vexel/shared";
+import type { NodeDto } from "@vexel/shared/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DownloadIcon,

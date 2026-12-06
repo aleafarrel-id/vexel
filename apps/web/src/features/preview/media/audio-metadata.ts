@@ -1,4 +1,4 @@
-import { detectRasterImageMagicBytes } from "@vexel/shared";
+import { detectRasterImageMagicBytes } from "@vexel/shared/core";
 import { parseBuffer, selectCover } from "music-metadata";
 
 export interface AudioTrackMetadata {

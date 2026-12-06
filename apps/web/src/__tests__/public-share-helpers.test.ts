@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { NodeDto } from "@vexel/shared";
+import type { NodeDto } from "@vexel/shared/core";
 import {
   classifyPublicShareError,
   sortGuestNodes,

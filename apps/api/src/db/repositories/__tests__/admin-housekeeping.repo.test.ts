@@ -255,5 +255,57 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
       const expired = await db.repos.nodes.listExpiredTrashedRoots(now - 30 * dayMs);
       expect(expired).toEqual([{ ownerId: userId, path: `/${oldId}/` }]);
     });
+
+    it("enforces atomic last-active-admin protection and collects storage/upload keys on deleteUserAccount", async () => {
+      // Sole active admin cannot be deleted
+      const blocked = await db.repos.users.deleteUserAccount(adminId);
+      expect(blocked).toEqual({ ok: false, reason: "LAST_ACTIVE_ADMIN" });
+      expect(await db.repos.users.findById(adminId)).not.toBeNull();
+
+      // Seed a file node + active upload session for the member
+      const fileId = Bun.randomUUIDv7();
+      await db.repos.nodes.insertFileNodeWithQuota({
+        id: fileId,
+        ownerId: userId,
+        parentId: null,
+        type: "FILE",
+        name: "archive.bin",
+        path: `/${fileId}/`,
+        size: 512,
+        mimeType: "application/octet-stream",
+        storageKey: "blobs/archive.bin",
+        thumbnailKey: "thumbs/archive.webp",
+        thumbnailStatus: "READY",
+      });
+
+      const createdUpload = await db.repos.uploadSessions.create({
+        ownerId: userId,
+        parentId: null,
+        shareId: null,
+        fileName: "pending.bin",
+        mimeType: "application/octet-stream",
+        totalSize: 1024,
+        chunkSize: 1024,
+        totalParts: 1,
+        storageKey: "blobs/pending.bin",
+        providerUploadId: "mpu-123",
+        expiresAt: Date.now() + 60_000,
+      });
+
+      const deleted = await db.repos.users.deleteUserAccount(userId);
+      expect(deleted.ok).toBe(true);
+      if (deleted.ok) {
+        expect(deleted.storageKeys).toEqual(["blobs/archive.bin"]);
+        expect(deleted.thumbnailKeys).toEqual(["thumbs/archive.webp"]);
+        expect(deleted.activeUploads).toEqual([
+          { id: createdUpload.id, storageKey: "blobs/pending.bin", providerUploadId: "mpu-123" },
+        ]);
+      }
+
+      // User, nodes, sessions, and upload sessions are cascaded away
+      expect(await db.repos.users.findById(userId)).toBeNull();
+      expect(await db.repos.nodes.findById(fileId)).toBeNull();
+      expect(await db.repos.uploadSessions.findActive(createdUpload.id)).toBeNull();
+    });
   },
 );

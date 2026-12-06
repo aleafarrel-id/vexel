@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { UNLIMITED_QUOTA } from "@vexel/shared";
+import { UNLIMITED_QUOTA } from "@vexel/shared/core";
 import { resolveStorageMeter } from "../features/drive/layout/storage-meter";
 
 describe("resolveStorageMeter", () => {

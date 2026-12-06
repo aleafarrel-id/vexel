@@ -5,7 +5,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import type { CreateShareRequest, ShareDto, UpdateShareRequest } from "@vexel/shared";
+import type { CreateShareRequest, ShareDto, UpdateShareRequest } from "@vexel/shared/core";
 import { apiClient, parseApiError } from "../api-client";
 import {
   type NodeCacheSnapshot,

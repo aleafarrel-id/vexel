@@ -2,7 +2,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import type { NodeDto } from "@vexel/shared";
+import type { NodeDto } from "@vexel/shared/core";
 import { useState } from "react";
 import { FolderGlyph } from "../../../components/FolderGlyph";
 import { useCreateFolder } from "../../../lib/queries/nodes.queries";

@@ -1,7 +1,7 @@
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { type AdminActivityPointDto, formatBytes } from "@vexel/shared";
+import { type AdminActivityPointDto, formatBytes } from "@vexel/shared/core";
 import { type PointerEvent, useId, useMemo, useState } from "react";
 import { SettingsCard } from "../SettingsPrimitives";
 import {

@@ -6,7 +6,7 @@ import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Token } from "@astryxdesign/core/Token";
-import { type RegistrationMode, formatBytes } from "@vexel/shared";
+import { type RegistrationMode, formatBytes } from "@vexel/shared/core";
 import { useEffect, useMemo, useState } from "react";
 import { CloudIcon, PeopleIcon, SettingsIcon, StorageIcon } from "../../../lib/icons";
 import { useAdminSettings, useUpdateAdminSettings } from "../../../lib/queries/admin.queries";

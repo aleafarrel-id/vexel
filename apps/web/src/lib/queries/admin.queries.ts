@@ -6,13 +6,14 @@ import type {
   AdminUserDto,
   CreateInviteRequest,
   CreateInviteResponseDto,
+  DeleteAdminUserRequest,
   PublicUser,
   ResetLinkResponseDto,
   SystemStatus,
   SystemStorageStatus,
   UpdateAdminSettingsRequest,
   UpdateAdminUserRequest,
-} from "@vexel/shared";
+} from "@vexel/shared/core";
 import { useAuthStore } from "../../stores/auth.store";
 import { apiClient, parseApiError } from "../api-client";
 import { authKeys } from "./auth.queries";
@@ -351,6 +352,33 @@ export function useDeleteAdminInvite() {
     },
     onSettled: () => {
       void queryClient.invalidateQueries({ queryKey: adminKeys.invites() });
+    },
+  });
+}
+
+export function useDeleteAdminUser() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      userId,
+      input,
+    }: {
+      readonly userId: string;
+      readonly input: DeleteAdminUserRequest;
+    }): Promise<void> => {
+      const res = await apiClient.api.admin.users[":id"].$delete({
+        param: { id: userId },
+        json: input,
+      });
+      if (!res.ok) {
+        throw await parseApiError(res, "Unable to delete user account.");
+      }
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: adminKeys.usersRoot() }),
+        queryClient.invalidateQueries({ queryKey: adminKeys.overview() }),
+      ]);
     },
   });
 }

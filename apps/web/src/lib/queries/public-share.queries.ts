@@ -1,5 +1,5 @@
 import { type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import type { BreadcrumbItem, NodeDto, SharePublicInfoDto } from "@vexel/shared";
+import type { BreadcrumbItem, NodeDto, SharePublicInfoDto } from "@vexel/shared/core";
 import { apiClient, parseApiError } from "../api-client";
 
 export const publicShareKeys = {

@@ -4,7 +4,7 @@ import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import type { ShareDto, SharePermission } from "@vexel/shared";
+import type { ShareDto, SharePermission } from "@vexel/shared/core";
 import { type ShareExpiryPreset, type ShareFormDraft, formatShareDate } from "./share-form";
 
 export interface ShareLinkSettingsFormProps {

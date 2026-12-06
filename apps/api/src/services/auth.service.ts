@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type {
   ChangePasswordRequest,
+  DeleteAccountRequest,
   LoginRequest,
   PublicUser,
   RegisterRequest,
@@ -9,9 +10,13 @@ import type {
   SystemStatus,
   UpdateProfileRequest,
 } from "@vexel/shared";
+import type { Logger } from "pino";
 import type { Repositories } from "../db";
+import type { ActiveUploadRef } from "../db/repositories/user.repo";
 import type { UserRow } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
+import type { StorageAdapter } from "../storage/adapter";
+import type { ThumbnailCache } from "../storage/thumbnail-cache";
 
 export const SESSION_COOKIE_NAME = "vexel_session";
 export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60; // 30 days
@@ -62,12 +67,73 @@ export interface AuthSessionResult {
   readonly rawSessionToken: string;
 }
 
+export async function cleanupDeletedUserStorage(params: {
+  readonly storage?: StorageAdapter | undefined;
+  readonly thumbnailCache?: ThumbnailCache | undefined;
+  readonly logger?: Logger | undefined;
+  readonly userId: string;
+  readonly storageKeys: readonly string[];
+  readonly thumbnailKeys: readonly string[];
+  readonly activeUploads: readonly ActiveUploadRef[];
+}): Promise<void> {
+  const { storage, thumbnailCache, logger, userId, storageKeys, thumbnailKeys, activeUploads } =
+    params;
+
+  if (storage && activeUploads.length > 0) {
+    await Promise.allSettled(
+      activeUploads.map(async (upload) => {
+        if (!upload.providerUploadId) return;
+        try {
+          await storage.abortMultipartUpload({
+            key: upload.storageKey,
+            providerUploadId: upload.providerUploadId,
+          });
+        } catch (err) {
+          logger?.warn(
+            { err, userId, uploadId: upload.id },
+            "Failed to abort active upload during user account deletion",
+          );
+        }
+      }),
+    );
+  }
+
+  const allKeys = [...new Set([...storageKeys, ...thumbnailKeys])];
+  if (storage && allKeys.length > 0) {
+    try {
+      await storage.deleteMany(allKeys);
+    } catch (err) {
+      logger?.warn(
+        { err, userId, count: allKeys.length },
+        "Failed to purge some storage blobs during user account deletion",
+      );
+    }
+  }
+
+  if (thumbnailCache && thumbnailKeys.length > 0) {
+    await Promise.allSettled(thumbnailKeys.map((key) => thumbnailCache.delete(key)));
+  }
+}
+
 export class AuthService {
   private readonly repos: Repositories;
+  private readonly storage?: StorageAdapter | undefined;
+  private readonly thumbnailCache?: ThumbnailCache | undefined;
+  private readonly logger?: Logger | undefined;
   private dummyPasswordHashPromise: Promise<string> | null = null;
 
-  constructor(repos: Repositories) {
+  constructor(
+    repos: Repositories,
+    deps?: {
+      readonly storage?: StorageAdapter | undefined;
+      readonly thumbnailCache?: ThumbnailCache | undefined;
+      readonly logger?: Logger | undefined;
+    },
+  ) {
     this.repos = repos;
+    this.storage = deps?.storage;
+    this.thumbnailCache = deps?.thumbnailCache;
+    this.logger = deps?.logger;
   }
 
   private getDummyPasswordHash(): Promise<string> {
@@ -302,6 +368,54 @@ export class AuthService {
       userId: params.userId,
       newPasswordHash,
       keepSessionId: params.currentSessionId,
+    });
+  }
+
+  public async deleteOwnAccount(params: {
+    userId: string;
+    input: DeleteAccountRequest;
+  }): Promise<void> {
+    const user = await this.repos.users.findById(params.userId);
+    if (!user) {
+      throw new AppError("UNAUTHORIZED", 401, "Account not found.");
+    }
+
+    if (params.input.confirmEmail !== user.email.toLowerCase()) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        "Confirmation email does not match your account email.",
+      );
+    }
+
+    const validPassword = await Bun.password.verify(
+      params.input.currentPassword,
+      user.passwordHash,
+    );
+    if (!validPassword) {
+      throw new AppError("INVALID_CREDENTIALS", 401, "Current password is incorrect.");
+    }
+
+    const outcome = await this.repos.users.deleteUserAccount(user.id);
+    if (!outcome.ok) {
+      if (outcome.reason === "LAST_ACTIVE_ADMIN") {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          "Cannot delete the last active administrator account. Promote another member to Admin first.",
+        );
+      }
+      throw new AppError("NOT_FOUND", 404, "Account not found.");
+    }
+
+    await cleanupDeletedUserStorage({
+      storage: this.storage,
+      thumbnailCache: this.thumbnailCache,
+      logger: this.logger,
+      userId: user.id,
+      storageKeys: outcome.storageKeys,
+      thumbnailKeys: outcome.thumbnailKeys,
+      activeUploads: outcome.activeUploads,
     });
   }
 }

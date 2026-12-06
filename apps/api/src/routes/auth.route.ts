@@ -1,6 +1,7 @@
 import { zValidator } from "@hono/zod-validator";
 import {
   ChangePasswordRequestSchema,
+  DeleteAccountRequestSchema,
   LoginRequestSchema,
   RegisterRequestSchema,
   ResetPasswordRequestSchema,
@@ -59,6 +60,15 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
     keyPrefix: "change-password",
     maxRequests: 5,
     windowMs: 5 * 60 * 1000,
+    extraKey: (c) => c.get("user")?.id ?? "",
+  });
+
+  const deleteAccountRateLimit = createRateLimitMiddleware({
+    limiter: deps.rateLimiter,
+    env: deps.env,
+    keyPrefix: "delete-account",
+    maxRequests: 5,
+    windowMs: 15 * 60 * 1000,
     extraKey: (c) => c.get("user")?.id ?? "",
   });
 
@@ -149,6 +159,22 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
       async (c) => {
         const input = c.req.valid("json");
         await deps.authService.resetPassword(input);
+        clearSessionCookie(c, deps.env);
+        return c.json({ ok: true as const }, 200);
+      },
+    )
+    .delete(
+      "/me",
+      requireAuth,
+      deleteAccountRateLimit,
+      zValidator("json", DeleteAccountRequestSchema, zodHook),
+      async (c) => {
+        const user = c.get("user");
+        const input = c.req.valid("json");
+        await deps.authService.deleteOwnAccount({
+          userId: user.id,
+          input,
+        });
         clearSessionCookie(c, deps.env);
         return c.json({ ok: true as const }, 200);
       },

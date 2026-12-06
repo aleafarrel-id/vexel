@@ -1,4 +1,4 @@
-import type { BreadcrumbItem, NodeDto, ShareDto } from "@vexel/shared";
+import type { BreadcrumbItem, NodeDto, ShareDto } from "@vexel/shared/core";
 import { resolveFileTypeVisual } from "../../../lib/file-types";
 import { type DriveDestination, formatNodeDate } from "../layout/drive-destinations";
 

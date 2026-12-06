@@ -12,7 +12,7 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import type { NodeDto, ShareDto } from "@vexel/shared";
+import type { NodeDto, ShareDto } from "@vexel/shared/core";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FileTypeIcon } from "../../components/FileTypeIcon";
 import { FolderGlyph } from "../../components/FolderGlyph";

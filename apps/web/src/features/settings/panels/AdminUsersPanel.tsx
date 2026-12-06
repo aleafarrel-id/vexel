@@ -1,5 +1,6 @@
 import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
+import { Divider } from "@astryxdesign/core/Divider";
 import { Icon } from "@astryxdesign/core/Icon";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -9,16 +10,25 @@ import { Switch } from "@astryxdesign/core/Switch";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Token } from "@astryxdesign/core/Token";
-import { type AdminUserDto, type UserRole, formatBytes } from "@vexel/shared";
-import { useEffect, useMemo, useState } from "react";
+import { type AdminUserDto, type UserRole, formatBytes } from "@vexel/shared/core";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { copyTextToClipboard } from "../../../lib/clipboard";
-import { CheckCircleIcon, CopyIcon, KeyIcon, SearchIcon, UserIcon } from "../../../lib/icons";
+import {
+  CheckCircleIcon,
+  CopyIcon,
+  KeyIcon,
+  SearchIcon,
+  TrashIcon,
+  UserIcon,
+} from "../../../lib/icons";
 import {
   useAdminUsers,
   useCreatePasswordResetLink,
+  useDeleteAdminUser,
   useUpdateAdminUser,
 } from "../../../lib/queries/admin.queries";
 import { useAppToast } from "../../../lib/toast";
+import { DeleteAccountDialog } from "../DeleteAccountDialog";
 import { SETTINGS_CONTROL_WIDTH, SettingsCard, SettingsRow } from "../SettingsPrimitives";
 import {
   QUOTA_PRESET_OPTIONS,
@@ -38,6 +48,7 @@ function AdminUserRow({ member, isSelf, isExpanded, onToggleExpand }: AdminUserR
   const showToast = useAppToast();
   const { mutate: updateUser, isPending: isUpdating } = useUpdateAdminUser();
   const { mutate: createResetLink, isPending: isGeneratingReset } = useCreatePasswordResetLink();
+  const { mutate: deleteAdminUser, isPending: isDeletingUser } = useDeleteAdminUser();
 
   const [role, setRole] = useState<UserRole>(member.role);
   const [storageQuota, setStorageQuota] = useState<number>(member.storageQuota);
@@ -48,6 +59,32 @@ function AdminUserRow({ member, isSelf, isExpanded, onToggleExpand }: AdminUserR
   } | null>(null);
   const [copiedReset, setCopiedReset] = useState(false);
   const [rowError, setRowError] = useState<string | null>(null);
+  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const clearDeleteError = useCallback(() => {
+    setDeleteError(null);
+  }, []);
+
+  const handleConfirmDeleteUser = (payload: { readonly confirmEmail: string }) => {
+    setDeleteError(null);
+    deleteAdminUser(
+      { userId: member.id, input: { confirmEmail: payload.confirmEmail } },
+      {
+        onSuccess: () => {
+          setIsDeleteDialogOpen(false);
+          showToast({
+            title: `Deleted "${member.name}"`,
+            description: "Account and all associated files have been permanently removed.",
+            uniqueID: `admin-user-deleted-${member.id}`,
+          });
+        },
+        onError: (err) => {
+          setDeleteError(err instanceof Error ? err.message : "Unable to delete user account.");
+        },
+      },
+    );
+  };
 
   useEffect(() => {
     setRole(member.role);
@@ -263,8 +300,43 @@ function AdminUserRow({ member, isSelf, isExpanded, onToggleExpand }: AdminUserR
               />
             )}
           </HStack>
+
+          <Divider variant="subtle" />
+
+          <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap" width="100%">
+            <VStack gap={0.5}>
+              <Text type="label">Danger zone</Text>
+              <Text type="supporting" size="xsm" color="secondary">
+                {isSelf
+                  ? "To delete your own account, use the Danger zone in Login & security."
+                  : "Permanently delete this member, all their files, and every shared link they created."}
+              </Text>
+            </VStack>
+            {!isSelf && (
+              <Button
+                variant="destructive"
+                size="sm"
+                label="Delete account"
+                icon={<Icon icon={TrashIcon} size="sm" />}
+                isDisabled={isUpdating || isGeneratingReset || isDeletingUser}
+                onClick={() => setIsDeleteDialogOpen(true)}
+              />
+            )}
+          </HStack>
         </VStack>
       )}
+
+      <DeleteAccountDialog
+        isOpen={isDeleteDialogOpen}
+        mode="admin"
+        targetName={member.name}
+        targetEmail={member.email}
+        isPending={isDeletingUser}
+        errorMessage={deleteError}
+        onClearError={clearDeleteError}
+        onCancel={() => setIsDeleteDialogOpen(false)}
+        onConfirm={handleConfirmDeleteUser}
+      />
     </VStack>
   );
 }

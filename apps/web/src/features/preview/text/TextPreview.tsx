@@ -6,7 +6,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { type NodeDto, formatBytes } from "@vexel/shared";
+import { type NodeDto, formatBytes } from "@vexel/shared/core";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { CloseIcon, DetailsPaneIcon, DownloadIcon, ErrorCircleIcon } from "../../../lib/icons";
 import { useNodeMediaSource } from "../../../lib/media-source";

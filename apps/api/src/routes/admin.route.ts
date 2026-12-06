@@ -2,6 +2,7 @@ import { zValidator } from "@hono/zod-validator";
 import {
   AdminUserIdParamSchema,
   CreateInviteSchema,
+  DeleteAdminUserRequestSchema,
   InviteIdParamSchema,
   ListAdminUsersQuerySchema,
   UpdateAdminSettingsSchema,
@@ -48,6 +49,22 @@ export function createAdminRoutes(deps: AdminRouteDeps) {
           input,
         });
         return c.json({ user }, 200);
+      },
+    )
+    .delete(
+      "/users/:id",
+      zValidator("param", AdminUserIdParamSchema, zodHook),
+      zValidator("json", DeleteAdminUserRequestSchema, zodHook),
+      async (c) => {
+        const actor = c.get("user");
+        const { id } = c.req.valid("param");
+        const input = c.req.valid("json");
+        await adminService.deleteUser({
+          actorUserId: actor.id,
+          targetUserId: id,
+          input,
+        });
+        return c.json({ success: true as const }, 200);
       },
     )
     .post(

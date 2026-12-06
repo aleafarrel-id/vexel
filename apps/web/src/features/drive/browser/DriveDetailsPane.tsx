@@ -15,7 +15,7 @@ import { MoreMenu } from "@astryxdesign/core/MoreMenu";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { type BreadcrumbItem, type NodeDto, formatBytes } from "@vexel/shared";
+import { type BreadcrumbItem, type NodeDto, formatBytes } from "@vexel/shared/core";
 import { useMemo } from "react";
 import { FileTypeIcon } from "../../../components/FileTypeIcon";
 import { FolderGlyph } from "../../../components/FolderGlyph";

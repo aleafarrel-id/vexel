@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AdminInviteDto } from "@vexel/shared";
+import type { AdminInviteDto } from "@vexel/shared/core";
 import {
   QUOTA_PRESET_OPTIONS,
   buildByteSelectorOptions,

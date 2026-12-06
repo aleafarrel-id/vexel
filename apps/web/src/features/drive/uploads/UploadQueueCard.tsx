@@ -4,7 +4,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { formatBytes } from "@vexel/shared";
+import { formatBytes } from "@vexel/shared/core";
 import { useEffect } from "react";
 import "../../../styles/features/upload-queue.css";
 import { FileTypeIcon } from "../../../components/FileTypeIcon";

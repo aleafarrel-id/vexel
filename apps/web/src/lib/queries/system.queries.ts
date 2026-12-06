@@ -1,5 +1,5 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
-import type { SystemStatus, SystemStorageStatus } from "@vexel/shared";
+import type { SystemStatus, SystemStorageStatus } from "@vexel/shared/core";
 import { apiClient, parseApiError } from "../api-client";
 
 export const systemKeys = {

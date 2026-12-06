@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { ShareDto } from "@vexel/shared";
+import type { ShareDto } from "@vexel/shared/core";
 import {
   formatNodePathLabel,
   formatNodeTypeLabel,

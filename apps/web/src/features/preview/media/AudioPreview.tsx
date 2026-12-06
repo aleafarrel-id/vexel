@@ -7,7 +7,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Slider } from "@astryxdesign/core/Slider";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { type NodeDto, formatBytes, splitFileNameExtension } from "@vexel/shared";
+import { type NodeDto, formatBytes, splitFileNameExtension } from "@vexel/shared/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   DownloadIcon,

@@ -25,6 +25,9 @@ export type NodeSortField = (typeof NODE_SORT_FIELDS)[number];
 export const SORT_DIRECTIONS = ["asc", "desc"] as const;
 export type SortDirection = (typeof SORT_DIRECTIONS)[number];
 
+export const UUID_V7_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
 export const MAX_NODE_NAME_LENGTH = 255;
 export const MIN_S3_PART_SIZE_BYTES = 5 * 1024 * 1024; // 5 MiB
 export const DEFAULT_USER_QUOTA_BYTES = 10 * 1024 * 1024 * 1024; // 10 GiB

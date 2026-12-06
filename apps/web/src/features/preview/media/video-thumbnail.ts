@@ -1,4 +1,4 @@
-import { MAX_CLIENT_THUMBNAIL_BYTES, isVideoThumbnailable } from "@vexel/shared";
+import { MAX_CLIENT_THUMBNAIL_BYTES, isVideoThumbnailable } from "@vexel/shared/core";
 import { getNodeContentUrl, getNodeThumbnailUrl } from "../../../lib/queries/nodes.queries";
 
 const MAX_CONCURRENT_EXTRACTIONS = 2;

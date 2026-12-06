@@ -1,4 +1,4 @@
-import type { NodeDto } from "@vexel/shared";
+import type { NodeDto } from "@vexel/shared/core";
 import { useEffect, useRef } from "react";
 import type { DriveSelectionController } from "./use-drive-selection";
 

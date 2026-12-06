@@ -1,5 +1,5 @@
 import type { IconType } from "@astryxdesign/core/Icon";
-import type { AdminInviteDto } from "@vexel/shared";
+import type { AdminInviteDto } from "@vexel/shared/core";
 import {
   ChartIcon,
   KeyboardIcon,
@@ -61,9 +61,20 @@ export const SETTINGS_PANELS: readonly SettingsPanelMeta[] = [
     group: "account",
     label: "Login & security",
     title: "Login & security",
-    description: "Update your password and manage your active session.",
+    description: "Update your password, manage your active session, or delete your account.",
     icon: LockIcon,
-    keywords: ["password", "credentials", "security", "sign out", "session", "login"],
+    keywords: [
+      "password",
+      "credentials",
+      "security",
+      "sign out",
+      "session",
+      "login",
+      "delete",
+      "danger",
+      "remove",
+      "close account",
+    ],
   },
   {
     id: "appearance",

@@ -202,6 +202,10 @@ dialog:has([data-vexel-settings-shell]:not([data-vexel-settings-shell="mobile"])
   background-color: color-mix(in srgb, var(--color-background-surface) 65%, transparent);
 }
 
+[data-vexel-danger-zone] .astryx-card {
+  border-color: color-mix(in srgb, var(--color-error) 45%, var(--color-border));
+}
+
 /* Overview Time-Series Activity Chart */
 [data-vexel-chart-summary] {
   min-height: 2.75rem;

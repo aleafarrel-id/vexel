@@ -57,6 +57,12 @@ export const ChangePasswordRequestSchema = z.object({
 });
 export type ChangePasswordRequest = z.infer<typeof ChangePasswordRequestSchema>;
 
+export const DeleteAccountRequestSchema = z.object({
+  currentPassword: z.string().min(1, "Current password is required.").max(128),
+  confirmEmail: EmailSchema,
+});
+export type DeleteAccountRequest = z.infer<typeof DeleteAccountRequestSchema>;
+
 export const PublicUserSchema = z.object({
   id: z.string(),
   email: z.string(),

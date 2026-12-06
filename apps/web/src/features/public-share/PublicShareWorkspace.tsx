@@ -17,7 +17,7 @@ import {
   type SharePublicInfoDto,
   type SortDirection,
   formatBytes,
-} from "@vexel/shared";
+} from "@vexel/shared/core";
 import {
   type ChangeEvent,
   type MouseEvent,

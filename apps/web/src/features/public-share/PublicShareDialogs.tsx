@@ -2,7 +2,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { type NodeDto, preserveFileExtension, splitFileNameExtension } from "@vexel/shared";
+import { type NodeDto, preserveFileExtension, splitFileNameExtension } from "@vexel/shared/core";
 import { useEffect, useState } from "react";
 import {
   useCreatePublicShareFolder,

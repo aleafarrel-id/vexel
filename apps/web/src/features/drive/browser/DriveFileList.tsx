@@ -21,8 +21,12 @@ import {
 } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { useDraggable, useDroppable } from "@dnd-kit/core";
-import { type NodeDto, type NodeSortField, type SortDirection, formatBytes } from "@vexel/shared";
+import {
+  type NodeDto,
+  type NodeSortField,
+  type SortDirection,
+  formatBytes,
+} from "@vexel/shared/core";
 import {
   type MouseEvent,
   type MutableRefObject,
@@ -44,7 +48,7 @@ import { NodePreview } from "../../../components/NodePreview";
 import { ErrorCircleIcon, FileIcon, PeopleIcon, StarSolidIcon } from "../../../lib/icons";
 import { type DriveViewMode, useViewStore } from "../../../stores/view.store";
 import { type DriveDestination, formatNodeDate } from "../layout/drive-destinations";
-import { toDragNodeId, toDropFolderId } from "./drive-dnd";
+import { DriveTableRowDndMount, type RowDndListeners } from "./DriveDndPrimitives";
 import type { DriveSelectionController } from "./use-drive-selection";
 import {
   LIST_DEFAULT_ROW_HEIGHT_PX,
@@ -55,86 +59,8 @@ import {
   shouldPrefetchNextPage,
 } from "./virtual-layout";
 
-interface RowDndListeners {
-  readonly onMouseDown?: ((event: MouseEvent<HTMLElement>) => void) | undefined;
-}
-
-interface DriveTableRowDndProps {
-  readonly node: NodeDto;
-  readonly isDropDisabled: boolean;
-  readonly listenersMapRef: MutableRefObject<Map<string, RowDndListeners>>;
-}
-
-function DriveTableRowDndMount({ node, isDropDisabled, listenersMapRef }: DriveTableRowDndProps) {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const canDrop = node.type === "FOLDER" && !isDropDisabled;
-
-  const {
-    setNodeRef: setDragRef,
-    listeners,
-    isDragging,
-  } = useDraggable({
-    id: toDragNodeId(node.id),
-  });
-
-  const { setNodeRef: setDropRef, isOver } = useDroppable({
-    id: toDropFolderId(node.id),
-    disabled: !canDrop,
-  });
-
-  useEffect(() => {
-    const tr = hostRef.current?.closest("tr") ?? null;
-    setDragRef(tr);
-    setDropRef(tr);
-    return () => {
-      setDragRef(null);
-      setDropRef(null);
-    };
-  }, [setDragRef, setDropRef]);
-
-  useEffect(() => {
-    const tr = hostRef.current?.closest("tr");
-    if (!tr) return;
-    if (isDragging) {
-      tr.dataset.vexelDragging = "true";
-    } else {
-      delete tr.dataset.vexelDragging;
-    }
-    if (isOver && canDrop) {
-      tr.dataset.vexelDropTarget = "active";
-    } else {
-      delete tr.dataset.vexelDropTarget;
-    }
-    return () => {
-      delete tr.dataset.vexelDragging;
-      delete tr.dataset.vexelDropTarget;
-    };
-  }, [canDrop, isDragging, isOver]);
-
-  useEffect(() => {
-    const map = listenersMapRef.current;
-    const onMouseDown = listeners?.onMouseDown as
-      | ((event: MouseEvent<HTMLElement>) => void)
-      | undefined;
-    if (onMouseDown) {
-      map.set(node.id, { onMouseDown });
-    } else {
-      map.delete(node.id);
-    }
-    return () => {
-      map.delete(node.id);
-    };
-  }, [listeners, listenersMapRef, node.id]);
-
-  return (
-    <VStack ref={hostRef} gap={0} hAlign="center" vAlign="center">
-      <NodePreview node={node} size="sm" />
-    </VStack>
-  );
-}
-
 /**
- * Attaches `@dnd-kit/core` draggable & droppable registration directly onto the
+ * Attaches desktop `@dnd-kit/core` draggable & droppable registration directly onto the
  * enclosing `<tr>` of each mounted virtualized table row without re-rendering the table.
  * Skips mounting DnD hooks entirely on touch/compact viewports where DnD is disabled.
  */

@@ -1,32 +1,20 @@
 import { AppShell } from "@astryxdesign/core/AppShell";
 import { BreadcrumbItem, Breadcrumbs } from "@astryxdesign/core/Breadcrumbs";
 import { Button } from "@astryxdesign/core/Button";
-import { Drawer } from "@astryxdesign/core/Drawer";
 import { DropdownMenu, type DropdownMenuOption } from "@astryxdesign/core/DropdownMenu";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Icon } from "@astryxdesign/core/Icon";
 import { IconButton } from "@astryxdesign/core/IconButton";
 import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
-import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import {
-  DndContext,
-  type DragEndEvent,
-  DragOverlay,
-  type DragStartEvent,
-  MouseSensor,
-  pointerWithin,
-  useSensor,
-  useSensors,
-} from "@dnd-kit/core";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
   DEFAULT_USER_QUOTA_BYTES,
   type NodeDto,
   type NodeSortField,
   type SortDirection,
-} from "@vexel/shared";
+} from "@vexel/shared/core";
 import {
   type ChangeEvent,
   type MouseEvent,
@@ -69,7 +57,12 @@ import { useAppToast } from "../../lib/toast";
 import { useAuthStore } from "../../stores/auth.store";
 import { useUploadStore } from "../../stores/upload.store";
 import { useViewStore } from "../../stores/view.store";
-import { DriveDragOverlayPill, DroppableBreadcrumbTarget } from "./browser/DriveDndPrimitives";
+import {
+  type DndUniqueId,
+  DriveDndProvider,
+  DroppableBreadcrumbTarget,
+  loadDriveDndRuntimeIfDesktop,
+} from "./browser/DriveDndPrimitives";
 import { DriveFileList } from "./browser/DriveFileList";
 import { DriveSelectionBar } from "./browser/DriveSelectionBar";
 import { DriveViewBar } from "./browser/DriveViewBar";
@@ -80,19 +73,40 @@ import {
   resolveInternalDropTarget,
   toDropFolderId,
 } from "./browser/drive-dnd";
-import { useDriveKeyboardShortcuts } from "./browser/use-drive-keyboard-shortcuts";
 import { blurFocusedRowControl, useDriveSelection } from "./browser/use-drive-selection";
 import { useMarqueeSelection } from "./browser/use-marquee-selection";
 import { flattenUniqueNodes } from "./browser/virtual-layout";
-import { ConfirmDeleteDialog, CreateFolderDialog, RenameNodeDialog } from "./dialogs/DriveDialogs";
 import type { FolderPickerMode } from "./dialogs/FolderPickerDialog";
 import { DriveMobileBottomNav } from "./layout/DriveMobileBottomNav";
-import { DriveSidebar } from "./layout/DriveSidebar";
+import { DriveSearchInput, type DriveSearchInputHandle } from "./layout/DriveSearchInput";
 import { DRIVE_DESTINATIONS, type DriveDestinationId } from "./layout/drive-destinations";
 import { resolveStorageMeter } from "./layout/storage-meter";
 import { DriveDropOverlay } from "./uploads/DriveDropOverlay";
-import { enqueueFileUploads, enqueueStructuredUpload } from "./uploads/upload-engine";
 import { useDriveDropzone } from "./uploads/use-drive-dropzone";
+
+const LazyDriveSidebar = lazy(() =>
+  import("./layout/DriveSidebar").then((mod) => ({ default: mod.DriveSidebar })),
+);
+const LazyDriveMobileNavDrawer = lazy(() =>
+  import("./layout/DriveMobileNavDrawer").then((mod) => ({
+    default: mod.DriveMobileNavDrawer,
+  })),
+);
+
+const LazyDriveDesktopKeyboardShortcuts = lazy(() =>
+  import("./browser/DriveDesktopKeyboardShortcuts").then((mod) => ({
+    default: mod.DriveDesktopKeyboardShortcuts,
+  })),
+);
+const LazyCreateFolderDialog = lazy(() =>
+  import("./dialogs/DriveDialogs").then((mod) => ({ default: mod.CreateFolderDialog })),
+);
+const LazyRenameNodeDialog = lazy(() =>
+  import("./dialogs/DriveDialogs").then((mod) => ({ default: mod.RenameNodeDialog })),
+);
+const LazyConfirmDeleteDialog = lazy(() =>
+  import("./dialogs/DriveDialogs").then((mod) => ({ default: mod.ConfirmDeleteDialog })),
+);
 
 const LazyDriveDetailsDockedPanel = lazy(() =>
   import("./browser/DriveDetailsPane").then((mod) => ({ default: mod.DriveDetailsDockedPanel })),
@@ -191,7 +205,6 @@ export function DriveWorkspaceShell() {
   const setSort = useViewStore((s) => s.setSort);
   const viewMode = useViewStore((s) => s.viewMode);
   const setViewMode = useViewStore((s) => s.setViewMode);
-  const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
   const [renamingNode, setRenamingNode] = useState<NodeDto | null>(null);
@@ -201,11 +214,15 @@ export function DriveWorkspaceShell() {
   const [deletingNodes, setDeletingNodes] = useState<readonly NodeDto[]>([]);
   const [isEmptyTrashConfirmOpen, setIsEmptyTrashConfirmOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [hasMountedCreateFolder, setHasMountedCreateFolder] = useState(false);
+  const [hasMountedRename, setHasMountedRename] = useState(false);
+  const [hasMountedConfirmDialog, setHasMountedConfirmDialog] = useState(false);
   const [hasMountedSettings, setHasMountedSettings] = useState(false);
   const [hasMountedShare, setHasMountedShare] = useState(false);
   const [hasMountedPicker, setHasMountedPicker] = useState(false);
   const [hasMountedPreview, setHasMountedPreview] = useState(false);
   const [hasMountedDetails, setHasMountedDetails] = useState(false);
+  const [hasMountedMobileNav, setHasMountedMobileNav] = useState(false);
   const [isDownloading, setIsDownloading] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const hasUploadTasks = useUploadStore((s) => s.tasks.length > 0);
@@ -220,13 +237,6 @@ export function DriveWorkspaceShell() {
 
   const navigate = useNavigate();
   const showToast = useAppToast();
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      setDebouncedSearch(searchInput.trim());
-    }, 220);
-    return () => window.clearTimeout(timer);
-  }, [searchInput]);
 
   const storeUser = useAuthStore((s) => s.user);
   const { data: queryUser } = useMe();
@@ -303,8 +313,30 @@ export function DriveWorkspaceShell() {
     [activeItems, sharingNodeId],
   );
 
-  // Sticky-mount heavy lazy modals on first activation so initial /drive load stays lean
-  // while preserving smooth Astryx Dialog close animations after first open.
+  // Sticky-mount heavy lazy modals & drawers on first activation so initial /drive load stays lean
+  // while preserving smooth Astryx Dialog/Drawer close animations after first open.
+  useEffect(() => {
+    if (isCreateFolderOpen && !hasMountedCreateFolder) setHasMountedCreateFolder(true);
+  }, [hasMountedCreateFolder, isCreateFolderOpen]);
+  useEffect(() => {
+    if (renamingNode !== null && !hasMountedRename) setHasMountedRename(true);
+  }, [hasMountedRename, renamingNode]);
+  useEffect(() => {
+    if (
+      (trashingNodes.length > 0 || deletingNodes.length > 0 || isEmptyTrashConfirmOpen) &&
+      !hasMountedConfirmDialog
+    ) {
+      setHasMountedConfirmDialog(true);
+    }
+  }, [
+    deletingNodes.length,
+    hasMountedConfirmDialog,
+    isEmptyTrashConfirmOpen,
+    trashingNodes.length,
+  ]);
+  useEffect(() => {
+    if (isMobileNavOpen && !hasMountedMobileNav) setHasMountedMobileNav(true);
+  }, [hasMountedMobileNav, isMobileNavOpen]);
   useEffect(() => {
     if (isSettingsOpen && !hasMountedSettings) setHasMountedSettings(true);
   }, [hasMountedSettings, isSettingsOpen]);
@@ -337,7 +369,7 @@ export function DriveWorkspaceShell() {
   const selection = useDriveSelection(activeItems);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const marqueeBoxRef = useRef<HTMLDivElement | null>(null);
-  const searchHostRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<DriveSearchInputHandle | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -363,23 +395,29 @@ export function DriveWorkspaceShell() {
     const selectedFiles = event.target.files ? Array.from(event.target.files) : [];
     event.target.value = "";
     if (selectedFiles.length === 0) return;
-    enqueueFileUploads(selectedFiles.map((file) => ({ file, parentId: currentFolderId })));
+    void import("./uploads/upload-engine").then(({ enqueueFileUploads }) => {
+      enqueueFileUploads(selectedFiles.map((file) => ({ file, parentId: currentFolderId })));
+    });
   };
 
   const handleFolderSelected = (event: ChangeEvent<HTMLInputElement>) => {
     const selectedFiles = event.target.files ? Array.from(event.target.files) : [];
     event.target.value = "";
     if (selectedFiles.length === 0) return;
-    void enqueueStructuredUpload(
-      selectedFiles.map((file) => ({ file, relativePath: file.webkitRelativePath })),
-      currentFolderId,
-    ).catch((err) => {
-      showToast({
-        type: "error",
-        title: "Folder upload failed",
-        description: err instanceof Error ? err.message : undefined,
+    void import("./uploads/upload-engine")
+      .then(({ enqueueStructuredUpload }) =>
+        enqueueStructuredUpload(
+          selectedFiles.map((file) => ({ file, relativePath: file.webkitRelativePath })),
+          currentFolderId,
+        ),
+      )
+      .catch((err) => {
+        showToast({
+          type: "error",
+          title: "Folder upload failed",
+          description: err instanceof Error ? err.message : undefined,
+        });
       });
-    });
   };
 
   const { mutate: toggleStarNodes } = useToggleStarNodes();
@@ -398,19 +436,18 @@ export function DriveWorkspaceShell() {
   const canDropOnSidebarMyFiles =
     isTrashView || selectedId !== "my-files" || isSearchActive || currentFolderId !== null;
   const suppressClickAfterDragRef = useRef(false);
-  // Use MouseSensor only so touch devices and DevTools mobile emulation keep
-  // 100% compositor-accelerated native scrolling (TouchSensor registers a global
-  // non-passive window touchmove listener that blocks touch scrolling).
-  const dndSensors = useSensors(
-    useSensor(MouseSensor, {
-      activationConstraint: { distance: 8 },
-    }),
-  );
+
+  // If a desktop browser starts narrow and is resized wider later, load DnD on demand.
+  useEffect(() => {
+    if (!isTouchOrCompact) {
+      void loadDriveDndRuntimeIfDesktop();
+    }
+  }, [isTouchOrCompact]);
 
   useEffect(() => {
     if (!isPhoneViewport || !isMobileSearchOpen) return;
     const raf = window.requestAnimationFrame(() => {
-      searchHostRef.current?.querySelector<HTMLInputElement>("input")?.focus();
+      searchInputRef.current?.focus();
     });
     return () => window.cancelAnimationFrame(raf);
   }, [isMobileSearchOpen, isPhoneViewport]);
@@ -437,8 +474,8 @@ export function DriveWorkspaceShell() {
     }, 0);
   };
 
-  const handleDragStart = (event: DragStartEvent) => {
-    const activeNodeId = parseDragNodeId(event.active.id);
+  const handleDragStart = (activeId: DndUniqueId) => {
+    const activeNodeId = parseDragNodeId(activeId);
     if (!activeNodeId) return;
     suppressClickAfterDragRef.current = true;
     const draggedIds = resolveDraggedNodeIds(activeNodeId, selection.selectedIds);
@@ -453,13 +490,13 @@ export function DriveWorkspaceShell() {
     scheduleClickSuppressionClear();
   };
 
-  const handleDragEnd = (event: DragEndEvent) => {
+  const handleDragEnd = (overId: DndUniqueId | undefined) => {
     const draggedIds = activeDragIds;
     setActiveDragIds([]);
     scheduleClickSuppressionClear();
 
     const dropAction = resolveInternalDropTarget({
-      overId: event.over?.id,
+      overId,
       draggedNodeIds: draggedIds,
       currentFolderId,
       selectedTab: selectedId,
@@ -594,7 +631,7 @@ export function DriveWorkspaceShell() {
       to: "/drive",
       search: id === "my-files" ? {} : { tab: id },
     });
-    setSearchInput("");
+    searchInputRef.current?.clear();
     setDebouncedSearch("");
     setIsMobileSearchOpen(false);
     setIsMobileNavOpen(false);
@@ -609,7 +646,7 @@ export function DriveWorkspaceShell() {
         to: "/drive",
         search: folderId ? { folder: folderId } : {},
       });
-      setSearchInput("");
+      searchInputRef.current?.clear();
       setDebouncedSearch("");
       clearSelection();
     },
@@ -935,31 +972,33 @@ export function DriveWorkspaceShell() {
     }
   };
 
-  useDriveKeyboardShortcuts({
-    isEnabled: isNodeView && activeDragIds.length === 0,
-    items: activeItems,
-    selection,
-    isTrashView,
-    canCreateFolder: canUploadHere,
-    canSearch: selectedId === "my-files",
-    onOpenNode: (node) => {
-      if (node.type === "FOLDER") {
-        handleOpenFolder(node);
-      } else {
-        handleOpenFile(node);
+  const keyboardShortcutsProps = !isCoarsePointer
+    ? {
+        isEnabled: isNodeView && activeDragIds.length === 0,
+        items: activeItems,
+        selection,
+        isTrashView,
+        canCreateFolder: canUploadHere,
+        canSearch: selectedId === "my-files",
+        onOpenNode: (node: NodeDto) => {
+          if (node.type === "FOLDER") {
+            handleOpenFolder(node);
+          } else {
+            handleOpenFile(node);
+          }
+        },
+        onRenameNode: (node: NodeDto) => setRenamingNode(node),
+        onCopySelected: () => setFolderPickerMode("copy"),
+        onMoveSelected: () => setFolderPickerMode("move"),
+        onRequestTrash: handleRequestMoveSelectedToTrash,
+        onRequestPermanentDelete: () => setDeletingNodes(selection.selectedNodes),
+        onToggleStar: handleToggleStarSelected,
+        onFocusSearch: () => {
+          searchInputRef.current?.focus();
+        },
+        onCreateFolder: () => setIsCreateFolderOpen(true),
       }
-    },
-    onRenameNode: (node) => setRenamingNode(node),
-    onCopySelected: () => setFolderPickerMode("copy"),
-    onMoveSelected: () => setFolderPickerMode("move"),
-    onRequestTrash: handleRequestMoveSelectedToTrash,
-    onRequestPermanentDelete: () => setDeletingNodes(selection.selectedNodes),
-    onToggleStar: handleToggleStarSelected,
-    onFocusSearch: () => {
-      searchHostRef.current?.querySelector<HTMLInputElement>("input")?.focus();
-    },
-    onCreateFolder: () => setIsCreateFolderOpen(true),
-  });
+    : null;
 
   const detailsPaneSharedProps = {
     onClose: () => setIsDetailsOpen(false),
@@ -1006,43 +1045,50 @@ export function DriveWorkspaceShell() {
     [collapsedBreadcrumbs, handleNavigateFolder],
   );
 
-  const sidebarElement = (
-    <DriveSidebar
-      instanceName={instanceName}
-      accountDisplayName={accountDisplayName}
-      isAdmin={currentUser?.role === "ADMIN"}
-      selectedId={selectedId}
-      onSelectDestination={handleSelectDestination}
-      storageMeter={storageMeter}
-      isLoggingOut={isLoggingOut}
-      onOpenSettings={() => {
-        setIsMobileNavOpen(false);
-        setIsSettingsOpen(true);
-      }}
-      onSignOut={() => {
-        setIsMobileNavOpen(false);
-        handleSignOut();
-      }}
-      isDndEnabled={isInternalDndEnabled}
-      canDropOnMyFiles={canDropOnSidebarMyFiles}
-      isDrawerMode={isCompactViewport}
-      onCloseDrawer={isCompactViewport ? () => setIsMobileNavOpen(false) : undefined}
-    />
-  );
+  const sidebarSharedProps = {
+    instanceName,
+    accountDisplayName,
+    isAdmin: currentUser?.role === "ADMIN",
+    selectedId,
+    onSelectDestination: handleSelectDestination,
+    storageMeter,
+    isLoggingOut,
+    onOpenSettings: () => {
+      setIsMobileNavOpen(false);
+      setIsSettingsOpen(true);
+    },
+    onSignOut: () => {
+      setIsMobileNavOpen(false);
+      handleSignOut();
+    },
+    isDndEnabled: isInternalDndEnabled,
+    canDropOnMyFiles: canDropOnSidebarMyFiles,
+  };
+
+  const desktopSidebarElement = !isCompactViewport ? (
+    <Suspense fallback={null}>
+      <LazyDriveSidebar {...sidebarSharedProps} isDrawerMode={false} />
+    </Suspense>
+  ) : undefined;
 
   return (
-    <DndContext
-      sensors={isInternalDndEnabled ? dndSensors : undefined}
-      collisionDetection={pointerWithin}
+    <DriveDndProvider
+      isEnabled={isInternalDndEnabled}
+      activeDragNodes={activeDragNodes}
       onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
       onDragCancel={handleDragCancel}
     >
+      {keyboardShortcutsProps && (
+        <Suspense fallback={null}>
+          <LazyDriveDesktopKeyboardShortcuts {...keyboardShortcutsProps} />
+        </Suspense>
+      )}
       <AppShell
         data-vexel-workspace-shell=""
         contentPadding={0}
         mobileNav={false}
-        sideNav={isCompactViewport ? undefined : sidebarElement}
+        sideNav={desktopSidebarElement}
       >
         <VStack height="100%" width="100%" gap={0} onClickCapture={handleWorkspaceClickCapture}>
           <Layout
@@ -1065,7 +1111,10 @@ export function DriveWorkspaceShell() {
                           size="sm"
                           label="Open navigation menu"
                           icon={<Icon icon={MenuIcon} size="md" />}
-                          onClick={() => setIsMobileNavOpen(true)}
+                          onClick={() => {
+                            setHasMountedMobileNav(true);
+                            setIsMobileNavOpen(true);
+                          }}
                         />
                       )}
                       {breadcrumbs.length > 0 ? (
@@ -1139,25 +1188,11 @@ export function DriveWorkspaceShell() {
                             onClick={() => setIsMobileSearchOpen((prev) => !prev)}
                           />
                         ) : (
-                          <VStack ref={searchHostRef} gap={0}>
-                            <TextInput
-                              type="search"
-                              size="md"
-                              label="Search files"
-                              isLabelHidden
-                              placeholder="Search files…"
-                              startIcon={SearchIcon}
-                              hasClear
-                              value={searchInput}
-                              onChange={setSearchInput}
-                              onKeyDown={(e) => {
-                                if (e.key === "Escape") {
-                                  e.currentTarget.blur();
-                                }
-                              }}
-                              width={220}
-                            />
-                          </VStack>
+                          <DriveSearchInput
+                            ref={searchInputRef}
+                            width={220}
+                            onDebouncedChange={setDebouncedSearch}
+                          />
                         ))}
                       {isTrashView && (
                         <Button
@@ -1197,32 +1232,20 @@ export function DriveWorkspaceShell() {
                           gap={2}
                           width="100%"
                         >
-                          <VStack ref={searchHostRef} data-vexel-mobile-search-input="" gap={0}>
-                            <TextInput
-                              type="search"
-                              size="md"
-                              label="Search files"
-                              isLabelHidden
-                              placeholder="Search files…"
-                              startIcon={SearchIcon}
-                              hasClear
-                              value={searchInput}
-                              onChange={setSearchInput}
-                              onKeyDown={(e) => {
-                                if (e.key === "Escape") {
-                                  setIsMobileSearchOpen(false);
-                                }
-                              }}
-                              width="100%"
-                            />
-                          </VStack>
+                          <DriveSearchInput
+                            ref={searchInputRef}
+                            width="100%"
+                            dataAttrMobile
+                            onDebouncedChange={setDebouncedSearch}
+                            onEscape={() => setIsMobileSearchOpen(false)}
+                          />
                           <IconButton
                             variant="ghost"
                             size="md"
                             label="Close search"
                             icon={<Icon icon={CloseIcon} size="sm" />}
                             onClick={() => {
-                              setSearchInput("");
+                              searchInputRef.current?.clear();
                               setDebouncedSearch("");
                               setIsMobileSearchOpen(false);
                             }}
@@ -1347,36 +1370,36 @@ export function DriveWorkspaceShell() {
             }
           />
         </VStack>
-        {isCompactViewport && (
-          <Drawer
-            isOpen={isMobileNavOpen}
-            onOpenChange={setIsMobileNavOpen}
-            side="start"
-            width={272}
-            padding={0}
-            label="Workspace navigation"
-          >
-            <VStack data-vexel-mobile-drawer="" height="100%" width="100%" gap={0}>
-              {sidebarElement}
-            </VStack>
-          </Drawer>
+        {isCompactViewport && hasMountedMobileNav && (
+          <Suspense fallback={null}>
+            <LazyDriveMobileNavDrawer
+              {...sidebarSharedProps}
+              isOpen={isMobileNavOpen}
+              onOpenChange={setIsMobileNavOpen}
+            />
+          </Suspense>
         )}
         {isNodeView && hasMountedDetails && (
           <Suspense fallback={null}>
             <LazyDriveDetailsOverlay isOpen={isDetailsOpen} {...detailsPaneSharedProps} />
           </Suspense>
         )}
-        <DragOverlay dropAnimation={null}>
-          {activeDragNodes.length > 0 ? <DriveDragOverlayPill nodes={activeDragNodes} /> : null}
-        </DragOverlay>
-        <DriveDropOverlay isVisible={isDragOver} />
+        {!isCoarsePointer && isDragOver && <DriveDropOverlay isVisible={isDragOver} />}
 
-        <CreateFolderDialog
-          isOpen={isCreateFolderOpen}
-          onOpenChange={setIsCreateFolderOpen}
-          parentId={currentFolderId}
-        />
-        <RenameNodeDialog node={renamingNode} onClose={() => setRenamingNode(null)} />
+        {hasMountedCreateFolder && (
+          <Suspense fallback={null}>
+            <LazyCreateFolderDialog
+              isOpen={isCreateFolderOpen}
+              onOpenChange={setIsCreateFolderOpen}
+              parentId={currentFolderId}
+            />
+          </Suspense>
+        )}
+        {hasMountedRename && (
+          <Suspense fallback={null}>
+            <LazyRenameNodeDialog node={renamingNode} onClose={() => setRenamingNode(null)} />
+          </Suspense>
+        )}
         {hasMountedShare && (
           <Suspense fallback={null}>
             <LazyShareDialog node={sharingNode} onClose={() => setSharingNodeId(null)} />
@@ -1416,50 +1439,54 @@ export function DriveWorkspaceShell() {
             />
           </Suspense>
         )}
-        <ConfirmDeleteDialog
-          isOpen={trashingNodes.length > 0}
-          title={
-            trashingNodes.length === 1
-              ? "Move to Trash?"
-              : `Move ${trashingNodes.length} items to Trash?`
-          }
-          description={
-            trashingNodes.length === 1
-              ? `"${trashingNodes[0]?.name}" will be moved to Trash. You can restore it anytime from Trash.`
-              : `${trashingNodes.length} selected items will be moved to Trash. You can restore them anytime from Trash.`
-          }
-          confirmLabel="Move to Trash"
-          confirmVariant="primary"
-          isPending={false}
-          onCancel={() => setTrashingNodes([])}
-          onConfirm={handleConfirmMoveToTrash}
-        />
-        <ConfirmDeleteDialog
-          isOpen={deletingNodes.length > 0}
-          title={
-            deletingNodes.length === 1
-              ? "Delete permanently?"
-              : `Delete ${deletingNodes.length} items permanently?`
-          }
-          description={
-            deletingNodes.length === 1
-              ? `"${deletingNodes[0]?.name}" will be permanently deleted and cannot be recovered.`
-              : `${deletingNodes.length} selected items will be permanently deleted and cannot be recovered.`
-          }
-          confirmLabel="Delete permanently"
-          isPending={false}
-          onCancel={() => setDeletingNodes([])}
-          onConfirm={handleConfirmPermanentDelete}
-        />
-        <ConfirmDeleteDialog
-          isOpen={isEmptyTrashConfirmOpen}
-          title="Empty Trash?"
-          description="All items in Trash will be permanently deleted and cannot be recovered."
-          confirmLabel="Empty trash"
-          isPending={false}
-          onCancel={() => setIsEmptyTrashConfirmOpen(false)}
-          onConfirm={handleConfirmEmptyTrash}
-        />
+        {hasMountedConfirmDialog && (
+          <Suspense fallback={null}>
+            <LazyConfirmDeleteDialog
+              isOpen={trashingNodes.length > 0}
+              title={
+                trashingNodes.length === 1
+                  ? "Move to Trash?"
+                  : `Move ${trashingNodes.length} items to Trash?`
+              }
+              description={
+                trashingNodes.length === 1
+                  ? `"${trashingNodes[0]?.name}" will be moved to Trash. You can restore it anytime from Trash.`
+                  : `${trashingNodes.length} selected items will be moved to Trash. You can restore them anytime from Trash.`
+              }
+              confirmLabel="Move to Trash"
+              confirmVariant="primary"
+              isPending={false}
+              onCancel={() => setTrashingNodes([])}
+              onConfirm={handleConfirmMoveToTrash}
+            />
+            <LazyConfirmDeleteDialog
+              isOpen={deletingNodes.length > 0}
+              title={
+                deletingNodes.length === 1
+                  ? "Delete permanently?"
+                  : `Delete ${deletingNodes.length} items permanently?`
+              }
+              description={
+                deletingNodes.length === 1
+                  ? `"${deletingNodes[0]?.name}" will be permanently deleted and cannot be recovered.`
+                  : `${deletingNodes.length} selected items will be permanently deleted and cannot be recovered.`
+              }
+              confirmLabel="Delete permanently"
+              isPending={false}
+              onCancel={() => setDeletingNodes([])}
+              onConfirm={handleConfirmPermanentDelete}
+            />
+            <LazyConfirmDeleteDialog
+              isOpen={isEmptyTrashConfirmOpen}
+              title="Empty Trash?"
+              description="All items in Trash will be permanently deleted and cannot be recovered."
+              confirmLabel="Empty trash"
+              isPending={false}
+              onCancel={() => setIsEmptyTrashConfirmOpen(false)}
+              onConfirm={handleConfirmEmptyTrash}
+            />
+          </Suspense>
+        )}
         {hasUploadTasks && (
           <Suspense fallback={null}>
             <LazyUploadQueueCard />
@@ -1485,6 +1512,6 @@ export function DriveWorkspaceShell() {
           tabIndex={-1}
         />
       </AppShell>
-    </DndContext>
+    </DriveDndProvider>
   );
 }

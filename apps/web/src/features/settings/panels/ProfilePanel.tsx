@@ -5,7 +5,7 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Token } from "@astryxdesign/core/Token";
-import { type PublicUser, formatBytes } from "@vexel/shared";
+import { type PublicUser, formatBytes } from "@vexel/shared/core";
 import { useEffect, useState } from "react";
 import { MailIcon, ShieldIcon, StorageIcon, UserIcon } from "../../../lib/icons";
 import { useUpdateProfile } from "../../../lib/queries/auth.queries";

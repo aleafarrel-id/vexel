@@ -1,11 +1,6 @@
 import { VStack } from "@astryxdesign/core/Stack";
-import type { NodeDto } from "@vexel/shared";
-import { useEffect, useRef, useState } from "react";
-import {
-  canExtractVideoThumbnail,
-  getCachedVideoThumbnailUrl,
-  requestVideoThumbnail,
-} from "../features/preview/media/video-thumbnail";
+import { type NodeDto, isVideoThumbnailable } from "@vexel/shared/core";
+import { memo, useEffect, useRef, useState } from "react";
 import { useNodeMediaSource } from "../lib/media-source";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { FolderGlyph } from "./FolderGlyph";
@@ -22,20 +17,75 @@ export interface NodePreviewProps {
   readonly size: "sm" | "lg";
 }
 
+interface NetworkInformationLike {
+  readonly saveData?: boolean | undefined;
+}
+
+function isDataSaverEnabled(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const connection = (navigator as Navigator & { readonly connection?: NetworkInformationLike })
+    .connection;
+  return Boolean(connection?.saveData);
+}
+
+// Single shared IntersectionObserver for all un-thumbnailed video nodes across List & Tiles views
+// instead of allocating one observer per row/tile on mobile.
+const videoVisibilityCallbacks = new Map<Element, () => void>();
+let sharedVideoObserver: IntersectionObserver | null = null;
+
+function getSharedVideoObserver(): IntersectionObserver | null {
+  if (typeof IntersectionObserver === "undefined") return null;
+  if (!sharedVideoObserver) {
+    sharedVideoObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const callback = videoVisibilityCallbacks.get(entry.target);
+          if (callback) {
+            videoVisibilityCallbacks.delete(entry.target);
+            sharedVideoObserver?.unobserve(entry.target);
+            callback();
+          }
+        }
+      },
+      { rootMargin: "160px 0px", threshold: 0.01 },
+    );
+  }
+  return sharedVideoObserver;
+}
+
+function observeVideoVisibility(el: Element, onVisible: () => void): () => void {
+  const observer = getSharedVideoObserver();
+  if (!observer) {
+    onVisible();
+    return () => undefined;
+  }
+  videoVisibilityCallbacks.set(el, onVisible);
+  observer.observe(el);
+  return () => {
+    videoVisibilityCallbacks.delete(el);
+    observer.unobserve(el);
+  };
+}
+
 /**
  * Renders a folder icon, a live WebP thumbnail when ready, a lazy browser-extracted
  * video poster (which auto-persists to the server as a 400x400 WebP), or a rounded
  * format-specific file icon fallback across both List and Tiles views.
  */
-export function NodePreview({ node, size }: NodePreviewProps) {
+export const NodePreview = memo(function NodePreview({ node, size }: NodePreviewProps) {
   const mediaSource = useNodeMediaSource();
   const thumbKey = `${node.id}:${node.thumbnailStatus}`;
   const [failedThumbKey, setFailedThumbKey] = useState<string | null>(null);
-  const [videoPosterUrl, setVideoPosterUrl] = useState<string | null>(() =>
-    mediaSource.allowVideoThumbnailUpload ? getCachedVideoThumbnailUrl(node.id) : null,
-  );
-  const [isVisible, setIsVisible] = useState(false);
+  const [videoPoster, setVideoPoster] = useState<{
+    readonly nodeId: string;
+    readonly url: string;
+  } | null>(null);
+  const [visibleNodeId, setVisibleNodeId] = useState<string | null>(null);
   const hostRef = useRef<HTMLElement | null>(null);
+
+  const videoPosterUrl = videoPoster?.nodeId === node.id ? videoPoster.url : null;
+  const isVisible = visibleNodeId === node.id;
 
   const needsVideoPoster =
     mediaSource.allowVideoThumbnailUpload &&
@@ -43,44 +93,29 @@ export function NodePreview({ node, size }: NodePreviewProps) {
     node.deletedAt === null &&
     node.thumbnailStatus === "NONE" &&
     videoPosterUrl === null &&
-    canExtractVideoThumbnail(node.name, node.mimeType);
+    !isDataSaverEnabled() &&
+    isVideoThumbnailable(node.name, node.mimeType);
 
   useEffect(() => {
-    setVideoPosterUrl(
-      mediaSource.allowVideoThumbnailUpload ? getCachedVideoThumbnailUrl(node.id) : null,
-    );
-  }, [mediaSource.allowVideoThumbnailUpload, node.id]);
-
-  useEffect(() => {
-    if (!needsVideoPoster) return;
+    if (!needsVideoPoster || isVisible) return;
     const el = hostRef.current;
     if (!el) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            setIsVisible(true);
-            observer.disconnect();
-            break;
-          }
-        }
-      },
-      { rootMargin: "160px 0px", threshold: 0.01 },
-    );
-
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [needsVideoPoster]);
+    return observeVideoVisibility(el, () => {
+      setVisibleNodeId(node.id);
+    });
+  }, [isVisible, needsVideoPoster, node.id]);
 
   useEffect(() => {
     if (!needsVideoPoster || !isVisible) return;
     let cancelled = false;
-    void requestVideoThumbnail(node.id).then((url) => {
-      if (!cancelled && url) {
-        setVideoPosterUrl(url);
-      }
-    });
+    void import("../features/preview/media/video-thumbnail")
+      .then((mod) => mod.requestVideoThumbnail(node.id))
+      .then((url) => {
+        if (!cancelled && url) {
+          setVideoPoster({ nodeId: node.id, url });
+        }
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -125,7 +160,7 @@ export function NodePreview({ node, size }: NodePreviewProps) {
         loading="lazy"
         decoding="async"
         draggable={false}
-        onError={() => setVideoPosterUrl(null)}
+        onError={() => setVideoPoster(null)}
       />
     );
   }
@@ -143,4 +178,4 @@ export function NodePreview({ node, size }: NodePreviewProps) {
       <FileTypeIcon fileName={node.name} mimeType={node.mimeType} size="sm" />
     </VStack>
   );
-}
+});

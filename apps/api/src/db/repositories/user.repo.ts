@@ -1,9 +1,23 @@
 import type { UserRole } from "@vexel/shared";
 import { and, count, desc, eq, gt, lt, ne, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import { invitesPg, sessionsPg, systemSettingsPg, usersPg } from "../schema/pg";
+import {
+  invitesPg,
+  nodesPg,
+  sessionsPg,
+  systemSettingsPg,
+  uploadSessionsPg,
+  usersPg,
+} from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
-import { invitesSqlite, sessionsSqlite, systemSettingsSqlite, usersSqlite } from "../schema/sqlite";
+import {
+  invitesSqlite,
+  nodesSqlite,
+  sessionsSqlite,
+  systemSettingsSqlite,
+  uploadSessionsSqlite,
+  usersSqlite,
+} from "../schema/sqlite";
 import type { NewSessionInput, NewUserInput, SessionRow, UserRow } from "../schema/types";
 import { escapeLikePattern } from "./node.repo";
 import { mapPgSessionRow, mapPgUserRow, toPgDate } from "./pg-mappers";
@@ -32,6 +46,22 @@ export interface UpdateUserAdminParams {
   readonly isActive?: boolean | undefined;
   readonly now?: number | undefined;
 }
+
+export interface ActiveUploadRef {
+  readonly id: string;
+  readonly storageKey: string;
+  readonly providerUploadId: string | null;
+}
+
+export type DeleteUserAccountOutcome =
+  | {
+      readonly ok: true;
+      readonly deletedUser: UserRow;
+      readonly storageKeys: readonly string[];
+      readonly thumbnailKeys: readonly string[];
+      readonly activeUploads: readonly ActiveUploadRef[];
+    }
+  | { readonly ok: false; readonly reason: "NOT_FOUND" | "LAST_ACTIVE_ADMIN" };
 
 export interface UserRepository {
   countUsers(): Promise<number>;
@@ -63,6 +93,7 @@ export interface UserRepository {
   }): Promise<boolean>;
   tryIncrementStorageUsed(userId: string, deltaBytes: number): Promise<boolean>;
   decrementStorageUsed(userId: string, deltaBytes: number): Promise<void>;
+  deleteUserAccount(userId: string): Promise<DeleteUserAccountOutcome>;
 }
 
 export function createSqliteUserRepository(db: BunSQLiteDatabase): UserRepository {
@@ -383,6 +414,72 @@ export function createSqliteUserRepository(db: BunSQLiteDatabase): UserRepositor
         })
         .where(eq(usersSqlite.id, userId));
     },
+
+    async deleteUserAccount(userId) {
+      return db.transaction((tx): DeleteUserAccountOutcome => {
+        const [target] = tx
+          .select()
+          .from(usersSqlite)
+          .where(eq(usersSqlite.id, userId))
+          .limit(1)
+          .all();
+        if (!target) {
+          return { ok: false, reason: "NOT_FOUND" };
+        }
+
+        if (target.role === "ADMIN" && target.isActive) {
+          const [adminRow] = tx
+            .select({ total: count() })
+            .from(usersSqlite)
+            .where(and(eq(usersSqlite.role, "ADMIN"), eq(usersSqlite.isActive, true)))
+            .all();
+          if ((adminRow?.total ?? 0) <= 1) {
+            return { ok: false, reason: "LAST_ACTIVE_ADMIN" };
+          }
+        }
+
+        const ownedNodes = tx
+          .select({
+            storageKey: nodesSqlite.storageKey,
+            thumbnailKey: nodesSqlite.thumbnailKey,
+          })
+          .from(nodesSqlite)
+          .where(eq(nodesSqlite.ownerId, userId))
+          .all();
+
+        const storageKeys: string[] = [];
+        const thumbnailKeys: string[] = [];
+        for (const node of ownedNodes) {
+          if (node.storageKey) storageKeys.push(node.storageKey);
+          if (node.thumbnailKey) thumbnailKeys.push(node.thumbnailKey);
+        }
+
+        const activeUploads = tx
+          .select({
+            id: uploadSessionsSqlite.id,
+            storageKey: uploadSessionsSqlite.storageKey,
+            providerUploadId: uploadSessionsSqlite.providerUploadId,
+          })
+          .from(uploadSessionsSqlite)
+          .where(
+            and(
+              eq(uploadSessionsSqlite.ownerId, userId),
+              eq(uploadSessionsSqlite.status, "ACTIVE"),
+            ),
+          )
+          .all();
+
+        tx.delete(usersSqlite).where(eq(usersSqlite.id, userId)).run();
+
+        return {
+          ok: true,
+          deletedUser: target,
+          storageKeys,
+          thumbnailKeys,
+          activeUploads,
+        };
+      });
+    },
   };
 }
 
@@ -691,6 +788,59 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
           updatedAt: nowDate,
         })
         .where(eq(usersPg.id, userId));
+    },
+
+    async deleteUserAccount(userId) {
+      return db.transaction(async (tx): Promise<DeleteUserAccountOutcome> => {
+        const [target] = await tx.select().from(usersPg).where(eq(usersPg.id, userId)).limit(1);
+        if (!target) {
+          return { ok: false, reason: "NOT_FOUND" };
+        }
+
+        if (target.role === "ADMIN" && target.isActive) {
+          const [adminRow] = await tx
+            .select({ total: count() })
+            .from(usersPg)
+            .where(and(eq(usersPg.role, "ADMIN"), eq(usersPg.isActive, true)));
+          if (Number(adminRow?.total ?? 0) <= 1) {
+            return { ok: false, reason: "LAST_ACTIVE_ADMIN" };
+          }
+        }
+
+        const ownedNodes = await tx
+          .select({
+            storageKey: nodesPg.storageKey,
+            thumbnailKey: nodesPg.thumbnailKey,
+          })
+          .from(nodesPg)
+          .where(eq(nodesPg.ownerId, userId));
+
+        const storageKeys: string[] = [];
+        const thumbnailKeys: string[] = [];
+        for (const node of ownedNodes) {
+          if (node.storageKey) storageKeys.push(node.storageKey);
+          if (node.thumbnailKey) thumbnailKeys.push(node.thumbnailKey);
+        }
+
+        const activeUploads = await tx
+          .select({
+            id: uploadSessionsPg.id,
+            storageKey: uploadSessionsPg.storageKey,
+            providerUploadId: uploadSessionsPg.providerUploadId,
+          })
+          .from(uploadSessionsPg)
+          .where(and(eq(uploadSessionsPg.ownerId, userId), eq(uploadSessionsPg.status, "ACTIVE")));
+
+        await tx.delete(usersPg).where(eq(usersPg.id, userId));
+
+        return {
+          ok: true,
+          deletedUser: mapPgUserRow(target),
+          storageKeys,
+          thumbnailKeys,
+          activeUploads,
+        };
+      });
     },
   };
 }

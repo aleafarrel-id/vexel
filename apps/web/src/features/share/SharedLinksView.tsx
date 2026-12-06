@@ -22,7 +22,7 @@ import {
 } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import type { ShareDto, SortDirection } from "@vexel/shared";
+import type { ShareDto, SortDirection } from "@vexel/shared/core";
 import {
   type MouseEvent,
   type PointerEvent as ReactPointerEvent,

@@ -6,18 +6,21 @@ import type {
   AdminUserDto,
   CreateInviteRequest,
   CreateInviteResponseDto,
+  DeleteAdminUserRequest,
   ListAdminUsersQuery,
   ResetLinkResponseDto,
   UpdateAdminSettingsRequest,
   UpdateAdminUserRequest,
 } from "@vexel/shared";
+import type { Logger } from "pino";
 import type { AppEnv } from "../config/env";
 import type { DatabaseContext } from "../db";
 import type { DailyUploadActivityRow } from "../db/repositories/node.repo";
 import type { InviteRow, SystemSettingsMap, UserRow } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
 import type { StorageAdapter } from "../storage/adapter";
-import { generateOpaqueToken } from "./auth.service";
+import type { ThumbnailCache } from "../storage/thumbnail-cache";
+import { cleanupDeletedUserStorage, generateOpaqueToken } from "./auth.service";
 import type { ThumbnailService } from "./thumbnail.service";
 
 const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000; // 1 hour per spec
@@ -104,6 +107,8 @@ export interface AdminServiceDeps {
   readonly db: DatabaseContext;
   readonly storage: StorageAdapter;
   readonly thumbnailService: ThumbnailService;
+  readonly thumbnailCache?: ThumbnailCache | undefined;
+  readonly logger?: Logger | undefined;
 }
 
 export class AdminService {
@@ -111,12 +116,16 @@ export class AdminService {
   private readonly db: DatabaseContext;
   private readonly storage: StorageAdapter;
   private readonly thumbnailService: ThumbnailService;
+  private readonly thumbnailCache?: ThumbnailCache | undefined;
+  private readonly logger?: Logger | undefined;
 
   constructor(deps: AdminServiceDeps) {
     this.env = deps.env;
     this.db = deps.db;
     this.storage = deps.storage;
     this.thumbnailService = deps.thumbnailService;
+    this.thumbnailCache = deps.thumbnailCache;
+    this.logger = deps.logger;
   }
 
   private getPublicBaseUrl(): string {
@@ -212,6 +221,55 @@ export class AdminService {
     }
 
     return toAdminUserDto(updated);
+  }
+
+  public async deleteUser(params: {
+    actorUserId: string;
+    targetUserId: string;
+    input: DeleteAdminUserRequest;
+  }): Promise<void> {
+    if (params.actorUserId === params.targetUserId) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        "Use account deletion in Login & security to delete your own account.",
+      );
+    }
+
+    const target = await this.db.repos.users.findById(params.targetUserId);
+    if (!target) {
+      throw new AppError("NOT_FOUND", 404, "User account not found.");
+    }
+
+    if (params.input.confirmEmail !== target.email.toLowerCase()) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        "Confirmation email does not match the selected user account.",
+      );
+    }
+
+    const outcome = await this.db.repos.users.deleteUserAccount(params.targetUserId);
+    if (!outcome.ok) {
+      if (outcome.reason === "LAST_ACTIVE_ADMIN") {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          "Cannot delete the last active administrator account.",
+        );
+      }
+      throw new AppError("NOT_FOUND", 404, "User account not found.");
+    }
+
+    await cleanupDeletedUserStorage({
+      storage: this.storage,
+      thumbnailCache: this.thumbnailCache,
+      logger: this.logger,
+      userId: params.targetUserId,
+      storageKeys: outcome.storageKeys,
+      thumbnailKeys: outcome.thumbnailKeys,
+      activeUploads: outcome.activeUploads,
+    });
   }
 
   public async createPasswordResetLink(params: {

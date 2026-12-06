@@ -1,4 +1,4 @@
-import type { NodeSortField, SortDirection } from "@vexel/shared";
+import type { NodeSortField, SortDirection } from "@vexel/shared/core";
 import { create } from "zustand";
 
 export type DriveViewMode = "list" | "tiles";

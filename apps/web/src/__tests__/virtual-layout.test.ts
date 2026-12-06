@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import type { NodeDto } from "@vexel/shared";
+import type { NodeDto } from "@vexel/shared/core";
 import {
   LIST_PHONE_VIRTUALIZE_THRESHOLD,
   LIST_VIRTUALIZE_THRESHOLD,

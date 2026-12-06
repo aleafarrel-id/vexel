@@ -1,18 +1,26 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
   ChangePasswordRequest,
+  DeleteAccountRequest,
   LoginRequest,
   PublicUser,
   RegisterRequest,
   ResetPasswordRequest,
   SetupRequest,
   UpdateProfileRequest,
-} from "@vexel/shared";
-import { resetAllUploadTasks } from "../../features/drive/uploads/upload-engine";
-import { clearVideoThumbnailCache } from "../../features/preview/media/video-thumbnail";
+} from "@vexel/shared/core";
 import { useAuthStore } from "../../stores/auth.store";
 import { apiClient, parseApiError } from "../api-client";
 import { systemKeys } from "./system.queries";
+
+function cleanupSessionCaches(): void {
+  void import("../../features/drive/uploads/upload-engine")
+    .then((mod) => mod.resetAllUploadTasks())
+    .catch(() => undefined);
+  void import("../../features/preview/media/video-thumbnail")
+    .then((mod) => mod.clearVideoThumbnailCache())
+    .catch(() => undefined);
+}
 
 export const authKeys = {
   all: ["auth"] as const,
@@ -83,8 +91,7 @@ export function useLogout() {
       }
     },
     onSettled: () => {
-      resetAllUploadTasks();
-      clearVideoThumbnailCache();
+      cleanupSessionCaches();
       setUser(null);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), null);
       queryClient.removeQueries({
@@ -211,6 +218,29 @@ export function useChangePassword() {
       if (!res.ok) {
         throw await parseApiError(res, "Unable to update your password.");
       }
+    },
+  });
+}
+
+export function useDeleteOwnAccount() {
+  const queryClient = useQueryClient();
+  const setUser = useAuthStore((s) => s.setUser);
+
+  return useMutation({
+    mutationFn: async (payload: DeleteAccountRequest): Promise<void> => {
+      const res = await apiClient.api.auth.me.$delete({ json: payload });
+      if (!res.ok) {
+        throw await parseApiError(res, "Unable to delete your account.");
+      }
+    },
+    onSuccess: () => {
+      cleanupSessionCaches();
+      setUser(null);
+      queryClient.setQueryData<PublicUser | null>(authKeys.me(), null);
+      queryClient.removeQueries({
+        predicate: (query) =>
+          query.queryKey[0] !== systemKeys.all[0] || query.queryKey[1] !== "status",
+      });
     },
   });
 }

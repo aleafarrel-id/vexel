@@ -63,8 +63,9 @@ All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404
 | `POST /api/auth/logout` | `requireAuth` | - | Deletes active `sessions` row and clears `vexel_session` cookie. |
 | `GET /api/auth/me` | `requireAuth` | - | Returns `{ user: { id, email, name, role, storageQuota, storageUsed, createdAt } }`. |
 | `PATCH /api/auth/profile` | `requireAuth` | - | Updates authenticated user's display `{ name }` (`{ user }`). |
-| `POST /api/auth/change-password` | `requireAuth` | - | Verifies `{ currentPassword }`, hashes `{ newPassword }`, and revokes all other active device sessions while preserving the caller's session. |
+| `POST /api/auth/change-password` | `requireAuth` | 5 / 5m / IP+User | Verifies `{ currentPassword }`, hashes `{ newPassword }`, and revokes all other active device sessions while preserving the caller's session. |
 | `POST /api/auth/reset-password` | Public | 5 / 5m / IP | Consumes one-time admin-issued `PASSWORD_RESET` token, updates `password_hash`, and revokes all prior sessions for that user. |
+| `DELETE /api/auth/me` | `requireAuth` | 5 / 15m / IP+User | Permanently deletes the caller's own account after verifying `{ currentPassword, confirmEmail }`, enforcing atomic last-active-admin anti-lockout, cascading DB records, aborting active uploads, purging storage blobs/thumbnails, and clearing `vexel_session`. |
 
 ---
 
@@ -133,6 +134,7 @@ Accessible via either `requireAuth` (`vexel_session` cookie) OR `requireShareAcc
 - `GET /api/admin/overview` - Instance metrics (`totalUsers`, `activeUsers`, `totalFiles`, `totalFolders`, `totalStorageUsed`, `storagePlanBytes`, `dbDriver`, `storageDriver`, `thumbnailQueueDepth`, plus a continuous 30-day UTC `activity: [{ date, filesAdded, bytesAdded }]` upload/write time-series).
 - `GET /api/admin/users` - Paginated & searchable user list (`?q=&limit=&offset=`, returning `{ users, total }`, never exposing `passwordHash`).
 - `PATCH /api/admin/users/:id` - Manage user `role`, `storageQuota` (`-1` = unlimited), and `isActive`. Blocks self-demotion/self-suspension and last-active-admin lockout (`400 VALIDATION_ERROR`); suspending a user atomically revokes all active sessions.
+- `DELETE /api/admin/users/:id` - Permanently deletes another user account after verifying `{ confirmEmail }` matches the target user's email, enforcing atomic last-active-admin anti-lockout, cascading DB records, aborting active uploads, and purging storage blobs/thumbnails. Self-deletion via this endpoint is rejected (`400 VALIDATION_ERROR`; use `DELETE /api/auth/me` with password verification).
 - `POST /api/admin/users/:id/reset-link` - Generates one-time password reset URL (`<baseUrl>/reset-password?token=...`, valid 1 hour, SHA-256 hashed in `invites`).
 - `GET /api/admin/settings` & `PATCH /api/admin/settings` - Read/configure `instanceName`, `registrationMode`, `defaultQuotaBytes`, `maxFileSizeBytes`, and `storagePlanBytes` (`-1` = Auto full host disk on local / Unlimited on S3; when `> 0`, overrides the sidebar/overview capacity bar and is enforced with `413 QUOTA_EXCEEDED` on uploads & copies), along with read-only `storageDriver` (`"local" | "s3"`). (`setupCompleted` is immutable via this route).
 - `GET /api/admin/invites`, `POST /api/admin/invites`, `DELETE /api/admin/invites/:id` - List active registration invites (never returning `tokenHash`), mint CSPRNG invite URLs (`<baseUrl>/register?invite=...`), and revoke invites.

@@ -1,5 +1,5 @@
 import { type DragEvent, useCallback, useEffect, useRef, useState } from "react";
-import { enqueueStructuredUpload, extractDroppedItems } from "./upload-engine";
+import { extractDroppedItems } from "./dropped-items";
 
 function hasFilesPayload(dataTransfer: DataTransfer | null): boolean {
   if (!dataTransfer) return false;
@@ -90,8 +90,9 @@ export function useDriveDropzone(params: {
       setIsDragOver(false);
 
       void extractDroppedItems(event.dataTransfer)
-        .then((items) => {
+        .then(async (items) => {
           if (items.length === 0) return;
+          const { enqueueStructuredUpload } = await import("./upload-engine");
           return enqueueStructuredUpload(items, targetFolderId);
         })
         .catch((err) => {

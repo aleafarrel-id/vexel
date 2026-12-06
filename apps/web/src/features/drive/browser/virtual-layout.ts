@@ -1,4 +1,4 @@
-import type { NodeDto } from "@vexel/shared";
+import type { NodeDto } from "@vexel/shared/core";
 
 export const TILE_MIN_WIDTH_PX = 184; // 11.5rem at 16px root
 export const TILE_GAP_PX = 12; // var(--spacing-3)

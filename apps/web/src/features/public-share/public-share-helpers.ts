@@ -1,4 +1,4 @@
-import type { NodeDto, NodeSortField, SortDirection } from "@vexel/shared";
+import type { NodeDto, NodeSortField, SortDirection } from "@vexel/shared/core";
 import { ApiClientError } from "../../lib/api-client";
 
 export type PublicShareErrorKind = "not-found" | "expired" | "download-limit" | "error";

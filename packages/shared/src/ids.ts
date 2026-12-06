@@ -1,7 +1,7 @@
 import { z } from "zod";
+import { UUID_V7_REGEX } from "./constants";
 
-export const UUID_V7_REGEX =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export { UUID_V7_REGEX };
 
 export const UserIdSchema = z.string().regex(UUID_V7_REGEX, "Invalid UserId").brand<"UserId">();
 export type UserId = z.infer<typeof UserIdSchema>;

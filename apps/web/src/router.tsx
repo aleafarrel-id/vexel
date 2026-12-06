@@ -1,4 +1,5 @@
 import {
+  type ErrorComponentProps,
   Outlet,
   createRootRoute,
   createRoute,
@@ -6,15 +7,36 @@ import {
   lazyRouteComponent,
   redirect,
 } from "@tanstack/react-router";
-import { UUID_V7_REGEX } from "@vexel/shared";
-import {
-  RouteErrorFallback,
-  RouteNotFoundPage,
-  RoutePendingFallback,
-} from "./components/RouteFeedback";
+import { UUID_V7_REGEX } from "@vexel/shared/core";
+import { Suspense, lazy } from "react";
+import { RoutePendingFallback } from "./components/RoutePendingFallback";
+import { loadDriveDndRuntimeIfDesktop } from "./features/drive/browser/drive-dnd-loader";
 import { meQueryOptions } from "./lib/queries/auth.queries";
 import { systemStatusOptions } from "./lib/queries/system.queries";
 import { queryClient } from "./lib/query-client";
+
+const LazyRouteNotFoundPage = lazy(() =>
+  import("./components/RouteFeedback").then((mod) => ({ default: mod.RouteNotFoundPage })),
+);
+const LazyRouteErrorFallback = lazy(() =>
+  import("./components/RouteFeedback").then((mod) => ({ default: mod.RouteErrorFallback })),
+);
+
+function RouteNotFoundBoundary() {
+  return (
+    <Suspense fallback={<RoutePendingFallback />}>
+      <LazyRouteNotFoundPage />
+    </Suspense>
+  );
+}
+
+function RouteErrorBoundary(props: ErrorComponentProps) {
+  return (
+    <Suspense fallback={<RoutePendingFallback />}>
+      <LazyRouteErrorFallback {...props} />
+    </Suspense>
+  );
+}
 
 const rootRoute = createRootRoute({
   component: Outlet,
@@ -136,10 +158,16 @@ const driveRoute = createRoute({
       throw redirect({ to: "/login", replace: true });
     }
   },
-  component: lazyRouteComponent(
-    () => import("./features/drive/DriveWorkspaceShell"),
-    "DriveWorkspaceShell",
-  ),
+  component: lazyRouteComponent(async () => {
+    const isDesktopViewport =
+      typeof window !== "undefined" && !window.matchMedia("(max-width: 1023px)").matches;
+    const [mod] = await Promise.all([
+      import("./features/drive/DriveWorkspaceShell"),
+      isDesktopViewport ? import("./features/drive/layout/DriveSidebar") : Promise.resolve(),
+      loadDriveDndRuntimeIfDesktop(),
+    ]);
+    return mod;
+  }, "DriveWorkspaceShell"),
 });
 
 export interface PublicShareRouteSearch {
@@ -181,8 +209,8 @@ export const router = createRouter({
   defaultPreload: "intent",
   defaultPreloadStaleTime: 0,
   defaultPendingComponent: RoutePendingFallback,
-  defaultNotFoundComponent: RouteNotFoundPage,
-  defaultErrorComponent: RouteErrorFallback,
+  defaultNotFoundComponent: RouteNotFoundBoundary,
+  defaultErrorComponent: RouteErrorBoundary,
 });
 
 declare module "@tanstack/react-router" {

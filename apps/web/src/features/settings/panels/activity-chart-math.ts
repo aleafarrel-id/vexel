@@ -1,4 +1,4 @@
-import type { AdminActivityPointDto } from "@vexel/shared";
+import type { AdminActivityPointDto } from "@vexel/shared/core";
 
 export type ActivityWindowDays = 7 | 14 | 30;
 export type ActivityMetric = "bytes" | "files";

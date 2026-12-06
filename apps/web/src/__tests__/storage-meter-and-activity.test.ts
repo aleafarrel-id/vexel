@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { AdminActivityPointDto } from "@vexel/shared";
+import type { AdminActivityPointDto } from "@vexel/shared/core";
 import { resolveStorageMeter } from "../features/drive/layout/storage-meter";
 import {
   buildChartGeometry,

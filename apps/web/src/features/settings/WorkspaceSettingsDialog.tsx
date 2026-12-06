@@ -10,7 +10,7 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import type { PublicUser } from "@vexel/shared";
+import type { PublicUser } from "@vexel/shared/core";
 import { Fragment, Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from "react";
 import { CloseIcon, SearchIcon } from "../../lib/icons";
 import "../../styles/features/settings-dialog.css";
@@ -76,6 +76,7 @@ function SettingsPanelBody({
   storageMeter,
   isLoggingOut,
   onSignOut,
+  onCloseSettings,
   onSelectPanel,
 }: {
   readonly panelId: SettingsPanelId;
@@ -83,6 +84,7 @@ function SettingsPanelBody({
   readonly storageMeter: StorageMeterState;
   readonly isLoggingOut: boolean;
   readonly onSignOut: () => void;
+  readonly onCloseSettings: () => void;
   readonly onSelectPanel: (panelId: SettingsPanelId) => void;
 }) {
   const renderPanel = () => {
@@ -90,7 +92,14 @@ function SettingsPanelBody({
       case "profile":
         return <LazyProfilePanel user={user} storageMeter={storageMeter} />;
       case "security":
-        return <LazySecurityPanel isLoggingOut={isLoggingOut} onSignOut={onSignOut} />;
+        return (
+          <LazySecurityPanel
+            user={user}
+            isLoggingOut={isLoggingOut}
+            onSignOut={onSignOut}
+            onAccountDeleted={onCloseSettings}
+          />
+        );
       case "appearance":
         return <LazyAppearancePanel />;
       case "shortcuts":
@@ -304,6 +313,7 @@ export function WorkspaceSettingsDialog({
                 storageMeter={storageMeter}
                 isLoggingOut={isLoggingOut}
                 onSignOut={onSignOut}
+                onCloseSettings={handleClose}
                 onSelectPanel={handleSelectPanel}
               />
             </>
@@ -439,6 +449,7 @@ export function WorkspaceSettingsDialog({
                 storageMeter={storageMeter}
                 isLoggingOut={isLoggingOut}
                 onSignOut={onSignOut}
+                onCloseSettings={handleClose}
                 onSelectPanel={handleSelectPanel}
               />
             </VStack>

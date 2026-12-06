@@ -1,4 +1,4 @@
-import type { NodeDto } from "@vexel/shared";
+import type { NodeDto } from "@vexel/shared/core";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { hasOpenOverlay, isEditableShortcutTarget } from "./use-drive-keyboard-shortcuts";
 

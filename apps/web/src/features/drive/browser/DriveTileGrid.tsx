@@ -5,13 +5,11 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { type NodeDto, formatBytes } from "@vexel/shared";
+import { type NodeDto, formatBytes } from "@vexel/shared/core";
 import {
   type CSSProperties,
   type MouseEvent,
-  type ReactNode,
   type RefObject,
   memo,
   useCallback,
@@ -24,7 +22,7 @@ import { MiddleTruncateName } from "../../../components/MiddleTruncateName";
 import { NodePreview } from "../../../components/NodePreview";
 import { StarSolidIcon } from "../../../lib/icons";
 import { formatNodeDate } from "../layout/drive-destinations";
-import { toDragNodeId, toDropFolderId } from "./drive-dnd";
+import { DriveTileDndWrap } from "./DriveDndPrimitives";
 import type { DriveSelectionController } from "./use-drive-selection";
 import {
   TILE_ESTIMATED_ROW_HEIGHT_PX,
@@ -37,7 +35,6 @@ import {
 
 const INTERACTIVE_TILE_TARGET_SELECTOR =
   'button, a, input, label, [role="checkbox"], [data-vexel-node-open]';
-const DND_IGNORE_TILE_TARGET_SELECTOR = 'input, label, [role="checkbox"]';
 const GRID_PREFETCH_ROW_THRESHOLD = 3;
 
 export interface DriveTileGridProps {
@@ -52,61 +49,6 @@ export interface DriveTileGridProps {
   readonly isFetchingNextPage?: boolean | undefined;
   readonly onLoadMore?: (() => void) | undefined;
   readonly scrollResetKey?: string | undefined;
-}
-
-function DriveTileDndWrap({
-  nodeId,
-  canDrop,
-  children,
-}: {
-  readonly nodeId: string;
-  readonly canDrop: boolean;
-  readonly children: ReactNode;
-}) {
-  const {
-    setNodeRef: setDragRef,
-    listeners,
-    isDragging,
-  } = useDraggable({
-    id: toDragNodeId(nodeId),
-  });
-
-  const { setNodeRef: setDropRef, isOver } = useDroppable({
-    id: toDropFolderId(nodeId),
-    disabled: !canDrop,
-  });
-
-  const setCombinedRef = useCallback(
-    (el: HTMLElement | null) => {
-      setDragRef(el);
-      setDropRef(el);
-    },
-    [setDragRef, setDropRef],
-  );
-
-  const handleTileMouseDown = (event: MouseEvent<HTMLElement>) => {
-    if (event.button !== 0) return;
-    if (event.target instanceof Element && event.target.closest(DND_IGNORE_TILE_TARGET_SELECTOR)) {
-      return;
-    }
-    const handler = listeners?.onMouseDown as ((evt: MouseEvent<HTMLElement>) => void) | undefined;
-    handler?.(event);
-  };
-
-  return (
-    <VStack
-      ref={setCombinedRef}
-      data-vexel-tile-dnd-wrap=""
-      data-vexel-draggable="true"
-      data-vexel-dragging={isDragging ? "true" : undefined}
-      data-vexel-drop-target={isOver && canDrop ? "active" : undefined}
-      gap={0}
-      height="100%"
-      onMouseDown={handleTileMouseDown}
-    >
-      {children}
-    </VStack>
-  );
 }
 
 const DriveTileCard = memo(function DriveTileCard({

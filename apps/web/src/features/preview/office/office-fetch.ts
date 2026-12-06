@@ -1,4 +1,4 @@
-import { formatBytes } from "@vexel/shared";
+import { formatBytes } from "@vexel/shared/core";
 import { getNodeContentUrl } from "../../../lib/queries/nodes.queries";
 
 /** Upper bound for client-side in-memory Office document preview (32 MiB). */
