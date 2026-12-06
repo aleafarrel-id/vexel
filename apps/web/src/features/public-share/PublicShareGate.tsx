@@ -1,4 +1,3 @@
-import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Icon } from "@astryxdesign/core/Icon";
@@ -97,14 +96,13 @@ export function PublicSharePasswordGate({
           </VStack>
         </HStack>
 
-        {errorMessage && <Banner status="error" title={errorMessage} />}
-
         <TextInput
           type="password"
           label="Password"
           placeholder="Enter password"
           startIcon={LockIcon}
           value={password}
+          status={errorMessage ? { type: "error", message: errorMessage } : undefined}
           onChange={(val) => {
             setPassword(val);
             if (errorMessage) setErrorMessage(null);

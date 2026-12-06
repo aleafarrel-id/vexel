@@ -8,7 +8,7 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useEffect, useState } from "react";
-import { ErrorCircleIcon, TrashIcon } from "../../lib/icons";
+import { LockIcon, MailIcon, TrashIcon, UserRemoveIcon } from "../../lib/icons";
 
 export interface DeleteAccountDialogProps {
   readonly isOpen: boolean;
@@ -43,19 +43,30 @@ export function DeleteAccountDialog({
 }: DeleteAccountDialogProps) {
   const [confirmEmail, setConfirmEmail] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
+  const [latchedTarget, setLatchedTarget] = useState({ name: targetName, email: targetEmail });
 
   useEffect(() => {
     if (isOpen) {
       setConfirmEmail("");
       setCurrentPassword("");
+      setLatchedTarget({ name: targetName, email: targetEmail });
       onClearError();
     }
-  }, [isOpen, onClearError]);
+  }, [isOpen, onClearError, targetEmail, targetName]);
 
-  const normalizedTarget = targetEmail.trim().toLowerCase();
+  const displayName = isOpen ? targetName : latchedTarget.name;
+  const displayEmail = isOpen ? targetEmail : latchedTarget.email;
+
+  const normalizedTarget = displayEmail.trim().toLowerCase();
   const isEmailMatched = confirmEmail.trim().toLowerCase() === normalizedTarget;
   const canSubmit =
     isEmailMatched && (mode === "admin" || currentPassword.length > 0) && !isPending;
+
+  const isPasswordError =
+    Boolean(errorMessage) && mode === "self" && /password/i.test(errorMessage ?? "");
+  const isEmailError =
+    Boolean(errorMessage) && !isPasswordError && /email/i.test(errorMessage ?? "");
+  const formErrorMessage = errorMessage && !isPasswordError && !isEmailError ? errorMessage : null;
 
   const handleSubmit = () => {
     if (!canSubmit) return;
@@ -76,11 +87,11 @@ export function DeleteAccountDialog({
       padding={5}
     >
       <VStack gap={4} width="100%">
-        <HStack vAlign="center" gap={2} width="100%">
-          <Icon icon={ErrorCircleIcon} size="lg" color="error" />
+        <HStack vAlign="center" gap={3} width="100%">
+          <Icon icon={UserRemoveIcon} size="lg" color="error" />
           <VStack gap={0.5} width="100%">
             <Heading level={2}>
-              {mode === "self" ? "Delete your account?" : `Delete ${targetName}?`}
+              {mode === "self" ? "Delete your account?" : `Delete ${displayName}?`}
             </Heading>
             <Text type="supporting" size="xsm" color="secondary">
               This action is permanent and cannot be undone.
@@ -93,7 +104,7 @@ export function DeleteAccountDialog({
           title={
             mode === "self"
               ? "All of your data will be permanently erased"
-              : `All data owned by ${targetEmail} will be permanently erased`
+              : `All data owned by ${displayEmail} will be permanently erased`
           }
           description="Every uploaded file, folder, shared link, active upload, and signed-in session for this account will be deleted immediately."
         />
@@ -103,7 +114,7 @@ export function DeleteAccountDialog({
             <Text type="supporting" size="sm" color="secondary">
               Type{" "}
               <Text as="span" type="label" color="primary">
-                {targetEmail}
+                {displayEmail}
               </Text>{" "}
               to confirm:
             </Text>
@@ -112,9 +123,13 @@ export function DeleteAccountDialog({
               size="md"
               label="Confirm email address"
               isLabelHidden
-              placeholder={targetEmail}
+              placeholder={displayEmail}
+              startIcon={MailIcon}
               value={confirmEmail}
               isDisabled={isPending}
+              status={
+                isEmailError && errorMessage ? { type: "error", message: errorMessage } : undefined
+              }
               onChange={(val) => {
                 setConfirmEmail(val);
                 if (errorMessage) onClearError();
@@ -135,8 +150,14 @@ export function DeleteAccountDialog({
                 label="Current password"
                 isLabelHidden
                 placeholder="Enter current password"
+                startIcon={LockIcon}
                 value={currentPassword}
                 isDisabled={isPending}
+                status={
+                  isPasswordError && errorMessage
+                    ? { type: "error", message: errorMessage }
+                    : undefined
+                }
                 onChange={(val) => {
                   setCurrentPassword(val);
                   if (errorMessage) onClearError();
@@ -148,7 +169,7 @@ export function DeleteAccountDialog({
           )}
         </VStack>
 
-        {errorMessage && <Banner status="error" title={errorMessage} />}
+        {formErrorMessage && <Banner status="error" title={formErrorMessage} />}
 
         <Divider variant="subtle" />
 

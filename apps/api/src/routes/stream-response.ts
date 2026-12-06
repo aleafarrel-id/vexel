@@ -43,13 +43,20 @@ export function sendStreamOutcome(c: Context, outcome: HttpStreamOutcome): Respo
   });
 }
 
+export interface ZipArchiveResponseMeta {
+  readonly estimatedBytes?: number | undefined;
+  readonly fileCount?: number | undefined;
+}
+
 /**
  * Wraps a streaming ZIP archive in a `200 OK` attachment response with anti-XSS
- * disposition headers and `private, no-store` cache control.
+ * disposition headers, `private, no-store` cache control, and optional size/count
+ * hints so clients can render real-time download progress.
  */
 export function createZipArchiveResponse(
   stream: ReadableStream<Uint8Array>,
   archiveFileName: string,
+  meta?: ZipArchiveResponseMeta,
 ): Response {
   const disposition = resolveContentDisposition({
     mimeType: "application/zip",
@@ -57,13 +64,22 @@ export function createZipArchiveResponse(
     forceDownload: true,
   });
 
+  const headers: Record<string, string> = {
+    "Content-Type": "application/zip",
+    "Content-Disposition": disposition.contentDispositionHeader,
+    "Cache-Control": "private, no-store",
+    ...disposition.securityHeaders,
+  };
+
+  if (typeof meta?.estimatedBytes === "number" && Number.isFinite(meta.estimatedBytes)) {
+    headers["X-Archive-Estimated-Bytes"] = String(Math.max(0, Math.floor(meta.estimatedBytes)));
+  }
+  if (typeof meta?.fileCount === "number" && Number.isFinite(meta.fileCount)) {
+    headers["X-Archive-File-Count"] = String(Math.max(0, Math.floor(meta.fileCount)));
+  }
+
   return new Response(stream, {
     status: 200,
-    headers: {
-      "Content-Type": "application/zip",
-      "Content-Disposition": disposition.contentDispositionHeader,
-      "Cache-Control": "private, no-store",
-      ...disposition.securityHeaders,
-    },
+    headers,
   });
 }

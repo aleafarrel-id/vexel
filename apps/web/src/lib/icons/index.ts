@@ -59,6 +59,7 @@ export {
   BiUpload as UploadIcon,
   BiUser as UserIcon,
   BiUserPlus as UserPlusIcon,
+  BiUserX as UserRemoveIcon,
   BiVolumeFull as VolumeIcon,
   BiVolumeMute as VolumeMuteIcon,
   BiX as CloseIcon,

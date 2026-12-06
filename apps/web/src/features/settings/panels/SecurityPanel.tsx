@@ -29,11 +29,14 @@ export function SecurityPanel({
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [passwordError, setPasswordError] = useState<{
+    readonly field: "current" | "new" | "confirm" | "form";
+    readonly message: string;
+  } | null>(null);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const { mutate: changePassword, isPending } = useChangePassword();
-  const { mutate: deleteOwnAccount, isPending: isDeletingAccount } = useDeleteOwnAccount();
+  const { mutateAsync: deleteOwnAccount, isPending: isDeletingAccount } = useDeleteOwnAccount();
   const navigate = useNavigate();
   const showToast = useAppToast();
 
@@ -41,50 +44,51 @@ export function SecurityPanel({
     setDeleteError(null);
   }, []);
 
-  const handleConfirmDeleteAccount = (payload: {
+  const handleConfirmDeleteAccount = async (payload: {
     readonly confirmEmail: string;
     readonly currentPassword?: string | undefined;
   }) => {
     if (!payload.currentPassword) return;
     setDeleteError(null);
-    deleteOwnAccount(
-      {
+    try {
+      await deleteOwnAccount({
         confirmEmail: payload.confirmEmail,
         currentPassword: payload.currentPassword,
-      },
-      {
-        onSuccess: () => {
-          setIsDeleteDialogOpen(false);
-          onAccountDeleted?.();
-          showToast({
-            title: "Account deleted",
-            description: "Your account and all stored files have been permanently removed.",
-            uniqueID: "settings-account-deleted",
-          });
-          void navigate({ to: "/login", replace: true });
-        },
-        onError: (err) => {
-          setDeleteError(err instanceof Error ? err.message : "Unable to delete your account.");
-        },
-      },
-    );
+      });
+      setIsDeleteDialogOpen(false);
+      if (onAccountDeleted) {
+        onAccountDeleted();
+      } else {
+        showToast({
+          title: "Account deleted",
+          description: "Your account and all stored files have been permanently removed.",
+          uniqueID: "settings-account-deleted",
+        });
+        void navigate({ to: "/login", replace: true });
+      }
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : "Unable to delete your account.");
+    }
   };
 
   const handleSubmit = () => {
     if (!currentPassword) {
-      setErrorMessage("Enter your current password.");
+      setPasswordError({ field: "current", message: "Enter your current password." });
       return;
     }
     if (newPassword.length < 8) {
-      setErrorMessage("New password must be at least 8 characters.");
+      setPasswordError({ field: "new", message: "New password must be at least 8 characters." });
       return;
     }
     if (newPassword !== confirmPassword) {
-      setErrorMessage("New password and confirmation do not match.");
+      setPasswordError({
+        field: "confirm",
+        message: "New password and confirmation do not match.",
+      });
       return;
     }
 
-    setErrorMessage(null);
+    setPasswordError(null);
     changePassword(
       { currentPassword, newPassword },
       {
@@ -99,7 +103,13 @@ export function SecurityPanel({
           });
         },
         onError: (err) => {
-          setErrorMessage(err instanceof Error ? err.message : "Unable to update password.");
+          const message = err instanceof Error ? err.message : "Unable to update password.";
+          const field = /current password|incorrect/i.test(message)
+            ? "current"
+            : /new password|different/i.test(message)
+              ? "new"
+              : "form";
+          setPasswordError({ field, message });
         },
       },
     );
@@ -107,7 +117,7 @@ export function SecurityPanel({
 
   return (
     <VStack gap={5} width="100%">
-      {errorMessage && <Banner status="error" title={errorMessage} />}
+      {passwordError?.field === "form" && <Banner status="error" title={passwordError.message} />}
 
       <SettingsCard title="Password">
         <SettingsRow
@@ -124,9 +134,14 @@ export function SecurityPanel({
               placeholder="Enter current password"
               value={currentPassword}
               isDisabled={isPending}
+              status={
+                passwordError?.field === "current"
+                  ? { type: "error", message: passwordError.message }
+                  : undefined
+              }
               onChange={(val) => {
                 setCurrentPassword(val);
-                if (errorMessage) setErrorMessage(null);
+                if (passwordError) setPasswordError(null);
               }}
             />
           }
@@ -146,9 +161,14 @@ export function SecurityPanel({
               placeholder="At least 8 characters"
               value={newPassword}
               isDisabled={isPending}
+              status={
+                passwordError?.field === "new"
+                  ? { type: "error", message: passwordError.message }
+                  : undefined
+              }
               onChange={(val) => {
                 setNewPassword(val);
-                if (errorMessage) setErrorMessage(null);
+                if (passwordError) setPasswordError(null);
               }}
             />
           }
@@ -168,9 +188,14 @@ export function SecurityPanel({
               placeholder="Repeat new password"
               value={confirmPassword}
               isDisabled={isPending}
+              status={
+                passwordError?.field === "confirm"
+                  ? { type: "error", message: passwordError.message }
+                  : undefined
+              }
               onChange={(val) => {
                 setConfirmPassword(val);
-                if (errorMessage) setErrorMessage(null);
+                if (passwordError) setPasswordError(null);
               }}
               onEnter={handleSubmit}
             />

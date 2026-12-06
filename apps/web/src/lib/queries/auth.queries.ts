@@ -17,6 +17,9 @@ function cleanupSessionCaches(): void {
   void import("../../features/drive/uploads/upload-engine")
     .then((mod) => mod.resetAllUploadTasks())
     .catch(() => undefined);
+  void import("../../features/drive/downloads/download-engine")
+    .then((mod) => mod.resetAllDownloadTasks())
+    .catch(() => undefined);
   void import("../../features/preview/media/video-thumbnail")
     .then((mod) => mod.clearVideoThumbnailCache())
     .catch(() => undefined);
@@ -92,12 +95,9 @@ export function useLogout() {
     },
     onSettled: () => {
       cleanupSessionCaches();
+      void queryClient.cancelQueries();
       setUser(null);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), null);
-      queryClient.removeQueries({
-        predicate: (query) =>
-          query.queryKey[0] !== systemKeys.all[0] || query.queryKey[1] !== "status",
-      });
     },
   });
 }
@@ -235,12 +235,9 @@ export function useDeleteOwnAccount() {
     },
     onSuccess: () => {
       cleanupSessionCaches();
+      void queryClient.cancelQueries();
       setUser(null);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), null);
-      queryClient.removeQueries({
-        predicate: (query) =>
-          query.queryKey[0] !== systemKeys.all[0] || query.queryKey[1] !== "status",
-      });
     },
   });
 }

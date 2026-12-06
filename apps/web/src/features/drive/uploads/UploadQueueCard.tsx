@@ -13,12 +13,15 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   CloseIcon,
+  DownloadIcon,
   ErrorCircleIcon,
   PauseIcon,
   PlayIcon,
   RetryIcon,
 } from "../../../lib/icons";
+import { type DownloadTask, useDownloadStore } from "../../../stores/download.store";
 import { type UploadTask, useUploadStore } from "../../../stores/upload.store";
+import { cancelDownloadTask, computeDownloadPercent } from "../downloads/download-engine";
 import {
   cancelUploadTask,
   pauseUploadTask,
@@ -49,6 +52,28 @@ function formatUploadStatus(task: UploadTask): string {
       return `Uploaded · ${formatBytes(task.totalBytes)}`;
     case "error":
       return task.errorMessage || "Upload failed";
+  }
+}
+
+function formatDownloadStatus(task: DownloadTask): string {
+  switch (task.status) {
+    case "preparing":
+      return "Preparing archive…";
+    case "downloading": {
+      const pct = computeDownloadPercent(task.loadedBytes, task.estimatedBytes, task.status);
+      const speed = task.bytesPerSec > 0 ? ` · ${formatBytes(task.bytesPerSec)}/s` : "";
+      if (pct !== null && task.estimatedBytes > 0) {
+        return `${pct}% · ${formatBytes(task.loadedBytes)} / ${formatBytes(task.estimatedBytes)}${speed}`;
+      }
+      if (task.loadedBytes > 0) {
+        return `${formatBytes(task.loadedBytes)}${speed}`;
+      }
+      return "Downloading…";
+    }
+    case "completed":
+      return `Downloaded · ${formatBytes(task.loadedBytes)}`;
+    case "error":
+      return task.errorMessage || "Download failed";
   }
 }
 
@@ -140,53 +165,150 @@ function UploadTaskRow({ task }: { readonly task: UploadTask }) {
   );
 }
 
+function DownloadTaskRow({ task }: { readonly task: DownloadTask }) {
+  const isCompleted = task.status === "completed";
+  const isError = task.status === "error";
+  const isActive = task.status === "preparing" || task.status === "downloading";
+  const pct = computeDownloadPercent(task.loadedBytes, task.estimatedBytes, task.status);
+  const isIndeterminate = isActive && pct === null;
+
+  return (
+    <VStack data-vexel-upload-row="" gap={1.5} paddingInline={3} paddingBlock={2}>
+      <HStack hAlign="between" vAlign="center" gap={2}>
+        <HStack vAlign="center" gap={2} data-vexel-upload-meta="">
+          {isCompleted ? (
+            <Icon icon={CheckCircleIcon} color="success" size="sm" />
+          ) : isError ? (
+            <Icon icon={ErrorCircleIcon} color="error" size="sm" />
+          ) : (
+            <Icon icon={DownloadIcon} color="accent" size="sm" />
+          )}
+          <VStack gap={0} data-vexel-upload-text="">
+            <Text type="label" maxLines={1}>
+              {task.fileName}
+            </Text>
+            <Text
+              type="supporting"
+              data-vexel-upload-error={isError ? "" : undefined}
+              hasTabularNumbers
+              maxLines={1}
+            >
+              {formatDownloadStatus(task)}
+            </Text>
+          </VStack>
+        </HStack>
+
+        <HStack vAlign="center" gap={0.5}>
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            label={isCompleted || isError ? `Dismiss ${task.fileName}` : `Cancel ${task.fileName}`}
+            icon={<Icon icon={CloseIcon} size="sm" />}
+            onClick={() => cancelDownloadTask(task.id)}
+          />
+        </HStack>
+      </HStack>
+
+      {isActive && (
+        <VStack
+          data-vexel-upload-progress={isIndeterminate ? "indeterminate" : "active"}
+          gap={0}
+          width="100%"
+        >
+          <ProgressBar
+            label={`Download progress for ${task.fileName}`}
+            isLabelHidden
+            value={pct ?? 0}
+            max={100}
+          />
+        </VStack>
+      )}
+    </VStack>
+  );
+}
+
 /**
- * Floating bottom-right upload progress card surviving route transitions.
- * Protects active transfers with a browser beforeunload prompt.
+ * Floating bottom-right transfer progress card for both uploads and archive downloads.
+ * Survives folder navigation and protects active transfers with a beforeunload prompt.
  */
 export function UploadQueueCard() {
-  const tasks = useUploadStore((s) => s.tasks);
+  const uploadTasks = useUploadStore((s) => s.tasks);
+  const downloadTasks = useDownloadStore((s) => s.tasks);
   const isCollapsed = useUploadStore((s) => s.isCollapsed);
   const setCollapsed = useUploadStore((s) => s.setCollapsed);
-  const dismissFinished = useUploadStore((s) => s.dismissFinished);
+  const dismissFinishedUploads = useUploadStore((s) => s.dismissFinished);
+  const dismissFinishedDownloads = useDownloadStore((s) => s.dismissFinished);
 
-  const activeCount = tasks.filter(
+  const activeUploadCount = uploadTasks.filter(
     (task) => task.status === "uploading" || task.status === "queued",
   ).length;
-  const pausedCount = tasks.filter((task) => task.status === "paused").length;
-  const completedCount = tasks.filter((task) => task.status === "completed").length;
-  const errorCount = tasks.filter((task) => task.status === "error").length;
+  const activeDownloadCount = downloadTasks.filter(
+    (task) => task.status === "preparing" || task.status === "downloading",
+  ).length;
+  const activeTotalCount = activeUploadCount + activeDownloadCount;
+
+  const pausedCount = uploadTasks.filter((task) => task.status === "paused").length;
+  const completedUploadCount = uploadTasks.filter((task) => task.status === "completed").length;
+  const completedDownloadCount = downloadTasks.filter((task) => task.status === "completed").length;
+  const errorUploadCount = uploadTasks.filter((task) => task.status === "error").length;
+  const errorDownloadCount = downloadTasks.filter((task) => task.status === "error").length;
 
   useEffect(() => {
-    if (activeCount === 0) return;
+    if (activeTotalCount === 0) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [activeCount]);
+  }, [activeTotalCount]);
 
-  if (tasks.length === 0) return null;
+  if (uploadTasks.length === 0 && downloadTasks.length === 0) return null;
 
-  const headerTitle =
-    activeCount > 0
-      ? activeCount === 1
-        ? "Uploading 1 item…"
-        : `Uploading ${activeCount} items…`
-      : pausedCount > 0
-        ? pausedCount === 1
-          ? "1 upload paused"
-          : `${pausedCount} uploads paused`
-        : errorCount > 0 && completedCount === 0
-          ? errorCount === 1
-            ? "1 upload failed"
-            : `${errorCount} uploads failed`
-          : completedCount === 1
-            ? "1 upload complete"
-            : `${completedCount} uploads complete`;
+  let headerTitle: string;
+  if (activeUploadCount > 0 && activeDownloadCount > 0) {
+    headerTitle = `${activeTotalCount} transfers in progress…`;
+  } else if (activeDownloadCount > 0) {
+    headerTitle =
+      activeDownloadCount === 1
+        ? "Downloading 1 archive…"
+        : `Downloading ${activeDownloadCount} archives…`;
+  } else if (activeUploadCount > 0) {
+    headerTitle =
+      activeUploadCount === 1 ? "Uploading 1 item…" : `Uploading ${activeUploadCount} items…`;
+  } else if (pausedCount > 0) {
+    headerTitle = pausedCount === 1 ? "1 upload paused" : `${pausedCount} uploads paused`;
+  } else if (
+    errorUploadCount + errorDownloadCount > 0 &&
+    completedUploadCount + completedDownloadCount === 0
+  ) {
+    const totalErrors = errorUploadCount + errorDownloadCount;
+    if (errorDownloadCount > 0 && errorUploadCount === 0) {
+      headerTitle = totalErrors === 1 ? "1 download failed" : `${totalErrors} downloads failed`;
+    } else if (errorUploadCount > 0 && errorDownloadCount === 0) {
+      headerTitle = totalErrors === 1 ? "1 upload failed" : `${totalErrors} uploads failed`;
+    } else {
+      headerTitle = `${totalErrors} transfers failed`;
+    }
+  } else if (completedDownloadCount > 0 && completedUploadCount === 0) {
+    headerTitle =
+      completedDownloadCount === 1
+        ? "1 download complete"
+        : `${completedDownloadCount} downloads complete`;
+  } else if (completedUploadCount > 0 && completedDownloadCount === 0) {
+    headerTitle =
+      completedUploadCount === 1 ? "1 upload complete" : `${completedUploadCount} uploads complete`;
+  } else {
+    const totalDone = completedUploadCount + completedDownloadCount;
+    headerTitle = `${totalDone} transfers complete`;
+  }
 
-  const canDismissAll = activeCount === 0 && pausedCount === 0;
+  const canDismissAll = activeTotalCount === 0 && pausedCount === 0;
+  const handleDismissAll = () => {
+    dismissFinishedUploads();
+    dismissFinishedDownloads();
+  };
 
   return (
     <Card
@@ -213,7 +335,7 @@ export function UploadQueueCard() {
             variant="ghost"
             size="sm"
             isIconOnly
-            label={isCollapsed ? "Expand uploads" : "Collapse uploads"}
+            label={isCollapsed ? "Expand transfers" : "Collapse transfers"}
             icon={<Icon icon={isCollapsed ? ChevronUpIcon : ChevronDownIcon} size="sm" />}
             onClick={() => setCollapsed(!isCollapsed)}
           />
@@ -222,9 +344,9 @@ export function UploadQueueCard() {
               variant="ghost"
               size="sm"
               isIconOnly
-              label="Dismiss uploads"
+              label="Dismiss transfers"
               icon={<Icon icon={CloseIcon} size="sm" />}
-              onClick={dismissFinished}
+              onClick={handleDismissAll}
             />
           )}
         </HStack>
@@ -232,7 +354,10 @@ export function UploadQueueCard() {
 
       {!isCollapsed && (
         <VStack data-vexel-upload-list="" gap={0} isScrollable>
-          {tasks.map((task) => (
+          {downloadTasks.map((task) => (
+            <DownloadTaskRow key={task.id} task={task} />
+          ))}
+          {uploadTasks.map((task) => (
             <UploadTaskRow key={task.id} task={task} />
           ))}
         </VStack>

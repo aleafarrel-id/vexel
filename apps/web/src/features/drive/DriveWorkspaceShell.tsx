@@ -38,7 +38,7 @@ import {
   TrashIcon,
   UploadIcon,
 } from "../../lib/icons";
-import { useLogout, useMe } from "../../lib/queries/auth.queries";
+import { authKeys, useLogout, useMe } from "../../lib/queries/auth.queries";
 import {
   downloadNodesArchive,
   getNodeDownloadUrl,
@@ -53,8 +53,10 @@ import {
   useTrashNodes,
 } from "../../lib/queries/nodes.queries";
 import { useSystemStatus, useSystemStorage } from "../../lib/queries/system.queries";
+import { queryClient } from "../../lib/query-client";
 import { useAppToast } from "../../lib/toast";
 import { useAuthStore } from "../../stores/auth.store";
+import { useDownloadStore } from "../../stores/download.store";
 import { useUploadStore } from "../../stores/upload.store";
 import { useViewStore } from "../../stores/view.store";
 import {
@@ -223,9 +225,10 @@ export function DriveWorkspaceShell() {
   const [hasMountedPreview, setHasMountedPreview] = useState(false);
   const [hasMountedDetails, setHasMountedDetails] = useState(false);
   const [hasMountedMobileNav, setHasMountedMobileNav] = useState(false);
-  const [isDownloading, setIsDownloading] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false);
   const hasUploadTasks = useUploadStore((s) => s.tasks.length > 0);
+  const hasDownloadTasks = useDownloadStore((s) => s.tasks.length > 0);
+  const hasActiveTransfers = hasUploadTasks || hasDownloadTasks;
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const [activeDragIds, setActiveDragIds] = useState<readonly string[]>([]);
@@ -610,6 +613,34 @@ export function DriveWorkspaceShell() {
     );
   };
 
+  const sessionRedirectingRef = useRef(false);
+
+  // Redirect cleanly to /login if the user's session was revoked or expired mid-session.
+  useEffect(() => {
+    if (
+      !sessionRedirectingRef.current &&
+      activeError instanceof ApiClientError &&
+      activeError.status === 401
+    ) {
+      sessionRedirectingRef.current = true;
+      setIsSettingsOpen(false);
+      setIsMobileNavOpen(false);
+      void queryClient.cancelQueries();
+      useAuthStore.getState().setUser(null);
+      queryClient.setQueryData(authKeys.me(), null);
+      showToast({
+        title: "Session expired",
+        description: "Please sign in again to continue.",
+        uniqueID: "auth-session-expired",
+      });
+      void navigate({ to: "/login", replace: true }).then(() => {
+        queryClient.removeQueries({
+          predicate: (query) => query.queryKey[0] !== "system" || query.queryKey[1] !== "status",
+        });
+      });
+    }
+  }, [activeError, navigate, showToast]);
+
   // Fall back to My Files root cleanly if a refreshed/bookmarked folder was deleted.
   useEffect(() => {
     if (
@@ -705,17 +736,20 @@ export function DriveWorkspaceShell() {
       return;
     }
 
-    setIsDownloading(true);
+    const displayLabel =
+      targets.length === 1 && targets[0] ? `${targets[0].name}.zip` : `${targets.length} items.zip`;
+
     try {
-      await downloadNodesArchive(targets.map((node) => node.id));
+      await downloadNodesArchive(
+        targets.map((node) => node.id),
+        displayLabel,
+      );
     } catch (err) {
       showToast({
         type: "error",
         title: "Unable to download",
         description: err instanceof Error ? err.message : undefined,
       });
-    } finally {
-      setIsDownloading(false);
     }
   };
 
@@ -944,13 +978,33 @@ export function DriveWorkspaceShell() {
     });
   };
 
+  const navigateToLoginAndClearCache = useCallback(() => {
+    sessionRedirectingRef.current = true;
+    setIsSettingsOpen(false);
+    setIsMobileNavOpen(false);
+    void navigate({ to: "/login", replace: true }).then(() => {
+      queryClient.removeQueries({
+        predicate: (query) => query.queryKey[0] !== "system" || query.queryKey[1] !== "status",
+      });
+    });
+  }, [navigate]);
+
   const handleSignOut = () => {
     logout(undefined, {
       onSettled: () => {
         showToast({ title: "Signed out", uniqueID: "auth-logout-ok" });
-        void navigate({ to: "/login", replace: true });
+        navigateToLoginAndClearCache();
       },
     });
+  };
+
+  const handleAccountDeleted = () => {
+    showToast({
+      title: "Account deleted",
+      description: "Your account and all stored files have been permanently removed.",
+      uniqueID: "settings-account-deleted",
+    });
+    navigateToLoginAndClearCache();
   };
 
   const handleCanvasClick = (event: MouseEvent<HTMLElement>) => {
@@ -1009,7 +1063,7 @@ export function DriveWorkspaceShell() {
     isTrashView,
     isStarredView: selectedId === "starred",
     isMutating,
-    isDownloading,
+    isDownloading: false,
     onOpenNode: (node: NodeDto) => {
       if (node.type === "FOLDER") {
         handleOpenFolder(node);
@@ -1276,7 +1330,7 @@ export function DriveWorkspaceShell() {
                           selectedNodes={selection.selectedNodes}
                           isTrashView={isTrashView}
                           isStarredView={selectedId === "starred"}
-                          isDownloading={isDownloading}
+                          isDownloading={false}
                           isMutating={isMutating}
                           isDetailsOpen={isDetailsOpen}
                           onToggleDetails={() => setIsDetailsOpen((prev) => !prev)}
@@ -1414,6 +1468,7 @@ export function DriveWorkspaceShell() {
               storageMeter={storageMeter}
               isLoggingOut={isLoggingOut}
               onSignOut={handleSignOut}
+              onAccountDeleted={handleAccountDeleted}
             />
           </Suspense>
         )}
@@ -1487,7 +1542,7 @@ export function DriveWorkspaceShell() {
             />
           </Suspense>
         )}
-        {hasUploadTasks && (
+        {hasActiveTransfers && (
           <Suspense fallback={null}>
             <LazyUploadQueueCard />
           </Suspense>

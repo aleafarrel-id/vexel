@@ -50,6 +50,7 @@ import {
   usePublicShareNodes,
 } from "../../lib/queries/public-share.queries";
 import { useAppToast } from "../../lib/toast";
+import { useDownloadStore } from "../../stores/download.store";
 import { useUploadStore } from "../../stores/upload.store";
 import { useViewStore } from "../../stores/view.store";
 import { DriveFileList } from "../drive/browser/DriveFileList";
@@ -179,8 +180,9 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   const [renamingNode, setRenamingNode] = useState<NodeDto | null>(null);
   const [deletingNodes, setDeletingNodes] = useState<readonly NodeDto[]>([]);
   const [hasMountedPreview, setHasMountedPreview] = useState(false);
-  const [isDownloading, setIsDownloading] = useState(false);
   const hasUploadTasks = useUploadStore((s) => s.tasks.length > 0);
+  const hasDownloadTasks = useDownloadStore((s) => s.tasks.length > 0);
+  const hasActiveTransfers = hasUploadTasks || hasDownloadTasks;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -264,11 +266,18 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
       return;
     }
 
-    setIsDownloading(true);
+    const displayLabel =
+      targets && targets.length === 1 && targets[0]
+        ? `${targets[0].name}.zip`
+        : targets && targets.length > 1
+          ? `${targets.length} items.zip`
+          : `${info.name}.zip`;
+
     try {
       await downloadPublicShareArchive(
         token,
         targets && targets.length > 0 ? targets.map((item) => item.id) : undefined,
+        displayLabel,
       );
     } catch (err) {
       showToast({
@@ -276,8 +285,6 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
         title: "Unable to download",
         description: err instanceof Error ? err.message : undefined,
       });
-    } finally {
-      setIsDownloading(false);
     }
   };
 
@@ -407,7 +414,6 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                     size="sm"
                     label="Download all"
                     icon={<Icon icon={DownloadIcon} size="sm" />}
-                    isLoading={isDownloading}
                     isDisabled={nodesQuery.isPending || sortedItems.length === 0}
                     onClick={() => void handleDownloadTargets()}
                   />
@@ -490,7 +496,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                       selectedNodes={selection.selectedNodes}
                       allowDownload={info.allowDownload}
                       isEditor={isEditor}
-                      isDownloading={isDownloading}
+                      isDownloading={false}
                       isDeleting={false}
                       onDownload={() => void handleDownloadTargets(selection.selectedNodes)}
                       onRename={() => {
@@ -581,11 +587,6 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
             onCancel={() => setDeletingNodes([])}
             onConfirm={handleConfirmDelete}
           />
-          {hasUploadTasks && (
-            <Suspense fallback={null}>
-              <LazyUploadQueueCard />
-            </Suspense>
-          )}
           <input
             ref={fileInputRef}
             data-vexel-hidden-input=""
@@ -596,6 +597,12 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
             tabIndex={-1}
           />
         </>
+      )}
+
+      {hasActiveTransfers && (
+        <Suspense fallback={null}>
+          <LazyUploadQueueCard />
+        </Suspense>
       )}
     </VStack>
   );

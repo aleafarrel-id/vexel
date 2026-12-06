@@ -373,14 +373,14 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: pre;
   font: inherit !important;
   color: inherit !important;
 }
 
 [data-vexel-middle-name-tail] {
   flex: 0 0 auto;
-  white-space: nowrap;
+  white-space: pre;
   font: inherit !important;
   color: inherit !important;
 }

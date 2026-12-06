@@ -45,41 +45,15 @@ export function getPublicShareThumbnailUrl(
 export async function downloadPublicShareArchive(
   token: string,
   nodeIds?: readonly string[],
+  displayLabel?: string,
 ): Promise<void> {
-  const res = await fetch(`/api/s/${encodeURIComponent(token)}/archive`, {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(nodeIds && nodeIds.length > 0 ? { nodeIds } : {}),
+  const { startArchiveDownload } = await import("../../features/drive/downloads/download-engine");
+  await startArchiveDownload({
+    url: `/api/s/${encodeURIComponent(token)}/archive`,
+    body: nodeIds && nodeIds.length > 0 ? { nodeIds } : {},
+    displayLabel: displayLabel ?? "vexel-share.zip",
+    fallbackFileName: "vexel-share.zip",
   });
-  if (!res.ok) {
-    throw await parseApiError(res, "Unable to download archive.");
-  }
-
-  const blob = await res.blob();
-  const disposition = res.headers.get("Content-Disposition") ?? "";
-  const match = /filename\*=UTF-8''([^;]+)|filename="([^"]+)"/i.exec(disposition);
-  let rawName = match?.[2];
-  if (match?.[1]) {
-    try {
-      rawName = decodeURIComponent(match[1]);
-    } catch {
-      rawName = match[2];
-    }
-  }
-  const fileName = (rawName ?? "vexel-share.zip").replace(/[/\\]/g, "_");
-
-  const objectUrl = URL.createObjectURL(blob);
-  try {
-    const anchor = document.createElement("a");
-    anchor.href = objectUrl;
-    anchor.download = fileName;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-  } finally {
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
-  }
 }
 
 export function usePublicShareInfo(token: string) {

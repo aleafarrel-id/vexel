@@ -1,4 +1,3 @@
-import { Banner } from "@astryxdesign/core/Banner";
 import { Button } from "@astryxdesign/core/Button";
 import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
@@ -55,8 +54,6 @@ export function ProfilePanel({ user, storageMeter }: ProfilePanelProps) {
 
   return (
     <VStack gap={5} width="100%">
-      {errorMessage && <Banner status="error" title={errorMessage} />}
-
       <SettingsCard title="Identity">
         <SettingsRow
           title="Display name"
@@ -72,6 +69,7 @@ export function ProfilePanel({ user, storageMeter }: ProfilePanelProps) {
                   width={SETTINGS_CONTROL_WIDTH}
                   value={name}
                   isDisabled={isPending}
+                  status={errorMessage ? { type: "error", message: errorMessage } : undefined}
                   onChange={(val) => {
                     setName(val);
                     if (errorMessage) setErrorMessage(null);

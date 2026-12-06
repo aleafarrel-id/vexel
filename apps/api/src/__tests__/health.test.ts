@@ -384,6 +384,8 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
     });
     expect(zipRes.status).toBe(200);
     expect(zipRes.headers.get("content-type")).toBe("application/zip");
+    expect(Number(zipRes.headers.get("x-archive-file-count"))).toBe(2);
+    expect(Number(zipRes.headers.get("x-archive-estimated-bytes"))).toBeGreaterThan(0);
     const zipBuffer = new Uint8Array(await zipRes.arrayBuffer());
     const extracted = unzipSync(zipBuffer);
     expect(Object.keys(extracted).sort()).toEqual([

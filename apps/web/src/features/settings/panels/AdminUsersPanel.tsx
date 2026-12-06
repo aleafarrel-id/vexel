@@ -41,14 +41,22 @@ interface AdminUserRowProps {
   readonly member: AdminUserDto;
   readonly isSelf: boolean;
   readonly isExpanded: boolean;
+  readonly isDeletingAnyUser: boolean;
   readonly onToggleExpand: () => void;
+  readonly onRequestDelete: (member: AdminUserDto) => void;
 }
 
-function AdminUserRow({ member, isSelf, isExpanded, onToggleExpand }: AdminUserRowProps) {
+function AdminUserRow({
+  member,
+  isSelf,
+  isExpanded,
+  isDeletingAnyUser,
+  onToggleExpand,
+  onRequestDelete,
+}: AdminUserRowProps) {
   const showToast = useAppToast();
   const { mutate: updateUser, isPending: isUpdating } = useUpdateAdminUser();
   const { mutate: createResetLink, isPending: isGeneratingReset } = useCreatePasswordResetLink();
-  const { mutate: deleteAdminUser, isPending: isDeletingUser } = useDeleteAdminUser();
 
   const [role, setRole] = useState<UserRole>(member.role);
   const [storageQuota, setStorageQuota] = useState<number>(member.storageQuota);
@@ -59,32 +67,6 @@ function AdminUserRow({ member, isSelf, isExpanded, onToggleExpand }: AdminUserR
   } | null>(null);
   const [copiedReset, setCopiedReset] = useState(false);
   const [rowError, setRowError] = useState<string | null>(null);
-  const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-
-  const clearDeleteError = useCallback(() => {
-    setDeleteError(null);
-  }, []);
-
-  const handleConfirmDeleteUser = (payload: { readonly confirmEmail: string }) => {
-    setDeleteError(null);
-    deleteAdminUser(
-      { userId: member.id, input: { confirmEmail: payload.confirmEmail } },
-      {
-        onSuccess: () => {
-          setIsDeleteDialogOpen(false);
-          showToast({
-            title: `Deleted "${member.name}"`,
-            description: "Account and all associated files have been permanently removed.",
-            uniqueID: `admin-user-deleted-${member.id}`,
-          });
-        },
-        onError: (err) => {
-          setDeleteError(err instanceof Error ? err.message : "Unable to delete user account.");
-        },
-      },
-    );
-  };
 
   useEffect(() => {
     setRole(member.role);
@@ -318,33 +300,52 @@ function AdminUserRow({ member, isSelf, isExpanded, onToggleExpand }: AdminUserR
                 size="sm"
                 label="Delete account"
                 icon={<Icon icon={TrashIcon} size="sm" />}
-                isDisabled={isUpdating || isGeneratingReset || isDeletingUser}
-                onClick={() => setIsDeleteDialogOpen(true)}
+                isDisabled={isUpdating || isGeneratingReset || isDeletingAnyUser}
+                onClick={() => onRequestDelete(member)}
               />
             )}
           </HStack>
         </VStack>
       )}
-
-      <DeleteAccountDialog
-        isOpen={isDeleteDialogOpen}
-        mode="admin"
-        targetName={member.name}
-        targetEmail={member.email}
-        isPending={isDeletingUser}
-        errorMessage={deleteError}
-        onClearError={clearDeleteError}
-        onCancel={() => setIsDeleteDialogOpen(false)}
-        onConfirm={handleConfirmDeleteUser}
-      />
     </VStack>
   );
 }
 
 export function AdminUsersPanel({ currentUserId }: { readonly currentUserId: string }) {
+  const showToast = useAppToast();
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null);
+  const [deletingMember, setDeletingMember] = useState<AdminUserDto | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const { mutate: deleteAdminUser, isPending: isDeletingUser } = useDeleteAdminUser();
+
+  const clearDeleteError = useCallback(() => {
+    setDeleteError(null);
+  }, []);
+
+  const handleConfirmDeleteUser = (payload: { readonly confirmEmail: string }) => {
+    if (!deletingMember) return;
+    const target = deletingMember;
+    setDeleteError(null);
+    deleteAdminUser(
+      { userId: target.id, input: { confirmEmail: payload.confirmEmail } },
+      {
+        onSuccess: () => {
+          setDeletingMember(null);
+          setExpandedUserId((prev) => (prev === target.id ? null : prev));
+          showToast({
+            title: `Deleted "${target.name}"`,
+            description: "Account and all associated files have been permanently removed.",
+            uniqueID: `admin-user-deleted-${target.id}`,
+          });
+        },
+        onError: (err) => {
+          setDeleteError(err instanceof Error ? err.message : "Unable to delete user account.");
+        },
+      },
+    );
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -420,13 +421,30 @@ export function AdminUsersPanel({ currentUserId }: { readonly currentUserId: str
               member={member}
               isSelf={member.id === currentUserId}
               isExpanded={expandedUserId === member.id}
+              isDeletingAnyUser={isDeletingUser}
               onToggleExpand={() =>
                 setExpandedUserId((prev) => (prev === member.id ? null : member.id))
               }
+              onRequestDelete={(target) => {
+                setDeleteError(null);
+                setDeletingMember(target);
+              }}
             />
           ))}
         </SettingsCard>
       )}
+
+      <DeleteAccountDialog
+        isOpen={deletingMember !== null}
+        mode="admin"
+        targetName={deletingMember?.name ?? ""}
+        targetEmail={deletingMember?.email ?? ""}
+        isPending={isDeletingUser}
+        errorMessage={deleteError}
+        onClearError={clearDeleteError}
+        onCancel={() => setDeletingMember(null)}
+        onConfirm={handleConfirmDeleteUser}
+      />
     </VStack>
   );
 }

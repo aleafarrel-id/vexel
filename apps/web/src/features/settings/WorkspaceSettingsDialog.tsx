@@ -68,6 +68,7 @@ export interface WorkspaceSettingsDialogProps {
   readonly storageMeter: StorageMeterState;
   readonly isLoggingOut: boolean;
   readonly onSignOut: () => void;
+  readonly onAccountDeleted?: () => void;
 }
 
 function SettingsPanelBody({
@@ -76,6 +77,7 @@ function SettingsPanelBody({
   storageMeter,
   isLoggingOut,
   onSignOut,
+  onAccountDeleted,
   onCloseSettings,
   onSelectPanel,
 }: {
@@ -84,6 +86,7 @@ function SettingsPanelBody({
   readonly storageMeter: StorageMeterState;
   readonly isLoggingOut: boolean;
   readonly onSignOut: () => void;
+  readonly onAccountDeleted?: (() => void) | undefined;
   readonly onCloseSettings: () => void;
   readonly onSelectPanel: (panelId: SettingsPanelId) => void;
 }) {
@@ -97,7 +100,7 @@ function SettingsPanelBody({
             user={user}
             isLoggingOut={isLoggingOut}
             onSignOut={onSignOut}
-            onAccountDeleted={onCloseSettings}
+            onAccountDeleted={onAccountDeleted ?? onCloseSettings}
           />
         );
       case "appearance":
@@ -137,6 +140,7 @@ export function WorkspaceSettingsDialog({
   storageMeter,
   isLoggingOut,
   onSignOut,
+  onAccountDeleted,
 }: WorkspaceSettingsDialogProps) {
   const isAdmin = user?.role === "ADMIN";
   const titleId = useId();
@@ -313,6 +317,7 @@ export function WorkspaceSettingsDialog({
                 storageMeter={storageMeter}
                 isLoggingOut={isLoggingOut}
                 onSignOut={onSignOut}
+                onAccountDeleted={onAccountDeleted}
                 onCloseSettings={handleClose}
                 onSelectPanel={handleSelectPanel}
               />
@@ -449,6 +454,7 @@ export function WorkspaceSettingsDialog({
                 storageMeter={storageMeter}
                 isLoggingOut={isLoggingOut}
                 onSignOut={onSignOut}
+                onAccountDeleted={onAccountDeleted}
                 onCloseSettings={handleClose}
                 onSelectPanel={handleSelectPanel}
               />
