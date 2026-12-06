@@ -695,7 +695,7 @@ export function PdfPreview({ node }: { readonly node: NodeDto }) {
         <VStack
           ref={setViewportEl}
           data-vexel-pdf-viewport=""
-          hAlign="center"
+          hAlign="start"
           gap={isCompactToolbar ? 3 : 5}
           padding={isCompactToolbar ? 3 : 6}
           isScrollable

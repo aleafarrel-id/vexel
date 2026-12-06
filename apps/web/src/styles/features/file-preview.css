@@ -75,9 +75,17 @@
   max-height: calc(100dvh - 6.5rem);
 }
 
+[data-vexel-preview-image-stage][data-zoomed="true"] {
+  justify-content: flex-start !important;
+  align-items: flex-start !important;
+  width: max-content !important;
+  min-width: 100%;
+}
+
 [data-vexel-preview-image][data-zoomed="true"] {
   max-width: none;
   max-height: none;
+  margin: auto;
 }
 
 [data-vexel-preview-image][data-loaded="false"] {
@@ -185,6 +193,7 @@
 
 [data-vexel-pdf-slot="page"] {
   box-shadow: var(--shadow-med);
+  margin-inline: auto;
 }
 
 [data-vexel-pdf-slot="thumb"] {

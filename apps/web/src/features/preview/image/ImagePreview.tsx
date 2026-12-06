@@ -171,7 +171,14 @@ export function ImagePreview({ node }: { readonly node: NodeDto }) {
         isScrollable
       >
         {!isLoaded && <PreviewLoadingBar label="Loading image…" placement="top" />}
-        <Center axis="both" minHeight="100%" width="100%" padding={6}>
+        <Center
+          data-vexel-preview-image-stage=""
+          data-zoomed={!isFitMode ? "true" : "false"}
+          axis="both"
+          minHeight="100%"
+          width="100%"
+          padding={6}
+        >
           <img
             data-vexel-preview-image=""
             data-loaded={isLoaded ? "true" : "false"}

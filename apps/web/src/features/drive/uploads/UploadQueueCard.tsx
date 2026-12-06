@@ -316,7 +316,6 @@ export function UploadQueueCard() {
       variant="default"
       elevation="med"
       padding={0}
-      width={360}
       aria-live="polite"
     >
       <HStack
