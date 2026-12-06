@@ -18,8 +18,9 @@ data/
 .env.*
 !.env.example
 
-# Testing & OS
+# Testing, Editor & OS
 coverage/
+.obsidian/
 .DS_Store
 Thumbs.db
 
