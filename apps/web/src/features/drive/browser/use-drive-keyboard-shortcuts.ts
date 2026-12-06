@@ -379,6 +379,7 @@ export function useDriveKeyboardShortcuts(params: UseDriveKeyboardShortcutsParam
       if (!action) return;
 
       event.preventDefault();
+      event.stopPropagation();
 
       switch (action.type) {
         case "navigate": {

@@ -15,19 +15,40 @@ export interface DriveMobileNavDrawerProps
 export function DriveMobileNavDrawer({
   isOpen,
   onOpenChange,
+  onOpenSettings,
   ...sidebarProps
 }: DriveMobileNavDrawerProps) {
+  const blurActiveElement = () => {
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+  };
+
   return (
     <Drawer
       isOpen={isOpen}
-      onOpenChange={onOpenChange}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) blurActiveElement();
+        onOpenChange(nextOpen);
+      }}
       side="start"
       width={272}
       padding={0}
       label="Workspace navigation"
     >
       <VStack data-vexel-mobile-drawer="" height="100%" width="100%" gap={0}>
-        <DriveSidebar {...sidebarProps} isDrawerMode onCloseDrawer={() => onOpenChange(false)} />
+        <DriveSidebar
+          {...sidebarProps}
+          isDrawerMode
+          onOpenSettings={() => {
+            blurActiveElement();
+            onOpenSettings();
+          }}
+          onCloseDrawer={() => {
+            blurActiveElement();
+            onOpenChange(false);
+          }}
+        />
       </VStack>
     </Drawer>
   );

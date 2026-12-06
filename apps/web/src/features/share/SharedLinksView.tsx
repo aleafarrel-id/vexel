@@ -372,7 +372,7 @@ export function SharedLinksView({
               key: "downloads",
               header: "Downloads",
               sortable: true,
-              width: proportional(0.6, { minWidth: 88 }),
+              width: proportional(0.75, { minWidth: 112 }),
               renderCell: (share: ShareDto) => (
                 <Text type="supporting" hasTabularNumbers>
                   {share.maxDownloads !== null

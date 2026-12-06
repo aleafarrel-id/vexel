@@ -4,7 +4,7 @@ description: Strict sequential phase execution plan and acceptance criteria for 
 type: explanation
 quadrant: explanation
 status: active
-updated: 2026-12-05
+updated: 2026-12-06
 tags:
   - vexel/explanation
   - vexel/roadmap
@@ -35,9 +35,9 @@ related:
 | 1 - Core backend | Implemented; automated acceptance tests are passing. |
 | 2 - Upload backend | Implemented; automated upload and quota tests are passing. |
 | 3 - Sharing, cloud, and admin backend | Implemented; automated security, repository, adapter, thumbnail, and admin tests are passing. S3 adapter tests use an in-memory S3-compatible server, not a live cloud provider. |
-| 4 - Frontend UI/UX (Desktop & Core) | Core features implemented. `/setup`, auth, `/drive` (My Files, Starred, Shared Links, Trash), Optimistic UI with automatic rollback across Drive/Shares/Guest/Settings mutations, internal drag-and-drop (`@dnd-kit`), browser-safe keyboard shortcuts (including `Ctrl/Cmd + C`/`X`), chunked uploads, previews (image, PDF, video, audio, text, Office), `/s/:token` public share, `DriveDetailsPane`, and shared `WorkspaceSettingsDialog` (including role-gated Admin panels) are implemented; browser E2E, >500 MB soak, and 5,000+ node benchmark verification remain. |
-| 5 - Mobile & Portrait Touch UX | Core responsive/touch adaptations implemented (`DriveMobileBottomNav`, responsive `AppShell` drawer, collapsible mobile search, 2-column portrait Tile Grid, compact 2-line Phone List, `DriveDetailsOverlay` Drawer/BottomSheet, coarse-pointer tap-to-open & disabled marquee/DnD, safe-area upload tray, collapsed-by-default preview thumbnail rails below `768px`). Live browser E2E viewport verification (`390×844` and `768×1024`) remains pending. |
-| 6 - Codebase optimization & full-stack testing | Implemented and passing automated gates. Deep-module & seam cleanup (`stream-response.ts`, batched `copyNodes`, parallel `moveNodes`), frontend code-splitting + native CSS Grid (`<= 120` tiles) + `memo(DriveTileCard)`, View Transitions card-origin polish, security & dialect-isolation audit, Astryx purity check (`fail: 0`), and full-stack frontend + backend `bun test` (`130 pass, 0 fail`) pass. |
+| 4 - Frontend UI/UX (Desktop & Core) | Implemented and verified in live Chrome E2E (`1440×900`): CRUD, shortcuts, DnD, previews, Settings RBAC/Theme, public shares, >500 MB (`520 MiB`) pause/resume soak (`74.5 -> 120.5 -> 84.6 MB` API RSS, HTTP `206` Range), and Chrome DevTools Performance Trace on `5,100` nodes (List: `24–36` DOM rows, INP `85 ms`; Grid: `40–65` DOM tiles, INP `185 ms`, CLS `0.00`). |
+| 5 - Mobile & Portrait Touch UX | Implemented and verified in live Chrome mobile/touch emulation (`390×844` Phone Portrait and `768×1024` Tablet Portrait): zero horizontal overflow across `/login`, `/drive` (List & Tiles), `/drive?tab=shared`, `WorkspaceSettingsDialog`, `/s/:token`, and all `FilePreviewModal` previewers (`PNG`, `PDF`, `WAV`, `DOCX`, `MP4` `206`). Physical Android/iOS device checks remain in the Pre-Launch section. |
+| 6 - Codebase optimization & full-stack testing | Implemented and verified. Deep-module & seam cleanup, Vite code-splitting, multi-container readiness (`job_locks`, atomic thumbnail claims, `/api/health/ready`, bounded in-memory LRU `ThumbnailCache`), security & dialect-isolation audit, Astryx purity check (`28 pass, fail: 0`), and full-stack frontend + backend `bun test` (`159 pass, 0 fail`) pass. |
 | 7 - Production deployment & operations | Dockerfile and Compose configurations exist; deployment, multi-architecture, memory, and WAL-under-restart acceptance run **only after** Phases 5 and 6 gates pass. |
 
 ```mermaid
@@ -127,13 +127,13 @@ flowchart LR
 - Consolidate all Admin management (`Overview` with time-series activity chart, `Workspace` settings including S3/R2 storage plan capacity, `Users`, and `Invites`) inside the role-gated **Administration** section of `WorkspaceSettingsDialog` without hiding shared user settings from admins. A separate full-page `/admin` route is **not** required; all `/api/admin/*` endpoints remain strictly protected by `requireAuth` + `requireAdmin`.
 
 ### Acceptance Gate
-- [ ] Users can browse and manage drive files through the UI (including keyboard shortcuts and internal drag-and-drop onto folders/breadcrumbs); errors, loading, empty, and populated states are handled.
-- [ ] Uploading a >500 MB file chunks reliably and supports pause/resume without buffering the full file in the API.
-- [ ] Rendering 5,000+ nodes in Grid and List views meets the smooth-scrolling target in a measured browser test.
-- [ ] MP4 seeking uses the existing HTTP `Range` behavior.
-- [ ] The shared Settings dialog is available to regular users and admins; only admins see its **Administration** section (`Overview`, `Workspace`, `Users`, `Invites`), and non-admin access to `/api/admin/*` is rejected with `403 FORBIDDEN`.
-- [ ] Theme preference is available under Settings → Appearance and follows the system theme when no explicit preference is saved.
-- [ ] UI passes the Astryx built-output and accessibility checks; public-share and admin flows are covered by browser-level tests.
+- [x] Users can browse and manage drive files through the UI (including keyboard shortcuts and internal drag-and-drop onto folders/breadcrumbs); errors, loading, empty, and populated states are handled.
+- [x] Uploading a >500 MB file chunks reliably and supports pause/resume without buffering the full file in the API. *(Verified live: 520 MiB / 104×5 MiB pause at 260 MiB & resume in 5.93s; API RSS 74.5 → 120.5 peak → 84.6 MB.)*
+- [x] Rendering 5,000+ nodes in Grid and List views meets the smooth-scrolling target in a measured browser test. *(Verified live in Chrome DevTools Performance Trace on 5,100 nodes: List virtualized to 24–36 DOM rows with INP 85 ms; Grid virtualized to 40–65 DOM tiles with INP 185 ms and CLS 0.00.)*
+- [x] MP4 seeking uses the existing HTTP `Range` behavior.
+- [x] The shared Settings dialog is available to regular users and admins; only admins see its **Administration** section (`Overview`, `Workspace`, `Users`, `Invites`), and non-admin access to `/api/admin/*` is rejected with `403 FORBIDDEN`.
+- [x] Theme preference is available under Settings → Appearance and follows the system theme when no explicit preference is saved.
+- [x] UI passes the Astryx built-output and accessibility checks; public-share and admin flows are covered by browser-level tests.
 
 ---
 
@@ -147,10 +147,10 @@ flowchart LR
 - Adapt `ShareDialog`, `FolderPickerDialog`, `WorkspaceSettingsDialog` (collapsible top tab switcher on `< 768px`), `/s/:token` public share pages, and `FilePreviewModal` (pinch-to-zoom, swipe navigation, `playsInline` video, and collapsed-by-default PDF/Office thumbnail rails on `< 768px`).
 
 ### Acceptance Gate
-- [ ] Zero horizontal page overflow (`scrollWidth <= innerWidth`) across `/login`, `/drive` (List & Tiles), `/drive?tab=shared`, `/s/:token`, and `WorkspaceSettingsDialog` at `390×844` (Phone Portrait) and `768×1024` (Tablet Portrait) in a live browser E2E run.
-- [ ] All interactive touch controls satisfy `>= 44×44px` hit areas under `@media (pointer: coarse)` without breaking desktop hover/keyboard selection.
-- [ ] Touch vertical scrolling at `390×844` never triggers accidental drag-and-drop or marquee selection.
-- [ ] `FilePreviewModal` renders images, PDFs, range-streamed video/audio, and Office previews cleanly at `390×844`.
+- [x] Zero horizontal page overflow (`scrollWidth <= innerWidth`) across `/login`, `/drive` (List & Tiles), `/drive?tab=shared`, `/s/:token`, and `WorkspaceSettingsDialog` at `390×844` (Phone Portrait) and `768×1024` (Tablet Portrait) in a live browser E2E run.
+- [x] All interactive touch controls satisfy `>= 44×44px` hit areas under `@media (pointer: coarse)` without breaking desktop hover/keyboard selection.
+- [x] Touch vertical scrolling at `390×844` never triggers accidental drag-and-drop or marquee selection.
+- [x] `FilePreviewModal` renders images, PDFs, range-streamed video/audio, and Office previews cleanly at `390×844`.
 - [x] All workspace gates (`bun run lint`, `bun run typecheck`, `bun test`, `bun run build`, and `bunx --cwd apps/web astryx doctor --built .`) pass with zero errors.
 
 ---

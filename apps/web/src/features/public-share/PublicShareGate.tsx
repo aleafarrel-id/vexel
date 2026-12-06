@@ -96,30 +96,40 @@ export function PublicSharePasswordGate({
           </VStack>
         </HStack>
 
-        <TextInput
-          type="password"
-          label="Password"
-          placeholder="Enter password"
-          startIcon={LockIcon}
-          value={password}
-          status={errorMessage ? { type: "error", message: errorMessage } : undefined}
-          onChange={(val) => {
-            setPassword(val);
-            if (errorMessage) setErrorMessage(null);
+        <form
+          noValidate
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSubmit();
           }}
-          onEnter={handleSubmit}
-          hasAutoFocus
-          isDisabled={isPending}
-          width="100%"
-        />
+        >
+          <VStack gap={4} width="100%">
+            <TextInput
+              type="password"
+              label="Password"
+              placeholder="Enter password"
+              autoComplete="current-password"
+              startIcon={LockIcon}
+              value={password}
+              status={errorMessage ? { type: "error", message: errorMessage } : undefined}
+              onChange={(val) => {
+                setPassword(val);
+                if (errorMessage) setErrorMessage(null);
+              }}
+              hasAutoFocus
+              isDisabled={isPending}
+              width="100%"
+            />
 
-        <Button
-          variant="primary"
-          label="Continue"
-          isLoading={isPending}
-          width="100%"
-          onClick={handleSubmit}
-        />
+            <Button
+              type="submit"
+              variant="primary"
+              label="Continue"
+              isLoading={isPending}
+              width="100%"
+            />
+          </VStack>
+        </form>
       </VStack>
     </AuthShell>
   );
