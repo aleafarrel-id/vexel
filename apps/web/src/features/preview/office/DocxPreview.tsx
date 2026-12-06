@@ -144,7 +144,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
     if (!docxDoc || !viewportHostEl) return;
 
     const isMobile = typeof window !== "undefined" && window.innerWidth < 640;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = Math.min(window.devicePixelRatio || 1, isMobile ? 1.5 : 2);
     const pad = isMobile ? 12 : 24;
 
     const viewer = DocxScrollViewer.fromDocument(viewportHostEl, docxDoc, {

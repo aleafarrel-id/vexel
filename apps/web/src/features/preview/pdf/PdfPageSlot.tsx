@@ -72,7 +72,8 @@ export function PdfPageSlot({
         const context = canvas.getContext("2d");
         if (!context) return;
 
-        const maxDpr = variant === "thumb" ? 1.5 : 2;
+        const isMobile = typeof window !== "undefined" && window.innerWidth < 640;
+        const maxDpr = variant === "thumb" || isMobile ? 1.5 : 2;
         const dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
         const viewport = page.getViewport({ scale });
         const cssWidth = Math.max(1, Math.floor(viewport.width));

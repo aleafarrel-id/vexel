@@ -9,6 +9,7 @@ import { Icon } from "@astryxdesign/core/Icon";
 import { Layout, LayoutContent, LayoutHeader } from "@astryxdesign/core/Layout";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
@@ -174,6 +175,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
 
   const viewMode = useViewStore((s) => s.viewMode);
   const setViewMode = useViewStore((s) => s.setViewMode);
+  const isPhoneViewport = useMediaQuery("(max-width: 639px)");
   const [sortBy, setSortBy] = useState<NodeSortField>("name");
   const [sortDir, setSortDir] = useState<SortDirection>("asc");
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
@@ -357,95 +359,133 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
     [],
   );
 
-  const rootCrumbId = breadcrumbs[0]?.id ?? null;
+  const rootCrumb = breadcrumbs[0] ?? null;
+  const currentCrumb =
+    breadcrumbs.length > 1 ? (breadcrumbs[breadcrumbs.length - 1] ?? null) : null;
+  const middleCrumbs = breadcrumbs.length > 2 ? breadcrumbs.slice(1, -1) : [];
+  const collapsedBreadcrumbMenuItems: DropdownMenuOption[] = middleCrumbs.map((crumb) => ({
+    label: crumb.name,
+    icon: FolderIcon,
+    onClick: () => handleNavigateFolder(crumb.id),
+  }));
+
+  const shareBreadcrumbOrTitle =
+    info.type === "FOLDER" && rootCrumb && currentCrumb ? (
+      <VStack data-vexel-drive-breadcrumbs="" gap={0} width="100%">
+        <Breadcrumbs
+          label="Shared folder path"
+          separator={<Icon icon={ChevronRightIcon} size="sm" color="secondary" />}
+        >
+          <BreadcrumbItem onClick={() => handleNavigateFolder(null)}>
+            {rootCrumb.name}
+          </BreadcrumbItem>
+          {middleCrumbs.length > 0 && (
+            <BreadcrumbItem>
+              <DropdownMenu
+                renderTrigger={(triggerProps) => (
+                  <Button {...triggerProps} variant="ghost" size="sm" label="…" />
+                )}
+                placement="below"
+                alignment="start"
+                menuWidth={220}
+                items={collapsedBreadcrumbMenuItems}
+              />
+            </BreadcrumbItem>
+          )}
+          <BreadcrumbItem isCurrent>{currentCrumb.name}</BreadcrumbItem>
+        </Breadcrumbs>
+      </VStack>
+    ) : (
+      <VStack data-vexel-truncate-wrap="" gap={0} width="100%">
+        <Heading level={1} maxLines={1}>
+          {info.name}
+        </Heading>
+      </VStack>
+    );
+
+  const shareActions = (
+    <HStack data-vexel-toolbar-actions="" vAlign="center" gap={2} wrap="nowrap">
+      {info.allowDownload && info.type === "FOLDER" && (
+        <Button
+          variant={isEditor ? "secondary" : "primary"}
+          size="sm"
+          label="Download all"
+          isIconOnly={isPhoneViewport && isEditor}
+          icon={<Icon icon={DownloadIcon} size="sm" />}
+          isDisabled={nodesQuery.isPending || sortedItems.length === 0}
+          onClick={() => void handleDownloadTargets()}
+        />
+      )}
+      {info.allowDownload && info.type === "FILE" && sharedSingleFile && (
+        <Button
+          variant="primary"
+          size="sm"
+          label="Download"
+          icon={<Icon icon={DownloadIcon} size="sm" />}
+          href={getPublicShareDownloadUrl(token, sharedSingleFile.id)}
+        />
+      )}
+      {isEditor && (
+        <DropdownMenu
+          renderTrigger={(triggerProps) => (
+            <Button
+              {...triggerProps}
+              variant="primary"
+              size="sm"
+              label="New"
+              icon={<Icon icon={PlusIcon} size="sm" />}
+            />
+          )}
+          placement="below"
+          alignment="end"
+          menuWidth={180}
+          items={createMenuItems}
+        />
+      )}
+    </HStack>
+  );
 
   return (
     <VStack data-vexel-public-share-shell="" width="100%" gap={0}>
       <Layout
         height="fill"
         header={
-          <LayoutHeader label="Shared workspace" padding={4}>
-            <HStack hAlign="between" vAlign="center" gap={3} wrap="wrap">
-              <HStack vAlign="center" gap={3} wrap="wrap">
-                <img src="/vexel-logo.svg" alt="Vexel" width={28} height={28} />
-                {info.type === "FOLDER" && breadcrumbs.length > 1 ? (
-                  <VStack data-vexel-drive-breadcrumbs="" gap={0}>
-                    <Breadcrumbs
-                      label="Shared folder path"
-                      separator={<Icon icon={ChevronRightIcon} size="sm" color="secondary" />}
-                    >
-                      {breadcrumbs.map((crumb, index) => {
-                        const isLast = index === breadcrumbs.length - 1;
-                        const isRoot = crumb.id === rootCrumbId;
-                        return (
-                          <BreadcrumbItem
-                            key={crumb.id}
-                            isCurrent={isLast}
-                            onClick={
-                              isLast
-                                ? undefined
-                                : () => handleNavigateFolder(isRoot ? null : crumb.id)
-                            }
-                          >
-                            {crumb.name}
-                          </BreadcrumbItem>
-                        );
-                      })}
-                    </Breadcrumbs>
-                  </VStack>
-                ) : (
-                  <Heading level={1}>{info.name}</Heading>
-                )}
-
-                <HStack vAlign="center" gap={1.5}>
-                  <Badge variant="neutral" label={isEditor ? "Can edit" : "Can view"} />
-                  {info.expiresAt !== null && (
-                    <Text type="supporting" size="xsm" hasTabularNumbers>
-                      Ends {formatShareDate(info.expiresAt)}
-                    </Text>
-                  )}
+          <LayoutHeader label="Shared workspace" padding={isPhoneViewport ? 3 : 4}>
+            {isPhoneViewport ? (
+              <VStack gap={2} width="100%">
+                <HStack hAlign="between" vAlign="center" gap={2} wrap="nowrap" width="100%">
+                  <HStack vAlign="center" gap={2} wrap="nowrap">
+                    <img src="/vexel-logo.svg" alt="Vexel" width={26} height={26} />
+                    <Badge variant="neutral" label={isEditor ? "Can edit" : "Can view"} />
+                  </HStack>
+                  {shareActions}
                 </HStack>
-              </HStack>
-
-              <HStack vAlign="center" gap={2}>
-                {info.allowDownload && info.type === "FOLDER" && (
-                  <Button
-                    variant={isEditor ? "secondary" : "primary"}
-                    size="sm"
-                    label="Download all"
-                    icon={<Icon icon={DownloadIcon} size="sm" />}
-                    isDisabled={nodesQuery.isPending || sortedItems.length === 0}
-                    onClick={() => void handleDownloadTargets()}
-                  />
+                <HStack vAlign="center" gap={2} wrap="nowrap" width="100%">
+                  {shareBreadcrumbOrTitle}
+                </HStack>
+                {info.expiresAt !== null && (
+                  <Text type="supporting" size="xsm" hasTabularNumbers>
+                    Ends {formatShareDate(info.expiresAt)}
+                  </Text>
                 )}
-                {info.allowDownload && info.type === "FILE" && sharedSingleFile && (
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    label="Download"
-                    icon={<Icon icon={DownloadIcon} size="sm" />}
-                    href={getPublicShareDownloadUrl(token, sharedSingleFile.id)}
-                  />
-                )}
-                {isEditor && (
-                  <DropdownMenu
-                    renderTrigger={(triggerProps) => (
-                      <Button
-                        {...triggerProps}
-                        variant="primary"
-                        size="sm"
-                        label="New"
-                        icon={<Icon icon={PlusIcon} size="sm" />}
-                      />
+              </VStack>
+            ) : (
+              <HStack hAlign="between" vAlign="center" gap={3} wrap="nowrap" width="100%">
+                <HStack data-vexel-public-share-title="" vAlign="center" gap={3} wrap="nowrap">
+                  <img src="/vexel-logo.svg" alt="Vexel" width={28} height={28} />
+                  {shareBreadcrumbOrTitle}
+                  <HStack data-vexel-toolbar-actions="" vAlign="center" gap={1.5} wrap="nowrap">
+                    <Badge variant="neutral" label={isEditor ? "Can edit" : "Can view"} />
+                    {info.expiresAt !== null && (
+                      <Text type="supporting" size="xsm" hasTabularNumbers>
+                        Ends {formatShareDate(info.expiresAt)}
+                      </Text>
                     )}
-                    placement="below"
-                    alignment="end"
-                    menuWidth={180}
-                    items={createMenuItems}
-                  />
-                )}
+                  </HStack>
+                </HStack>
+                {shareActions}
               </HStack>
-            </HStack>
+            )}
           </LayoutHeader>
         }
         content={
@@ -453,7 +493,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
             {info.type === "FILE" ? (
               <Center axis="both" height="100%" width="100%" padding={4}>
                 {sharedSingleFile ? (
-                  <Card variant="default" padding={6} width={440}>
+                  <Card data-vexel-share-file-card="" variant="default" padding={6} width="100%">
                     <VStack hAlign="center" gap={4} width="100%">
                       <NodePreview node={sharedSingleFile} size="lg" />
                       <VStack data-vexel-truncate-wrap="" hAlign="center" gap={1} width="100%">

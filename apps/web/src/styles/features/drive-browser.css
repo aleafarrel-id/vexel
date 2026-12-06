@@ -430,6 +430,16 @@
   background-color: var(--color-background-body);
 }
 
+[data-vexel-public-share-title] {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 14rem;
+}
+
+[data-vexel-share-file-card] {
+  max-width: min(440px, 100%);
+}
+
 /* Canvas, marquee selection box & OS drop overlay */
 [data-vexel-drive-canvas] {
   position: relative;
@@ -456,25 +466,48 @@
   overflow: hidden;
 }
 
-[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs {
+[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs,
+[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs ol {
+  display: flex;
   flex-wrap: nowrap;
+  align-items: center;
+  min-width: 0;
   max-width: 100%;
   overflow: hidden;
 }
 
-[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs > li {
+[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs li {
+  display: inline-flex;
+  align-items: center;
   min-width: 0;
   max-width: 100%;
   flex-shrink: 0;
+  white-space: nowrap;
 }
 
-[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs > li:last-child {
+[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs li:first-child {
+  flex: 0 1 auto;
+  max-width: 12rem;
+}
+
+[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs li:first-child > a,
+[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs li:first-child > button,
+[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs li:first-child > span:not([aria-hidden="true"]) {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs li:last-child {
   flex: 1 1 auto;
   min-width: 0;
 }
 
-[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs > li:last-child > * {
+[data-vexel-drive-breadcrumbs] .astryx-breadcrumbs li:last-child > *:not([aria-hidden="true"]) {
   display: block;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -943,6 +976,10 @@
 
   [data-vexel-drive-breadcrumbs] .astryx-breadcrumbs {
     font-size: var(--font-size-base);
+  }
+
+  [data-vexel-drive-breadcrumbs] .astryx-breadcrumbs li:first-child {
+    max-width: 8.5rem;
   }
 
   [data-vexel-drive-tiles] {
