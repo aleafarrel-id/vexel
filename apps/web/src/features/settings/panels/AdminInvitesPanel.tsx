@@ -277,7 +277,7 @@ export function AdminInvitesPanel({ onOpenWorkspaceSettings }: AdminInvitesPanel
                 icon={LinkIcon}
                 control={
                   <Button
-                    variant="ghost"
+                    variant="secondary"
                     size="sm"
                     label="Revoke"
                     icon={<Icon icon={TrashIcon} size="sm" />}

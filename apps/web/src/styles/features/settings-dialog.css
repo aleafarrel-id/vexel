@@ -12,38 +12,96 @@ dialog:has([data-vexel-settings-shell]:not([data-vexel-settings-shell="mobile"])
   overflow: hidden;
 }
 
-[data-vexel-settings-shell="mobile"] {
+/* ==========================================================================
+   Mobile Two-Level Settings (Fullscreen Astryx Layout: Master -> Detail)
+   ========================================================================== */
+[data-vexel-msettings-shell] {
   height: 100%;
-  display: flex;
-  flex-direction: column;
-}
-
-[data-vexel-settings-mobile-body] {
-  flex: 1;
+  width: 100%;
   min-height: 0;
+  background-color: var(--color-background-body);
   overflow: hidden;
 }
 
-[data-vexel-settings-mobile-rail] {
-  flex-shrink: 0;
-  width: 3.25rem;
-  height: 100%;
-  overflow-y: auto;
-  overflow-x: hidden;
+[data-vexel-msettings-header-title] {
+  flex: 1;
+  min-width: 0;
+}
+
+[data-vexel-msettings-heading]:focus {
+  outline: none;
+}
+
+[data-vexel-msettings-content] {
+  min-height: 0;
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: none;
-  border-inline-end: 1px solid var(--color-border);
-  background-color: color-mix(in srgb, var(--color-background-card) 55%, transparent);
+  contain: layout style;
+  container-type: inline-size;
+  container-name: settings-panel;
 }
 
-[data-vexel-settings-rail-divider] {
-  width: 1.75rem;
-  padding-block: var(--spacing-1);
+[data-vexel-msettings-list],
+[data-vexel-msettings-detail] {
+  padding-block-end: calc(var(--spacing-8) + env(safe-area-inset-bottom, 0px));
 }
 
-[data-vexel-settings-mobile-rail]::-webkit-scrollbar {
-  display: none;
+[data-vexel-msettings-list] > *,
+[data-vexel-msettings-detail] > * {
+  flex-shrink: 0;
+}
+
+[data-vexel-msettings-list] .astryx-card {
+  overflow: hidden;
+}
+
+[data-vexel-msettings-row-lead] {
+  flex: 1;
+  min-width: 0;
+}
+
+[data-vexel-msettings-row-text] {
+  flex: 1;
+  min-width: 0;
+}
+
+[data-vexel-msettings-view="push"] {
+  animation: vexel-msettings-push 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+[data-vexel-msettings-view="pop"] {
+  animation: vexel-msettings-pop 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes vexel-msettings-push {
+  from {
+    opacity: 0;
+    transform: translateX(1.25rem);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes vexel-msettings-pop {
+  from {
+    opacity: 0;
+    transform: translateX(-0.75rem);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-vexel-msettings-view="push"],
+  [data-vexel-msettings-view="pop"] {
+    animation: none;
+  }
 }
 
 [data-vexel-settings-nav] {
@@ -72,9 +130,7 @@ dialog:has([data-vexel-settings-shell]:not([data-vexel-settings-shell="mobile"])
   position: relative;
 }
 
-[data-vexel-settings-shell="mobile"] [data-vexel-settings-pane] {
-  padding-block-end: var(--spacing-6);
-}
+/* Spacing for detail panes is handled by [data-vexel-msettings-shell] above */
 
 [data-vexel-settings-close-anchor] {
   position: sticky;
@@ -155,6 +211,11 @@ dialog:has([data-vexel-settings-shell]:not([data-vexel-settings-shell="mobile"])
     max-width: 100%;
   }
 
+  [data-vexel-settings-row-control] [role="radiogroup"] > *,
+  [data-vexel-settings-user-expand] [role="radiogroup"] > * {
+    flex: 1 1 0%;
+  }
+
   [data-vexel-chart-summary] {
     min-height: 4rem;
   }
@@ -189,7 +250,7 @@ dialog:has([data-vexel-settings-shell]:not([data-vexel-settings-shell="mobile"])
   background-color: var(--color-accent);
 }
 
-/* Narrow-viewport mobile rail replaces horizontal tab strip */
+/* Mobile Settings uses full-width two-level navigation (see above) */
 
 /* Admin inline panels & copyable token boxes */
 [data-vexel-settings-flex-input] {

@@ -78,8 +78,8 @@ export const DRIVE_SHORTCUT_GROUPS: readonly DriveShortcutGroup[] = [
       },
       {
         id: "select-all",
-        label: "Select all items",
-        description: "Select every item currently loaded in this folder or tab.",
+        label: "Select or deselect all",
+        description: "Select every item in this view, or press again to clear the selection.",
         keys: [["Ctrl / ⌘", "A"]],
       },
       {

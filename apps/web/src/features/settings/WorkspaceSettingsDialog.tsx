@@ -1,4 +1,3 @@
-import { BottomSheet } from "@astryxdesign/core/BottomSheet";
 import { Dialog } from "@astryxdesign/core/Dialog";
 import { Divider } from "@astryxdesign/core/Divider";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -11,7 +10,16 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import type { PublicUser } from "@vexel/shared/core";
-import { Fragment, Suspense, lazy, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useState,
+} from "react";
 import { CloseIcon, SearchIcon } from "../../lib/icons";
 import "../../styles/features/settings-dialog.css";
 import type { StorageMeterState } from "../drive/layout/storage-meter";
@@ -49,6 +57,9 @@ const LazyAdminUsersPanel = lazy(() =>
 const LazyAdminInvitesPanel = lazy(() =>
   import("./panels/AdminInvitesPanel").then((mod) => ({ default: mod.AdminInvitesPanel })),
 );
+const LazyMobileSettingsView = lazy(() =>
+  import("./MobileSettingsView").then((mod) => ({ default: mod.MobileSettingsView })),
+);
 
 function SettingsPanelFallback() {
   return (
@@ -59,7 +70,7 @@ function SettingsPanelFallback() {
   );
 }
 
-const NARROW_VIEWPORT_QUERY = "(max-width: 640px)";
+const NARROW_VIEWPORT_QUERY = "(max-width: 767px)";
 
 export interface WorkspaceSettingsDialogProps {
   readonly isOpen: boolean;
@@ -127,29 +138,26 @@ function SettingsPanelBody({
   return <Suspense fallback={<SettingsPanelFallback />}>{renderPanel()}</Suspense>;
 }
 
-/**
- * Shared two-pane Settings Dialog following Astryx's official `settings-dialog` template:
- * - Searchable grouped sidebar navigation on the left, scrollable content pane with pinned close on the right.
- * - Available to every authenticated user (Profile, Login & security, Appearance).
- * - Role-gates Administration panels (Overview & monitoring, Workspace settings, Users, Invites) to ADMIN accounts.
- */
-export function WorkspaceSettingsDialog({
+function DesktopSettingsView({
   isOpen,
   onOpenChange,
   user,
-  storageMeter,
   isLoggingOut,
-  onSignOut,
-  onAccountDeleted,
-}: WorkspaceSettingsDialogProps) {
+  renderPanelBody,
+}: {
+  readonly isOpen: boolean;
+  readonly onOpenChange: (isOpen: boolean) => void;
+  readonly user: PublicUser | null;
+  readonly isLoggingOut: boolean;
+  readonly renderPanelBody: (
+    panelId: SettingsPanelId,
+    onSelectPanel: (panelId: SettingsPanelId) => void,
+  ) => ReactNode;
+}) {
   const isAdmin = user?.role === "ADMIN";
   const titleId = useId();
-  const isNarrow = useMediaQuery(NARROW_VIEWPORT_QUERY);
-
   const [activePanelId, setActivePanelId] = useState<SettingsPanelId>("profile");
   const [searchQuery, setSearchQuery] = useState("");
-  const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
-  const mobileSearchWrapRef = useRef<HTMLDivElement | null>(null);
 
   const visibleGroups = useMemo(() => getVisibleSettingsGroups(isAdmin), [isAdmin]);
   const visiblePanels = useMemo(() => getVisibleSettingsPanels(isAdmin), [isAdmin]);
@@ -162,191 +170,34 @@ export function WorkspaceSettingsDialog({
   useEffect(() => {
     if (!isOpen) return;
     setSearchQuery("");
-    setIsMobileSearchOpen(false);
     if (!visiblePanels.some((panel) => panel.id === activePanelId)) {
       setActivePanelId("profile");
     }
   }, [activePanelId, isOpen, visiblePanels]);
-
-  useEffect(() => {
-    if (!isNarrow || !isMobileSearchOpen) return;
-    const raf = window.requestAnimationFrame(() => {
-      mobileSearchWrapRef.current?.querySelector<HTMLInputElement>("input")?.focus();
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [isMobileSearchOpen, isNarrow]);
 
   const activePanel: SettingsPanelMeta | undefined =
     visiblePanels.find((panel) => panel.id === activePanelId) ?? visiblePanels[0];
 
   const isSearching = searchQuery.trim().length > 0;
 
-  const handleSelectPanel = (panelId: SettingsPanelId) => {
+  const handleSelectPanel = useCallback((panelId: SettingsPanelId) => {
     setActivePanelId(panelId);
     setSearchQuery("");
-    setIsMobileSearchOpen(false);
-  };
+  }, []);
 
-  const handleToggleMobileSearch = () => {
-    setIsMobileSearchOpen((prev) => {
-      if (prev) {
-        setSearchQuery("");
-      }
-      return !prev;
-    });
-  };
-
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
+    if (isLoggingOut) return;
     onOpenChange(false);
-  };
-
-  const showMobileSearch = isMobileSearchOpen || isSearching;
-
-  const mobileContent = user && activePanel && (
-    <VStack data-vexel-settings-shell="mobile" gap={0}>
-      <HStack hAlign="between" vAlign="center" paddingInline={4} paddingBlock={3} gap={2}>
-        <Heading id={titleId} level={2} maxLines={1}>
-          {isAdmin ? "Workspace Settings" : "Settings"}
-        </Heading>
-        <HStack vAlign="center" gap={1}>
-          <IconButton
-            variant={showMobileSearch ? "secondary" : "ghost"}
-            size="sm"
-            label={showMobileSearch ? "Hide settings search" : "Search settings"}
-            aria-expanded={showMobileSearch}
-            icon={<Icon icon={SearchIcon} size="md" />}
-            onClick={handleToggleMobileSearch}
-          />
-          <IconButton
-            variant="ghost"
-            size="sm"
-            label="Close settings"
-            icon={<Icon icon={CloseIcon} size="md" />}
-            onClick={handleClose}
-          />
-        </HStack>
-      </HStack>
-      {showMobileSearch && (
-        <>
-          <Divider />
-          <VStack ref={mobileSearchWrapRef} paddingInline={4} paddingBlock={2} width="100%">
-            <TextInput
-              type="search"
-              size="sm"
-              label="Search settings"
-              isLabelHidden
-              placeholder="Search settings"
-              startIcon={SearchIcon}
-              hasClear
-              value={searchQuery}
-              onChange={setSearchQuery}
-              width="100%"
-            />
-          </VStack>
-        </>
-      )}
-      <Divider />
-      <HStack data-vexel-settings-mobile-body="" height="100%" width="100%" gap={0} align="stretch">
-        <VStack
-          data-vexel-settings-mobile-rail=""
-          hAlign="center"
-          gap={1.5}
-          paddingBlock={3}
-          paddingInline={1.5}
-          aria-label="Settings sections"
-        >
-          {isSearching
-            ? matchedPanels.map((panel) => {
-                const isSelected = panel.id === activePanel.id;
-                return (
-                  <IconButton
-                    key={panel.id}
-                    variant={isSelected ? "primary" : "ghost"}
-                    size="md"
-                    label={panel.label}
-                    aria-current={isSelected ? "page" : undefined}
-                    icon={<Icon icon={panel.icon} size="md" />}
-                    onClick={() => handleSelectPanel(panel.id)}
-                  />
-                );
-              })
-            : visibleGroups.map((group, groupIndex) => {
-                const groupPanels = visiblePanels.filter((p) => p.group === group.id);
-                if (groupPanels.length === 0) return null;
-                return (
-                  <Fragment key={group.id}>
-                    {groupIndex > 0 && (
-                      <VStack data-vexel-settings-rail-divider="" gap={0} aria-hidden="true">
-                        <Divider variant="subtle" />
-                      </VStack>
-                    )}
-                    {groupPanels.map((panel) => {
-                      const isSelected = panel.id === activePanel.id;
-                      return (
-                        <IconButton
-                          key={panel.id}
-                          variant={isSelected ? "primary" : "ghost"}
-                          size="md"
-                          label={panel.label}
-                          aria-current={isSelected ? "page" : undefined}
-                          icon={<Icon icon={panel.icon} size="md" />}
-                          onClick={() => handleSelectPanel(panel.id)}
-                        />
-                      );
-                    })}
-                  </Fragment>
-                );
-              })}
-        </VStack>
-        <VStack data-vexel-settings-pane="" padding={3} gap={3}>
-          {isSearching && matchedPanels.length === 0 ? (
-            <Text type="supporting" color="secondary">
-              No matching settings
-            </Text>
-          ) : (
-            <>
-              <VStack gap={0.5}>
-                <Heading level={3}>{activePanel.title}</Heading>
-                <Text type="supporting" size="xsm" color="secondary">
-                  {activePanel.description}
-                </Text>
-              </VStack>
-              <SettingsPanelBody
-                panelId={activePanel.id}
-                user={user}
-                storageMeter={storageMeter}
-                isLoggingOut={isLoggingOut}
-                onSignOut={onSignOut}
-                onAccountDeleted={onAccountDeleted}
-                onCloseSettings={handleClose}
-                onSelectPanel={handleSelectPanel}
-              />
-            </>
-          )}
-        </VStack>
-      </HStack>
-    </VStack>
-  );
-
-  if (isNarrow) {
-    return (
-      <BottomSheet
-        isOpen={isOpen}
-        onOpenChange={onOpenChange}
-        height="tall"
-        padding={0}
-        label={isAdmin ? "Workspace Settings" : "Settings"}
-      >
-        {mobileContent}
-      </BottomSheet>
-    );
-  }
+  }, [isLoggingOut, onOpenChange]);
 
   return (
     <Dialog
       isOpen={isOpen}
-      onOpenChange={onOpenChange}
-      purpose="info"
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && isLoggingOut) return;
+        onOpenChange(nextOpen);
+      }}
+      purpose={isLoggingOut ? "required" : "info"}
       width={1060}
       maxHeight="min(760px, calc(100dvh - 2rem))"
       padding={0}
@@ -436,6 +287,7 @@ export function WorkspaceSettingsDialog({
                     size="sm"
                     label="Close settings"
                     tooltip="Close"
+                    isDisabled={isLoggingOut}
                     icon={<Icon icon={CloseIcon} size="md" />}
                     onClick={handleClose}
                   />
@@ -449,20 +301,76 @@ export function WorkspaceSettingsDialog({
                 </Text>
               </VStack>
 
-              <SettingsPanelBody
-                panelId={activePanel.id}
-                user={user}
-                storageMeter={storageMeter}
-                isLoggingOut={isLoggingOut}
-                onSignOut={onSignOut}
-                onAccountDeleted={onAccountDeleted}
-                onCloseSettings={handleClose}
-                onSelectPanel={handleSelectPanel}
-              />
+              {renderPanelBody(activePanel.id, handleSelectPanel)}
             </VStack>
           </HStack>
         </VStack>
       )}
     </Dialog>
+  );
+}
+
+/**
+ * Shared responsive Settings Dialog dispatcher:
+ * - Desktop (`>= 768px`): Two-pane Astryx dialog with searchable `SideNav`.
+ * - Mobile (`< 768px`): Lazy-loaded full-screen two-level `MobileSettingsView` (0 bytes on desktop).
+ * - Role-gates Administration panels strictly to `ADMIN` accounts.
+ */
+export function WorkspaceSettingsDialog({
+  isOpen,
+  onOpenChange,
+  user,
+  storageMeter,
+  isLoggingOut,
+  onSignOut,
+  onAccountDeleted,
+}: WorkspaceSettingsDialogProps) {
+  const isNarrow = useMediaQuery(NARROW_VIEWPORT_QUERY);
+
+  const handleClose = useCallback(() => {
+    onOpenChange(false);
+  }, [onOpenChange]);
+
+  const renderPanelBody = useCallback(
+    (panelId: SettingsPanelId, onSelectPanel: (nextPanelId: SettingsPanelId) => void) =>
+      user ? (
+        <SettingsPanelBody
+          panelId={panelId}
+          user={user}
+          storageMeter={storageMeter}
+          isLoggingOut={isLoggingOut}
+          onSignOut={onSignOut}
+          onAccountDeleted={onAccountDeleted}
+          onCloseSettings={handleClose}
+          onSelectPanel={onSelectPanel}
+        />
+      ) : null,
+    [handleClose, isLoggingOut, onAccountDeleted, onSignOut, storageMeter, user],
+  );
+
+  if (isNarrow) {
+    return (
+      <Suspense fallback={null}>
+        <LazyMobileSettingsView
+          isOpen={isOpen}
+          onOpenChange={onOpenChange}
+          user={user}
+          storageMeter={storageMeter}
+          isLoggingOut={isLoggingOut}
+          onSignOut={onSignOut}
+          renderPanelBody={renderPanelBody}
+        />
+      </Suspense>
+    );
+  }
+
+  return (
+    <DesktopSettingsView
+      isOpen={isOpen}
+      onOpenChange={onOpenChange}
+      user={user}
+      isLoggingOut={isLoggingOut}
+      renderPanelBody={renderPanelBody}
+    />
   );
 }

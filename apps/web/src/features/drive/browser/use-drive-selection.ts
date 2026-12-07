@@ -129,6 +129,15 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
     [clearSelection, items],
   );
 
+  const selectedNodes = useMemo(
+    () => items.filter((item) => selectedIds.has(item.id)),
+    [items, selectedIds],
+  );
+
+  const selectedCount = selectedNodes.length;
+  const isAllSelected = items.length > 0 && selectedCount === items.length;
+  const isIndeterminate = selectedCount > 0 && selectedCount < items.length;
+
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
@@ -138,25 +147,21 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
       if (event.key === "Escape" && selectedIds.size > 0) {
         event.preventDefault();
         clearSelection();
-      } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+      } else if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === "a"
+      ) {
         if (items.length === 0) return;
         event.preventDefault();
-        setAllSelected(true);
+        setAllSelected(!isAllSelected);
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [clearSelection, items.length, selectedIds.size, setAllSelected]);
-
-  const selectedNodes = useMemo(
-    () => items.filter((item) => selectedIds.has(item.id)),
-    [items, selectedIds],
-  );
-
-  const selectedCount = selectedNodes.length;
-  const isAllSelected = items.length > 0 && selectedCount === items.length;
-  const isIndeterminate = selectedCount > 0 && selectedCount < items.length;
+  }, [clearSelection, isAllSelected, items.length, selectedIds.size, setAllSelected]);
 
   const isItemSelected = useCallback((id: string) => selectedIds.has(id), [selectedIds]);
 

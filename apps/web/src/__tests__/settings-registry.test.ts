@@ -2,10 +2,14 @@ import { describe, expect, test } from "bun:test";
 import type { AdminInviteDto } from "@vexel/shared/core";
 import {
   QUOTA_PRESET_OPTIONS,
+  SETTINGS_PANELS,
   buildByteSelectorOptions,
   getInviteStatus,
+  getMobileSettingsPanels,
   getVisibleSettingsGroups,
   getVisibleSettingsPanels,
+  resolveSafeMobilePanel,
+  searchMobileSettingsPanels,
   searchSettingsPanels,
 } from "../features/settings/settings-registry";
 
@@ -55,6 +59,36 @@ describe("settings-registry helpers", () => {
     expect(searchSettingsPanels("invite", false)).toEqual([]);
     expect(searchSettingsPanels("invite", true).map((p) => p.id)).toEqual(["admin-invites"]);
     expect(searchSettingsPanels("disk", true).map((p) => p.id)).toEqual(["admin-overview"]);
+  });
+
+  test("mobile settings helpers omit desktop-only panels, enforce RBAC, and clear stale admin panel IDs", () => {
+    for (const panel of SETTINGS_PANELS) {
+      expect(panel.mobileSubtitle.trim().length).toBeGreaterThan(0);
+    }
+
+    const mobileMemberPanels = getMobileSettingsPanels(false);
+    expect(mobileMemberPanels.map((p) => p.id)).toEqual(["profile", "security", "appearance"]);
+
+    const mobileAdminPanels = getMobileSettingsPanels(true);
+    expect(mobileAdminPanels.map((p) => p.id)).toEqual([
+      "profile",
+      "security",
+      "appearance",
+      "admin-overview",
+      "admin-workspace",
+      "admin-users",
+      "admin-invites",
+    ]);
+
+    expect(searchMobileSettingsPanels("f2", true)).toEqual([]);
+    expect(searchMobileSettingsPanels("invite", false)).toEqual([]);
+    expect(searchMobileSettingsPanels("invite", true).map((p) => p.id)).toEqual(["admin-invites"]);
+
+    // Mid-session admin demotion safely falls back to root instead of keeping a stale admin panel ID.
+    expect(resolveSafeMobilePanel("admin-users", mobileAdminPanels)?.id).toBe("admin-users");
+    expect(resolveSafeMobilePanel("admin-users", mobileMemberPanels)).toBeNull();
+    expect(resolveSafeMobilePanel("shortcuts", mobileAdminPanels)).toBeNull();
+    expect(resolveSafeMobilePanel(null, mobileMemberPanels)).toBeNull();
   });
 
   test("buildByteSelectorOptions preserves custom non-preset byte sizes without duplicating presets", () => {

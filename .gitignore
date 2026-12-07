@@ -1,11 +1,17 @@
 # Agent
 .agents/
 .claude/
+.cursor/
+.codegraph/
+.gemini/
+.vscode/
 apps/web/.agents/
 apps/web/.claude/
 skills-lock.json
 CLAUDE.md
 AGENTS.md
+GEMINI.md
+.mcp.json
 
 # Dependencies & Build Outputs
 node_modules/

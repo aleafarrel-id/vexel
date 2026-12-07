@@ -426,6 +426,39 @@
   border-radius: var(--radius-inner);
 }
 
+/* Zero-lag 120 FPS marquee preview highlights (bypass React re-renders during drag) */
+[data-vexel-drive-canvas][data-vexel-marquee-active="true"] [data-vexel-drive-tile],
+[data-vexel-drive-canvas][data-vexel-marquee-active="true"] [data-vexel-drive-table] tbody tr {
+  transition: none !important;
+}
+
+[data-vexel-drive-canvas][data-vexel-marquee-active="true"]
+  [data-vexel-drive-table]
+  tbody
+  tr[aria-selected="true"]:not([data-vexel-marquee-selected="true"]) {
+  background-color: transparent;
+}
+
+[data-vexel-drive-canvas][data-vexel-marquee-active="true"]
+  [data-vexel-drive-tile][data-selected="selected"]:not([data-vexel-marquee-selected="true"]) {
+  background-color: var(--color-background-card);
+  border-color: var(--color-border);
+}
+
+[data-vexel-drive-canvas][data-vexel-marquee-active="true"]
+  [data-vexel-drive-table]
+  tbody
+  tr[data-vexel-marquee-selected="true"] {
+  background-color: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  --color-text-secondary: var(--color-text-primary);
+}
+
+[data-vexel-drive-canvas][data-vexel-marquee-active="true"]
+  [data-vexel-drive-tile][data-vexel-marquee-selected="true"] {
+  background-color: color-mix(in srgb, var(--color-accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 48%, transparent);
+}
+
 [data-vexel-drop-overlay] {
   position: absolute;
   inset: 0;

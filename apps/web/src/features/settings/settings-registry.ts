@@ -29,8 +29,10 @@ export interface SettingsPanelMeta {
   readonly label: string;
   readonly title: string;
   readonly description: string;
+  readonly mobileSubtitle: string;
   readonly icon: IconType;
   readonly adminOnly?: boolean;
+  readonly desktopOnly?: boolean;
   readonly keywords: readonly string[];
 }
 
@@ -53,6 +55,7 @@ export const SETTINGS_PANELS: readonly SettingsPanelMeta[] = [
     label: "Profile",
     title: "Profile",
     description: "Manage your display name, account details, and personal storage quota.",
+    mobileSubtitle: "Name, email & personal storage",
     icon: UserIcon,
     keywords: ["name", "display name", "email", "account", "storage", "quota", "member"],
   },
@@ -62,6 +65,7 @@ export const SETTINGS_PANELS: readonly SettingsPanelMeta[] = [
     label: "Login & security",
     title: "Login & security",
     description: "Update your password, manage your active session, or delete your account.",
+    mobileSubtitle: "Password, active session & account",
     icon: LockIcon,
     keywords: [
       "password",
@@ -82,6 +86,7 @@ export const SETTINGS_PANELS: readonly SettingsPanelMeta[] = [
     label: "Appearance",
     title: "Appearance",
     description: "Choose your color theme and default Drive browsing layout.",
+    mobileSubtitle: "Theme & default Drive layout",
     icon: PaletteIcon,
     keywords: ["theme", "dark", "light", "system", "appearance", "view", "list", "tiles"],
   },
@@ -92,7 +97,9 @@ export const SETTINGS_PANELS: readonly SettingsPanelMeta[] = [
     title: "Keyboard shortcuts",
     description:
       "Built-in browser-safe shortcuts for navigating and managing files in Drive. Shortcuts are read-only.",
+    mobileSubtitle: "Drive keyboard shortcuts",
     icon: KeyboardIcon,
+    desktopOnly: true,
     keywords: [
       "keyboard",
       "shortcuts",
@@ -114,6 +121,7 @@ export const SETTINGS_PANELS: readonly SettingsPanelMeta[] = [
     label: "Overview",
     title: "Workspace overview",
     description: "Monitor storage usage, user activity, and system status across this workspace.",
+    mobileSubtitle: "Storage, activity & system health",
     icon: ChartIcon,
     adminOnly: true,
     keywords: [
@@ -139,6 +147,7 @@ export const SETTINGS_PANELS: readonly SettingsPanelMeta[] = [
     label: "Workspace",
     title: "Workspace settings",
     description: "Configure workspace branding, sign-up rules, default quotas, and upload limits.",
+    mobileSubtitle: "Instance name, quotas & uploads",
     icon: SettingsIcon,
     adminOnly: true,
     keywords: [
@@ -161,6 +170,7 @@ export const SETTINGS_PANELS: readonly SettingsPanelMeta[] = [
     label: "Users",
     title: "Users & access",
     description: "Manage member roles, storage quotas, account status, and password reset links.",
+    mobileSubtitle: "Members, roles & storage limits",
     icon: PeopleIcon,
     adminOnly: true,
     keywords: ["users", "members", "roles", "admin", "suspend", "quota", "reset password"],
@@ -171,6 +181,7 @@ export const SETTINGS_PANELS: readonly SettingsPanelMeta[] = [
     label: "Invites",
     title: "Registration invites",
     description: "Create and revoke invite links so new members can register an account.",
+    mobileSubtitle: "Registration & password reset links",
     icon: UserPlusIcon,
     adminOnly: true,
     keywords: ["invite", "invites", "code", "register", "new user", "link", "revoke"],
@@ -181,24 +192,49 @@ export function getVisibleSettingsPanels(isAdmin: boolean): readonly SettingsPan
   return SETTINGS_PANELS.filter((panel) => !panel.adminOnly || isAdmin);
 }
 
+export function getMobileSettingsPanels(isAdmin: boolean): readonly SettingsPanelMeta[] {
+  return SETTINGS_PANELS.filter((panel) => (!panel.adminOnly || isAdmin) && !panel.desktopOnly);
+}
+
 export function getVisibleSettingsGroups(isAdmin: boolean): readonly SettingsGroupMeta[] {
   return SETTINGS_GROUPS.filter((group) => !group.adminOnly || isAdmin);
+}
+
+function filterPanelsByQuery(
+  panels: readonly SettingsPanelMeta[],
+  query: string,
+): readonly SettingsPanelMeta[] {
+  const normalized = query.trim().toLowerCase();
+  if (!normalized) return panels;
+
+  return panels.filter((panel) => {
+    if (panel.label.toLowerCase().includes(normalized)) return true;
+    if (panel.title.toLowerCase().includes(normalized)) return true;
+    if (panel.description.toLowerCase().includes(normalized)) return true;
+    return panel.keywords.some((kw) => kw.includes(normalized));
+  });
 }
 
 export function searchSettingsPanels(
   query: string,
   isAdmin: boolean,
 ): readonly SettingsPanelMeta[] {
-  const normalized = query.trim().toLowerCase();
-  const visible = getVisibleSettingsPanels(isAdmin);
-  if (!normalized) return visible;
+  return filterPanelsByQuery(getVisibleSettingsPanels(isAdmin), query);
+}
 
-  return visible.filter((panel) => {
-    if (panel.label.toLowerCase().includes(normalized)) return true;
-    if (panel.title.toLowerCase().includes(normalized)) return true;
-    if (panel.description.toLowerCase().includes(normalized)) return true;
-    return panel.keywords.some((kw) => kw.includes(normalized));
-  });
+export function searchMobileSettingsPanels(
+  query: string,
+  isAdmin: boolean,
+): readonly SettingsPanelMeta[] {
+  return filterPanelsByQuery(getMobileSettingsPanels(isAdmin), query);
+}
+
+export function resolveSafeMobilePanel(
+  panelId: SettingsPanelId | null,
+  visiblePanels: readonly SettingsPanelMeta[],
+): SettingsPanelMeta | null {
+  if (!panelId) return null;
+  return visiblePanels.find((panel) => panel.id === panelId) ?? null;
 }
 
 const MIB = 1024 * 1024;
