@@ -434,7 +434,7 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
           if (!open && !isMutating) onClose();
         }}
         purpose={hasUnsavedChanges ? "form" : "info"}
-        height="tall"
+        height="hug"
         padding={0}
         label={activeNode ? `Share "${activeNode.name}"` : "Share"}
       >
