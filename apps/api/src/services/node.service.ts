@@ -301,11 +301,24 @@ export class NodeService {
       targetParentPath = targetFolder.path;
     }
 
+    // Deduplicate nested selections so descendants of a selected folder move along with
+    // their ancestor's subtree rewrite instead of corrupting materialized paths.
+    const sortedSources = [...sourceNodes].sort((a, b) => a.path.length - b.path.length);
+    const rootSources: NodeRow[] = [];
+    for (const candidate of sortedSources) {
+      const coveredBySelectedFolder = rootSources.some(
+        (existing) => existing.type === "FOLDER" && candidate.path.startsWith(existing.path),
+      );
+      if (!coveredBySelectedFolder) {
+        rootSources.push(candidate);
+      }
+    }
+
     // Check duplicate names within batch itself, then verify destination conflicts in parallel
     const seenLowerNames = new Set<string>();
     const pendingSources: NodeRow[] = [];
 
-    for (const source of sourceNodes) {
+    for (const source of rootSources) {
       if (source.parentId === input.targetParentId) {
         continue; // Already in target folder; no-op
       }

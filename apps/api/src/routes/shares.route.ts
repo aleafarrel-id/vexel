@@ -15,12 +15,14 @@ import { getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { type AppEnv, resolveCookieSecure } from "../config/env";
 import type { Repositories } from "../db";
+import { AppError } from "../errors/app-error";
 import { createRequireAuth } from "../middleware/auth.middleware";
 import {
   type SlidingWindowRateLimiter,
   createRateLimitMiddleware,
 } from "../middleware/rate-limit.middleware";
 import { zodHook } from "../middleware/validate";
+import { hashOpaqueToken } from "../services/auth.service";
 import {
   type ShareService,
   shareSeekCookieName,
@@ -125,6 +127,22 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
       async (c) => {
         const { token } = c.req.valid("param");
         const { password } = c.req.valid("json");
+        // Secondary per-token bucket defends against distributed multi-IP password brute-force
+        const tokenLimit = rateLimiter.consume({
+          key: `share-unlock-token:${hashOpaqueToken(token)}`,
+          maxRequests: 20,
+          windowMs: 15 * 60 * 1000,
+        });
+        if (!tokenLimit.allowed) {
+          c.header("Retry-After", tokenLimit.retryAfterSec.toString());
+          throw new AppError(
+            "RATE_LIMITED",
+            429,
+            "Too many unlock attempts for this share link. Please wait a moment before trying again.",
+            { retryAfterSec: tokenLimit.retryAfterSec },
+          );
+        }
+
         const { shareId, cookieValue } = await shareService.unlockShare(token, password);
 
         const isSecure = resolveCookieSecure({

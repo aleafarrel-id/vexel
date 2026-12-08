@@ -1,5 +1,5 @@
 import type { UploadSessionStatus } from "@vexel/shared";
-import { and, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, count, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { uploadSessionsPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
@@ -37,6 +37,7 @@ export interface FindUploadSessionScopedParams {
 export interface UploadSessionRepository {
   findActive(id: string): Promise<UploadSessionRow | null>;
   findActiveForOwner(id: string, ownerId: string): Promise<UploadSessionRow | null>;
+  countActiveForOwner(ownerId: string, now?: number): Promise<number>;
   findByIdScoped(params: FindUploadSessionScopedParams): Promise<UploadSessionRow | null>;
   create(input: CreateUploadSessionInput): Promise<UploadSessionRow>;
   appendPart(id: string, partJson: string): Promise<void>;
@@ -86,6 +87,21 @@ export function createSqliteUploadSessionRepository(
         )
         .limit(1);
       return rows[0] ?? null;
+    },
+
+    async countActiveForOwner(ownerId, nowMs) {
+      const cutoff = nowMs ?? now();
+      const [row] = await db
+        .select({ total: count() })
+        .from(uploadSessionsSqlite)
+        .where(
+          and(
+            eq(uploadSessionsSqlite.ownerId, ownerId),
+            eq(uploadSessionsSqlite.status, "ACTIVE"),
+            gt(uploadSessionsSqlite.expiresAt, cutoff),
+          ),
+        );
+      return Number(row?.total ?? 0);
     },
 
     async findByIdScoped(params) {
@@ -216,6 +232,21 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
         )
         .limit(1);
       return rows[0] ? mapPgUploadSessionRow(rows[0]) : null;
+    },
+
+    async countActiveForOwner(ownerId, nowMs) {
+      const cutoff = toPgDate(nowMs ?? Date.now());
+      const [row] = await db
+        .select({ total: count() })
+        .from(uploadSessionsPg)
+        .where(
+          and(
+            eq(uploadSessionsPg.ownerId, ownerId),
+            eq(uploadSessionsPg.status, "ACTIVE"),
+            gt(uploadSessionsPg.expiresAt, cutoff),
+          ),
+        );
+      return Number(row?.total ?? 0);
     },
 
     async findByIdScoped(params) {

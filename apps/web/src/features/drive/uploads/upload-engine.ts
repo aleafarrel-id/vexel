@@ -1,5 +1,5 @@
 import type { UploadPartUrlDto, UploadSessionDto, UploadedPartDto } from "@vexel/shared/core";
-import { apiClient, parseApiError } from "../../../lib/api-client";
+import { ApiClientError, apiClient, formatRetryWait, parseApiError } from "../../../lib/api-client";
 import { authKeys } from "../../../lib/queries/auth.queries";
 import { nodeKeys } from "../../../lib/queries/nodes.queries";
 import { publicShareKeys } from "../../../lib/queries/public-share.queries";
@@ -14,6 +14,8 @@ import {
 const MAX_CONCURRENT_FILES = 2;
 const MAX_CONCURRENT_CHUNKS = 3;
 const MAX_PART_ATTEMPTS = 3;
+const MAX_INIT_RATE_LIMIT_RETRIES = 2;
+const MAX_AUTO_RETRY_WAIT_MS = 15_000;
 const BASE_RETRY_DELAY_MS = 1000;
 
 const activeControllers = new Map<string, AbortController>();
@@ -48,23 +50,41 @@ function shareHeaders(shareToken: string | null): Record<string, string> {
 }
 
 async function initUploadSession(task: UploadTask, signal: AbortSignal): Promise<UploadSessionDto> {
-  const res = await fetch("/api/uploads/init", {
-    method: "POST",
-    credentials: "include",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      parentId: task.parentId,
-      fileName: task.fileName,
-      mimeType: task.file.type || "application/octet-stream",
-      totalSize: task.totalBytes,
-      ...(task.shareToken ? { shareToken: task.shareToken } : {}),
-    }),
-    signal,
-  });
-  if (!res.ok) {
-    throw await parseApiError(res, "Unable to start upload.");
+  for (let attempt = 0; attempt <= MAX_INIT_RATE_LIMIT_RETRIES; attempt += 1) {
+    const res = await fetch("/api/uploads/init", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        parentId: task.parentId,
+        fileName: task.fileName,
+        mimeType: task.file.type || "application/octet-stream",
+        totalSize: task.totalBytes,
+        ...(task.shareToken ? { shareToken: task.shareToken } : {}),
+      }),
+      signal,
+    });
+    if (res.ok) {
+      return (await res.json()) as UploadSessionDto;
+    }
+    const apiError = await parseApiError(res, "Unable to start upload.");
+    const retryWaitMs =
+      apiError.status === 429
+        ? apiError.retryAfterSec
+          ? apiError.retryAfterSec * 1000
+          : BASE_RETRY_DELAY_MS * 2 ** (attempt + 1)
+        : null;
+    if (
+      retryWaitMs !== null &&
+      attempt < MAX_INIT_RATE_LIMIT_RETRIES &&
+      retryWaitMs <= MAX_AUTO_RETRY_WAIT_MS
+    ) {
+      await sleep(retryWaitMs, signal);
+      continue;
+    }
+    throw apiError;
   }
-  return (await res.json()) as UploadSessionDto;
+  throw new Error("Unable to start upload.");
 }
 
 async function uploadPartViaProxy(params: {
@@ -168,7 +188,11 @@ async function uploadPartWithRetry(params: {
       if (isAbortError(err)) throw err;
       lastError = err;
       if (attempt < MAX_PART_ATTEMPTS - 1) {
-        await sleep(BASE_RETRY_DELAY_MS * 2 ** attempt, params.signal);
+        const retryWaitMs =
+          err instanceof ApiClientError && err.status === 429 && err.retryAfterSec
+            ? Math.min(err.retryAfterSec * 1000, MAX_AUTO_RETRY_WAIT_MS)
+            : BASE_RETRY_DELAY_MS * 2 ** attempt;
+        await sleep(retryWaitMs, params.signal);
       }
     }
   }
@@ -334,11 +358,13 @@ async function runUploadTask(taskId: string): Promise<void> {
       return;
     }
     const message =
-      err instanceof TypeError
-        ? "Network connection interrupted. Try again."
-        : err instanceof Error && err.message.trim().length > 0
-          ? err.message
-          : "Upload failed.";
+      err instanceof ApiClientError && err.status === 429
+        ? `Upload limit reached. Wait ${formatRetryWait(err.retryAfterSec)} and tap Retry.`
+        : err instanceof TypeError
+          ? "Network connection interrupted. Try again."
+          : err instanceof Error && err.message.trim().length > 0
+            ? err.message
+            : "Upload failed.";
     useUploadStore.getState().updateTask(taskId, {
       status: "error",
       bytesPerSec: 0,

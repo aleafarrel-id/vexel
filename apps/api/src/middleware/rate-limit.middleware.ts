@@ -12,17 +12,25 @@ interface RateLimitBucket {
 
 export function resolveClientIp(c: Context, env: AppEnv): string {
   if (env.TRUST_PROXY) {
-    const cfIp = c.req.header("cf-connecting-ip")?.trim();
-    if (cfIp) return cfIp;
-
-    const forwardedFor = c.req.header("x-forwarded-for");
-    if (forwardedFor) {
-      const firstIp = forwardedFor.split(",")[0]?.trim();
-      if (firstIp) return firstIp;
+    if (env.TRUST_CLOUDFLARE) {
+      const cfIp = c.req.header("cf-connecting-ip")?.trim();
+      if (cfIp) return cfIp;
     }
 
     const realIp = c.req.header("x-real-ip")?.trim();
     if (realIp) return realIp;
+
+    const forwardedFor = c.req.header("x-forwarded-for");
+    if (forwardedFor) {
+      // Use the rightmost entry appended by the trusted edge proxy rather than the
+      // client-spoofable leftmost entry.
+      const entries = forwardedFor
+        .split(",")
+        .map((part) => part.trim())
+        .filter((part) => part.length > 0);
+      const rightmostIp = entries[entries.length - 1];
+      if (rightmostIp) return rightmostIp;
+    }
   }
   try {
     const remoteAddress = getConnInfo(c).remote.address?.trim();

@@ -12,6 +12,7 @@ import {
   decodeCursor,
   deduplicateRootPaths,
   escapeLikePattern,
+  resolveRestoredName,
   summarizePermanentDeletion,
 } from "./node.repo.types";
 
@@ -412,14 +413,40 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
             parentValid = Boolean(parent && parent.deletedAt === null);
           }
 
+          const detachToRoot = node.parentId !== null && !parentValid;
+          const targetParentId = detachToRoot ? null : node.parentId;
+          const parentPredicate =
+            targetParentId === null
+              ? isNull(nodesSqlite.parentId)
+              : eq(nodesSqlite.parentId, targetParentId);
+
+          const siblingRows = tx
+            .select({ name: nodesSqlite.name })
+            .from(nodesSqlite)
+            .where(
+              and(
+                eq(nodesSqlite.ownerId, params.ownerId),
+                isNull(nodesSqlite.deletedAt),
+                parentPredicate,
+                ne(nodesSqlite.id, node.id),
+              ),
+            )
+            .all();
+          const existingLowerNames = new Set(siblingRows.map((r) => r.name.toLowerCase()));
+          const resolvedName = resolveRestoredName(
+            existingLowerNames,
+            node.name,
+            node.type === "FOLDER",
+          );
+
           const likePrefix = `${escapeLikePattern(node.path)}%`;
 
-          if (node.parentId !== null && !parentValid) {
+          if (detachToRoot) {
             const newRootPath = `/${node.id}/`;
             const oldLenPlusOne = node.path.length + 1;
 
             tx.update(nodesSqlite)
-              .set({ parentId: null, updatedAt: now })
+              .set({ parentId: null, name: resolvedName, updatedAt: now })
               .where(and(eq(nodesSqlite.id, node.id), eq(nodesSqlite.ownerId, params.ownerId)))
               .run();
 
@@ -440,6 +467,13 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
               .all();
             restoredTotal += updated.length;
           } else {
+            if (resolvedName !== node.name) {
+              tx.update(nodesSqlite)
+                .set({ name: resolvedName, updatedAt: now })
+                .where(and(eq(nodesSqlite.id, node.id), eq(nodesSqlite.ownerId, params.ownerId)))
+                .run();
+            }
+
             const updated = tx
               .update(nodesSqlite)
               .set({ deletedAt: null, updatedAt: now })

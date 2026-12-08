@@ -95,6 +95,40 @@ export function deduplicateRootPaths(paths: readonly string[]): string[] {
   return result;
 }
 
+/**
+ * Picks a unique case-insensitive sibling name when restoring a trashed node into a
+ * destination folder that already contains an active item with the same name.
+ * Preserves trailing file extensions while staying within `MAX_NODE_NAME_LENGTH`.
+ */
+export function resolveRestoredName(
+  existingLowerNames: ReadonlySet<string>,
+  originalName: string,
+  isFolder: boolean,
+  maxLength = 255,
+): string {
+  if (!existingLowerNames.has(originalName.toLowerCase())) {
+    return originalName;
+  }
+
+  const lastDot = isFolder ? -1 : originalName.lastIndexOf(".");
+  const hasExtension = lastDot > 0 && lastDot < originalName.length - 1;
+  const rawStem = hasExtension ? originalName.slice(0, lastDot) : originalName;
+  const ext = hasExtension ? originalName.slice(lastDot) : "";
+
+  for (let attempt = 1; attempt <= 1000; attempt += 1) {
+    const suffix = attempt === 1 ? " (restored)" : ` (restored ${attempt})`;
+    const maxStemLength = Math.max(1, maxLength - suffix.length - ext.length);
+    const candidate = `${rawStem.slice(0, maxStemLength)}${suffix}${ext}`;
+    if (!existingLowerNames.has(candidate.toLowerCase())) {
+      return candidate;
+    }
+  }
+
+  const fallbackSuffix = ` (${Bun.randomUUIDv7().slice(-6)})`;
+  const maxStemLength = Math.max(1, maxLength - fallbackSuffix.length - ext.length);
+  return `${rawStem.slice(0, maxStemLength)}${fallbackSuffix}${ext}`;
+}
+
 export interface ListFolderParams {
   readonly ownerId: string;
   readonly parentId: string | null;

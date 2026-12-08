@@ -6,6 +6,10 @@ import { z } from "zod";
 import type { AppEnv } from "../config/env";
 import type { Repositories } from "../db";
 import { authenticateSession } from "../middleware/auth.middleware";
+import {
+  type SlidingWindowRateLimiter,
+  createRateLimitMiddleware,
+} from "../middleware/rate-limit.middleware";
 import { zodHook } from "../middleware/validate";
 import {
   type ShareAccessContext,
@@ -20,6 +24,7 @@ export interface UploadsRouteDeps {
   readonly repos: Repositories;
   readonly uploadService: UploadService;
   readonly shareService: ShareService;
+  readonly rateLimiter: SlidingWindowRateLimiter;
 }
 
 const UploadIdParamSchema = z.object({
@@ -36,7 +41,15 @@ interface UploadActor {
 }
 
 export function createUploadsRoutes(deps: UploadsRouteDeps) {
-  const { env, repos, uploadService, shareService } = deps;
+  const { env, repos, uploadService, shareService, rateLimiter } = deps;
+
+  const uploadInitRateLimit = createRateLimitMiddleware({
+    limiter: rateLimiter,
+    env,
+    keyPrefix: "upload-init",
+    maxRequests: 240,
+    windowMs: 5 * 60 * 1000,
+  });
 
   /**
    * Resolves upload caller via either `requireShareAccess('EDITOR')` (when `shareToken` is supplied)
@@ -62,21 +75,26 @@ export function createUploadsRoutes(deps: UploadsRouteDeps) {
   return (
     new Hono<HonoAppBindings>()
       // POST /api/uploads/init
-      .post("/init", zValidator("json", InitUploadSchema, zodHook), async (c) => {
-        const input = c.req.valid("json");
-        const actor = await resolveUploadActor(c, input.shareToken);
-        const settings = await repos.settings.getAll();
+      .post(
+        "/init",
+        uploadInitRateLimit,
+        zValidator("json", InitUploadSchema, zodHook),
+        async (c) => {
+          const input = c.req.valid("json");
+          const actor = await resolveUploadActor(c, input.shareToken);
+          const settings = await repos.settings.getAll();
 
-        const result = await uploadService.initUpload({
-          ownerId: actor.ownerId,
-          input,
-          shareCtx: actor.shareCtx,
-          chunkSize: env.UPLOAD_CHUNK_SIZE_BYTES,
-          maxFileSizeBytes: settings.max_file_size_bytes,
-        });
+          const result = await uploadService.initUpload({
+            ownerId: actor.ownerId,
+            input,
+            shareCtx: actor.shareCtx,
+            chunkSize: env.UPLOAD_CHUNK_SIZE_BYTES,
+            maxFileSizeBytes: settings.max_file_size_bytes,
+          });
 
-        return c.json(result, 201);
-      })
+          return c.json(result, 201);
+        },
+      )
       // GET /api/uploads/:uploadId/part-url/:partNumber
       .get(
         "/:uploadId/part-url/:partNumber",

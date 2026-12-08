@@ -3,20 +3,41 @@ import type { Logger } from "pino";
 import { type AppEnv, resolveCookieSecure } from "../config/env";
 import { AppError } from "../errors/app-error";
 
-function resolveS3ConnectOrigin(env: AppEnv): string | null {
-  if (env.STORAGE_DRIVER !== "s3" || !env.S3_DIRECT_TRANSFER) return null;
+function resolveS3ConnectOrigins(env: AppEnv): string[] {
+  if (env.STORAGE_DRIVER !== "s3" || !env.S3_DIRECT_TRANSFER) return [];
+  const origins = new Set<string>();
   const raw = env.S3_PUBLIC_ENDPOINT ?? env.S3_ENDPOINT;
-  if (!raw) return null;
-  try {
-    return new URL(raw).origin;
-  } catch {
-    return null;
+  if (raw) {
+    try {
+      const parsed = new URL(raw);
+      origins.add(parsed.origin);
+      // Virtual-hosted style (default when S3_FORCE_PATH_STYLE=false) signs URLs at
+      // `<protocol>//<bucket>.<host>`, which is a distinct browser origin from `<endpoint>`.
+      if (!env.S3_FORCE_PATH_STYLE && env.S3_BUCKET) {
+        const virtualHosted = new URL(`${parsed.protocol}//${env.S3_BUCKET}.${parsed.host}`);
+        origins.add(virtualHosted.origin);
+      }
+    } catch {
+      // Ignore malformed endpoint URL
+    }
+  } else if (env.S3_BUCKET) {
+    // Native AWS S3 (no custom S3_ENDPOINT)
+    const region = env.S3_REGION || "us-east-1";
+    const awsOrigin = env.S3_FORCE_PATH_STYLE
+      ? `https://s3.${region}.amazonaws.com`
+      : `https://${env.S3_BUCKET}.s3.${region}.amazonaws.com`;
+    try {
+      origins.add(new URL(awsOrigin).origin);
+    } catch {
+      // Ignore malformed bucket/region combination
+    }
   }
+  return [...origins];
 }
 
 function buildSpaCspHeader(env: AppEnv): string {
-  const s3Origin = resolveS3ConnectOrigin(env);
-  const s3Suffix = s3Origin ? ` ${s3Origin}` : "";
+  const s3Origins = resolveS3ConnectOrigins(env);
+  const s3Suffix = s3Origins.length > 0 ? ` ${s3Origins.join(" ")}` : "";
   return [
     "default-src 'self'",
     "script-src 'self' 'wasm-unsafe-eval'",

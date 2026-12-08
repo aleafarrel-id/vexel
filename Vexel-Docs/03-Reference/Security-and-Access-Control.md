@@ -94,6 +94,7 @@ Every repository query **must** include `eq(nodes.ownerId, currentUser.id)` dire
    ```
    - Additionally, on guest `rename` or `delete`: if `targetNode.id === rootSharedNode.id`, reject with `403 SHARE_ROOT_IMMUTABLE`.
    - On guest `POST /api/uploads/init`: if `parentId === null`, coerce `parentId = rootSharedNode.id` (provided `rootSharedNode.type === 'FOLDER'`; reject uploads to single-file shares).
+   - On guest `POST /api/uploads/:id/complete`: if `session.parentId === null` (e.g., cleared by PostgreSQL `ON DELETE SET NULL` when a target subfolder is permanently deleted mid-upload), immediately clean up the orphaned blob and reject with `404 NODE_NOT_FOUND` so guest files can never escape into the owner's private drive root (`/`).
 
 ---
 
@@ -114,7 +115,7 @@ Content-Security-Policy: default-src 'none'; sandbox
 ```
 - Client-supplied `mimeType` is validated against RFC 6838 syntax (`MIME_TYPE_REGEX`) at upload initialization, and active document/script attachment MIME types (`text/html`, `image/svg+xml`, `application/javascript`, `text/xml`, etc.) are normalized to `application/octet-stream` for defense-in-depth across S3 presigned redirects.
 - Both server-side `ThumbnailService` (`sharp`) and client-side audio album-art `blob:` URL extraction (`audio-metadata.ts`) verify binary raster magic bytes (`detectRasterImageMagicBytes()`) before decoding or constructing object URLs, blocking disguised SVG/HTML payloads.
-- SPA HTML responses emit `Content-Security-Policy` (`default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`, dynamically including configured S3 direct-transfer origins) with theme initialization served from `/theme-init.js`, and emit `Strict-Transport-Security` when served over HTTPS (`resolveCookieSecure === true`).
+- SPA HTML responses emit `Content-Security-Policy` (`default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'`, dynamically including configured S3 direct-transfer origins for both path-style and virtual-hosted bucket endpoints as well as native AWS S3) with theme initialization served from `/theme-init.js`, and emit `Strict-Transport-Security` when served over HTTPS (`resolveCookieSecure === true`).
 
 ### 4.2 Node Name Sanitization (`packages/shared/src/sanitize.ts`)
 Reject (with `400 VALIDATION_ERROR`) any file or folder name that:
@@ -128,9 +129,10 @@ Reject (with `400 VALIDATION_ERROR`) any file or folder name that:
 ## 5. Atomic Quota Enforcement (Anti-TOCTOU Race)
 
 To prevent parallel upload completions from exceeding a user's `storage_quota`:
-1. At `POST /api/uploads/init`, reject early if `user.storageQuota !== -1 && user.storageUsed + declaredTotalSize > user.storageQuota`.
-2. At `POST /api/uploads/:uploadId/complete`, atomically claim the `ACTIVE` upload session (`UPDATE upload_sessions SET status = 'COMPLETED' WHERE id = :id AND status = 'ACTIVE'`) before finalizing storage so concurrent retries cannot double-complete or delete a live blob, then measure **actual** stored byte size (`actualSize` from `LocalDiskAdapter` stream counter or `S3CompatibleAdapter` `HeadObject`).
-3. Execute an **atomic conditional SQL transaction** (`insertFileNodeWithQuota`):
+1. At `POST /api/uploads/init`, reject early if `user.storageQuota !== -1 && user.storageUsed + declaredTotalSize > user.storageQuota`, and enforce a concurrent cap (`MAX_ACTIVE_UPLOAD_SESSIONS_PER_OWNER = 32`) plus sliding-window rate limiting.
+2. At `PUT /api/uploads/:uploadId/part/:partNumber`, bound received bytes strictly to `min(chunkSize, remainingDeclaredBytes)` for the final part so low-quota users or guest editors cannot write oversized chunks to temporary disk storage.
+3. At `POST /api/uploads/:uploadId/complete`, atomically claim the `ACTIVE` upload session (`UPDATE upload_sessions SET status = 'COMPLETED' WHERE id = :id AND status = 'ACTIVE'`) before finalizing storage so concurrent retries cannot double-complete or delete a live blob, then measure **actual** stored byte size (`actualSize` from `LocalDiskAdapter` stream counter or `S3CompatibleAdapter` `HeadObject`).
+4. Execute an **atomic conditional SQL transaction** (`insertFileNodeWithQuota`):
    - When `storage_plan_bytes > 0`, verify global `SUM(storage_used) + actualSize <= storage_plan_bytes` inside the same transaction (serialized by SQLite's writer lock or PostgreSQL `pg_advisory_xact_lock`).
    - Execute the per-user conditional update:
    ```sql
@@ -140,8 +142,8 @@ To prevent parallel upload completions from exceeding a user's `storage_quota`:
    WHERE id = :ownerId
      AND (storage_quota = -1 OR storage_used + :actualSize <= storage_quota);
    ```
-4. If affected rows === `0` (or global plan cap is exceeded), immediately `storageAdapter.delete(storageKey)` and return `413 QUOTA_EXCEEDED`.
-5. Compute-heavy and sensitive routes are additionally bounded by sliding-window rate limits (`/api/auth/login` IP + per-email hash, `/api/auth/change-password`, `/api/nodes/copy`, `/api/nodes/archive`, `/api/nodes/:id/thumbnail`, `/api/s/:token/unlock`, `/api/s/:token/archive`) and operational caps (`MAX_COPY_NODES = 2_000`, `MAX_ARCHIVE_FILES = 5_000`).
+5. If affected rows === `0` (or global plan cap is exceeded), immediately `storageAdapter.delete(storageKey)` and return `413 QUOTA_EXCEEDED`.
+6. Compute-heavy and sensitive routes are additionally bounded by sliding-window rate limits (`/api/auth/login` IP + per-email hash, `/api/auth/change-password`, `/api/nodes/copy`, `/api/nodes/archive`, `/api/nodes/:id/thumbnail`, `/api/uploads/init`, `/api/s/:token/unlock` IP+token + per-token hash, `/api/s/:token/archive`) and operational caps (`MAX_COPY_NODES = 2_000`, `MAX_ARCHIVE_FILES = 5_000`). Client IP extraction honors `CF-Connecting-IP` only when both `TRUST_PROXY=true` and `TRUST_CLOUDFLARE=true`, and otherwise prefers `X-Real-IP` or the rightmost proxy-appended `X-Forwarded-For` entry.
 
 > [!note] Direct-upload quota preflight
 > The quota check at upload initialization uses the declared size but does not reserve bytes for that session. For direct S3 uploads, the actual size is only available after multipart completion, so bytes may already have reached the provider before a maximum-size or quota rejection. The atomic completion update prevents the user's recorded quota from being exceeded; it does not provide a generic S3 bucket-capacity limit.

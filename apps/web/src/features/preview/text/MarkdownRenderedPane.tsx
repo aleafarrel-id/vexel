@@ -72,8 +72,9 @@ export interface MarkdownRenderedPaneProps {
 }
 
 /**
- * Lazy-loaded GFM Markdown renderer. Never enables `rehype-raw`, so any raw HTML
- * inside Markdown is rendered strictly as escaped literal text.
+ * Lazy-loaded GFM Markdown renderer. Pairs `rehype-raw` with strict `rehype-sanitize`
+ * (`MARKDOWN_SANITIZE_SCHEMA`) and `safeMarkdownUrlTransform` so raw HTML is sanitized
+ * before rendering (scripts, iframes, style tags, and `on*` handlers are stripped).
  */
 export default function MarkdownRenderedPane({ content }: MarkdownRenderedPaneProps) {
   const isCompact = useMediaQuery("(max-width: 639px)");

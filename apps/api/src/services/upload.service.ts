@@ -16,6 +16,8 @@ import type { ThumbnailService } from "./thumbnail.service";
 // S3 hard cap is 10,000 parts per multipart upload
 const MAX_PARTS = 10_000;
 const PART_URL_TTL_SEC = 3600; // 1 hour
+/** Maximum concurrent unexpired ACTIVE upload sessions per owner (anti-disk-exhaustion). */
+export const MAX_ACTIVE_UPLOAD_SESSIONS_PER_OWNER = 32;
 
 // ---------------------------------------------------------------------------
 // UploadService
@@ -107,6 +109,15 @@ export class UploadService {
     }
 
     await this.assertWithinWorkspacePlan(input.totalSize);
+
+    const activeCount = await this.repos.uploadSessions.countActiveForOwner(ownerId);
+    if (activeCount >= MAX_ACTIVE_UPLOAD_SESSIONS_PER_OWNER) {
+      throw new AppError(
+        "RATE_LIMITED",
+        429,
+        "Too many uploads are currently in progress. Please wait for existing uploads to finish or cancel them.",
+      );
+    }
 
     // Resolve destination parent folder & enforce ShareScope for guest uploads
     let resolvedParentId: string | null;
@@ -275,15 +286,25 @@ export class UploadService {
       );
     }
 
+    // Bound each part by both chunkSize and the session's declared totalSize (preventing
+    // low-quota users or guests from declaring a tiny file and writing 5 MiB per part to disk).
+    const maxAllowedPartBytes =
+      params.partNumber === session.totalParts
+        ? Math.min(
+            session.chunkSize,
+            Math.max(1, session.totalSize - (session.totalParts - 1) * session.chunkSize),
+          )
+        : session.chunkSize;
+
     if (
       params.contentLength !== undefined &&
       Number.isFinite(params.contentLength) &&
-      params.contentLength > session.chunkSize
+      params.contentLength > maxAllowedPartBytes
     ) {
       throw new AppError(
         "FILE_TOO_LARGE",
         413,
-        `Upload part exceeds maximum chunk size of ${session.chunkSize} bytes.`,
+        `Upload part exceeds maximum allowed size of ${maxAllowedPartBytes} bytes.`,
       );
     }
 
@@ -291,7 +312,7 @@ export class UploadService {
       throw new AppError("INTERNAL_ERROR", 500, "Upload session is missing providerUploadId.");
     }
 
-    // Read bounded chunk bytes while enforcing hard ceiling <= session.chunkSize (anti-OOM)
+    // Read bounded chunk bytes while enforcing hard ceiling <= maxAllowedPartBytes (anti-OOM & anti-quota-bypass)
     const chunks: Uint8Array[] = [];
     let receivedBytes = 0;
     const reader = params.stream.getReader();
@@ -301,12 +322,12 @@ export class UploadService {
         if (done) break;
         if (!value || value.byteLength === 0) continue;
         receivedBytes += value.byteLength;
-        if (receivedBytes > session.chunkSize) {
+        if (receivedBytes > maxAllowedPartBytes) {
           await reader.cancel().catch(() => undefined);
           throw new AppError(
             "FILE_TOO_LARGE",
             413,
-            `Upload part exceeds maximum chunk size of ${session.chunkSize} bytes.`,
+            `Upload part exceeds maximum allowed size of ${maxAllowedPartBytes} bytes.`,
           );
         }
         chunks.push(value);
@@ -442,6 +463,15 @@ export class UploadService {
     }
 
     const workspacePlanBytes = await this.repos.settings.get("storage_plan_bytes");
+
+    // Guest uploads must always resolve to a non-null folder inside ShareScope.
+    // On PostgreSQL, `upload_sessions.parent_id` uses `ON DELETE SET NULL`, so if the target
+    // folder was permanently deleted mid-upload, `session.parentId` becomes `null` — reject
+    // immediately instead of letting the file escape into the owner's private drive root (`/`).
+    if (params.shareCtx && session.parentId === null) {
+      await cleanupOrphanedBlob();
+      throw new AppError("NODE_NOT_FOUND", 404, "Destination folder is no longer available.");
+    }
 
     // Re-verify destination folder still exists and remains within ShareScope
     let parentPath = "/";
