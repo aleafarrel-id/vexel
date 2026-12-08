@@ -55,6 +55,14 @@ export function splitFileNameExtension(fileName: string): {
   };
 }
 
+function stripTrailingDots(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 46) {
+    end -= 1;
+  }
+  return end === value.length ? value : value.slice(0, end);
+}
+
 /**
  * Enforces that renaming a file can never strip or alter its original extension.
  * If the caller omits or changes the extension, the original extension is re-appended.
@@ -73,7 +81,7 @@ export function preserveFileExtension(originalName: string, requestedName: strin
     return stem.length > 0 ? `${stem}${extension}` : trimmed;
   }
 
-  const strippedTrailingDots = trimmed.replace(/\.+$/, "").trimEnd();
+  const strippedTrailingDots = stripTrailingDots(trimmed).trimEnd();
   const safeStem = strippedTrailingDots.length > 0 ? strippedTrailingDots : trimmed;
   return `${safeStem}${extension}`;
 }

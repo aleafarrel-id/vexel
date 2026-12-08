@@ -7,7 +7,7 @@ export const ValidatedNodeNameSchema = z.string().transform((val, ctx) => {
   const res = sanitizeNodeName(val);
   if (!res.ok) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       message: res.reason,
     });
     return z.NEVER;

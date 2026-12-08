@@ -16,7 +16,7 @@ export const EnvSchema = z
     STATIC_DIR: z.string().min(1).optional(),
     APP_SECRET: z.string().optional(),
     COOKIE_SECURE: z.enum(["auto", "true", "false"]).default("auto"),
-    TRUST_PROXY: BooleanStringSchema.default("false"),
+    TRUST_PROXY: BooleanStringSchema.default(false),
 
     DB_DRIVER: z.enum(["sqlite", "postgres"]).default("sqlite"),
     SQLITE_PATH: z.string().min(1).default("./data/db/vexel.sqlite"),
@@ -36,8 +36,8 @@ export const EnvSchema = z
     S3_PUBLIC_ENDPOINT: z.string().url().optional(),
     S3_ACCESS_KEY_ID: z.string().optional(),
     S3_SECRET_ACCESS_KEY: z.string().optional(),
-    S3_FORCE_PATH_STYLE: BooleanStringSchema.default("false"),
-    S3_DIRECT_TRANSFER: BooleanStringSchema.default("true"),
+    S3_FORCE_PATH_STYLE: BooleanStringSchema.default(false),
+    S3_DIRECT_TRANSFER: BooleanStringSchema.default(true),
     S3_KEY_PREFIX: z.string().max(128).optional(),
 
     UPLOAD_CHUNK_SIZE_BYTES: z.coerce
@@ -47,17 +47,17 @@ export const EnvSchema = z
       .default(MIN_S3_PART_SIZE_BYTES),
     MAX_THUMBNAIL_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
     THUMBNAIL_CACHE_MAX_MB: z.coerce.number().int().min(1).max(1024).default(48),
-    ENABLE_WORKERS: BooleanStringSchema.default("true"),
+    ENABLE_WORKERS: BooleanStringSchema.default(true),
     SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(15000),
     TRASH_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),
-    SQLITE_BACKUP_ENABLED: BooleanStringSchema.default("true"),
+    SQLITE_BACKUP_ENABLED: BooleanStringSchema.default(true),
     SQLITE_BACKUP_RETENTION_COUNT: z.coerce.number().int().min(1).max(90).default(7),
     SQLITE_BACKUP_INTERVAL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
   })
   .superRefine((env, ctx) => {
     if (env.DB_DRIVER === "postgres" && !env.DATABASE_URL) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["DATABASE_URL"],
         message: "DATABASE_URL is required when DB_DRIVER=postgres.",
       });
@@ -66,7 +66,7 @@ export const EnvSchema = z
       for (const field of ["S3_BUCKET", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY"] as const) {
         if (!env[field]) {
           ctx.addIssue({
-            code: z.ZodIssueCode.custom,
+            code: "custom",
             path: [field],
             message: `${field} is required when STORAGE_DRIVER=s3.`,
           });
@@ -80,7 +80,7 @@ export const EnvSchema = z
       (!env.APP_SECRET || env.APP_SECRET.length < 32)
     ) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         path: ["APP_SECRET"],
         message:
           "APP_SECRET (>= 32 characters) is required for stateless production deployments (DB_DRIVER=postgres + STORAGE_DRIVER=s3).",

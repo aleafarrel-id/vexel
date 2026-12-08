@@ -61,7 +61,14 @@ describe("@vexel/shared security & domain helpers", () => {
     expect(preserveFileExtension("report.pdf", "quarterly.PDF")).toBe("quarterly.pdf");
     expect(preserveFileExtension("report.pdf", "quarterly.exe")).toBe("quarterly.exe.pdf");
     expect(preserveFileExtension("report.pdf", "quarterly...")).toBe("quarterly.pdf");
+    expect(preserveFileExtension("report.pdf", "...")).toBe("....pdf");
     expect(preserveFileExtension("README", "CHANGELOG")).toBe("CHANGELOG");
+
+    // ReDoS regression: 50k dots followed by non-dot must resolve in linear time (no regex backtracking)
+    const startMs = performance.now();
+    const longDots = `${".".repeat(50_000)}x`;
+    expect(preserveFileExtension("report.pdf", longDots)).toBe(`${longDots}.pdf`);
+    expect(performance.now() - startMs).toBeLessThan(100);
   });
 
   it("enforces strict ShareScope ancestry boundaries", () => {

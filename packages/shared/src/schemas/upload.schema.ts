@@ -16,7 +16,7 @@ export const ValidatedMimeTypeSchema = z
     const normalized = normalizeMimeType(val);
     if (!normalized) {
       ctx.addIssue({
-        code: z.ZodIssueCode.custom,
+        code: "custom",
         message: "Invalid MIME type format.",
       });
       return z.NEVER;

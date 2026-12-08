@@ -11,19 +11,19 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.758.0",
     "@aws-sdk/s3-request-presigner": "^3.758.0",
-    "@hono/zod-validator": "^0.4.3",
+    "@hono/zod-validator": "^0.9.1",
     "@vexel/shared": "workspace:*",
-    "drizzle-orm": "^0.40.0",
+    "drizzle-orm": "^0.45.4",
     "fflate": "^0.8.2",
     "hono": "^4.7.4",
     "pino": "^9.6.0",
     "postgres": "^3.4.5",
-    "sharp": "^0.33.5",
-    "zod": "^3.24.2"
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.1",
     "@types/bun": "^1.2.4",
-    "drizzle-kit": "^0.30.5"
+    "drizzle-kit": "^0.31.11"
   }
 }
