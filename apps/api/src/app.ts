@@ -185,6 +185,7 @@ export function createApp(deps: AppDependencies) {
         repos: deps.db.repos,
         uploadService,
         shareService,
+        rateLimiter,
       }),
     )
     .route(

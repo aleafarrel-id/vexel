@@ -12,6 +12,7 @@ import {
   decodeCursor,
   deduplicateRootPaths,
   escapeLikePattern,
+  resolveRestoredName,
   summarizePermanentDeletion,
 } from "./node.repo.types";
 import { mapPgNodeRow, toPgDate } from "./pg-mappers";
@@ -411,15 +412,40 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
             parentValid = Boolean(parent && parent.deletedAt === null);
           }
 
+          const detachToRoot = node.parentId !== null && !parentValid;
+          const targetParentId = detachToRoot ? null : node.parentId;
+          const parentPredicate =
+            targetParentId === null
+              ? isNull(nodesPg.parentId)
+              : eq(nodesPg.parentId, targetParentId);
+
+          const siblingRows = await tx
+            .select({ name: nodesPg.name })
+            .from(nodesPg)
+            .where(
+              and(
+                eq(nodesPg.ownerId, params.ownerId),
+                isNull(nodesPg.deletedAt),
+                parentPredicate,
+                ne(nodesPg.id, node.id),
+              ),
+            );
+          const existingLowerNames = new Set(siblingRows.map((r) => r.name.toLowerCase()));
+          const resolvedName = resolveRestoredName(
+            existingLowerNames,
+            node.name,
+            node.type === "FOLDER",
+          );
+
           const likePrefix = `${escapeLikePattern(node.path)}%`;
 
-          if (node.parentId !== null && !parentValid) {
+          if (detachToRoot) {
             const newRootPath = `/${node.id}/`;
             const oldLenPlusOne = node.path.length + 1;
 
             await tx
               .update(nodesPg)
-              .set({ parentId: null, updatedAt: nowDate })
+              .set({ parentId: null, name: resolvedName, updatedAt: nowDate })
               .where(and(eq(nodesPg.id, node.id), eq(nodesPg.ownerId, params.ownerId)));
 
             const updated = await tx
@@ -438,6 +464,13 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
               .returning({ id: nodesPg.id });
             restoredTotal += updated.length;
           } else {
+            if (resolvedName !== node.name) {
+              await tx
+                .update(nodesPg)
+                .set({ name: resolvedName, updatedAt: nowDate })
+                .where(and(eq(nodesPg.id, node.id), eq(nodesPg.ownerId, params.ownerId)));
+            }
+
             const updated = await tx
               .update(nodesPg)
               .set({ deletedAt: null, updatedAt: nowDate })

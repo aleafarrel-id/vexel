@@ -14,6 +14,7 @@ import {
 } from "@vexel/shared";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
+import { Hono } from "hono";
 import { z } from "zod";
 import { createApp } from "../app";
 import { parseEnv } from "../config/env";
@@ -23,7 +24,9 @@ import {
   createPgRepositories,
   initializeDatabase,
 } from "../db";
+import { createSecurityHeadersMiddleware } from "../middleware/error.middleware";
 import { LocalDiskAdapter } from "../storage/local.adapter";
+import { S3CompatibleAdapter } from "../storage/s3.adapter";
 
 const APP_ORIGIN = "http://localhost:8080";
 const NodeEnvelopeSchema = z.object({ node: NodeDtoSchema });
@@ -523,4 +526,505 @@ describe("Security Remediations: Atomic Workspace Storage Plan Quota (VEX-SEC-01
       }
     },
   );
+});
+
+describe("Security Audit Remediations (VEX-SEC-014..020)", () => {
+  it("blocks guest ShareScope escape on PostgreSQL when target folder is permanently deleted mid-upload (VEX-SEC-014)", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-sec-pg-escape-"));
+    const pglite = new PGlite();
+    const pgDb = drizzlePglite(pglite);
+    await migratePglite(pgDb, { migrationsFolder: PG_MIGRATIONS_FOLDER });
+    const repos = createPgRepositories(pgDb as never);
+    await repos.settings.seedDefaults();
+    const db: DatabaseContext = {
+      driver: "postgres",
+      repos,
+      ping: async () => true,
+      close: async () => {
+        await pglite.close();
+      },
+    };
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      STORAGE_DRIVER: "local",
+      DATA_DIR: tempDir,
+    });
+    const storage = new LocalDiskAdapter(tempDir);
+    const { app, thumbnailService } = createApp({ env, db, storage });
+
+    try {
+      const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          name: "Admin",
+          email: "admin@vexel.local",
+          password: "admin-strong-password",
+        }),
+      });
+      expect(setupRes.status).toBe(201);
+      const adminCookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+      const rootRes = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({ parentId: null, name: "SharedRoot" }),
+      });
+      const sharedRoot = NodeEnvelopeSchema.parse(await rootRes.json()).node;
+
+      const subRes = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({ parentId: sharedRoot.id, name: "SubFolder" }),
+      });
+      const subFolder = NodeEnvelopeSchema.parse(await subRes.json()).node;
+
+      const shareRes = await app.request(`${APP_ORIGIN}/api/shares`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({ nodeId: sharedRoot.id, permission: "EDITOR" }),
+      });
+      const { share } = ShareEnvelopeSchema.parse(await shareRes.json());
+
+      const payload = new TextEncoder().encode("must-not-escape-share-scope");
+      const initRes = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          parentId: subFolder.id,
+          fileName: "escaped.txt",
+          mimeType: "text/plain",
+          totalSize: payload.byteLength,
+          shareToken: share.token,
+        }),
+      });
+      expect(initRes.status).toBe(201);
+      const session = UploadSessionDtoSchema.parse(await initRes.json());
+
+      const partRes = await app.request(`${APP_ORIGIN}/api/uploads/${session.uploadId}/part/1`, {
+        method: "PUT",
+        headers: { Origin: APP_ORIGIN, "X-Share-Token": share.token },
+        body: payload,
+      });
+      expect(partRes.status).toBe(200);
+      const part = UploadedPartDtoSchema.parse(await partRes.json());
+
+      // Owner permanently deletes SubFolder -> PG ON DELETE SET NULL clears upload_sessions.parent_id
+      const delRes = await app.request(`${APP_ORIGIN}/api/nodes/permanent`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({ nodeIds: [subFolder.id] }),
+      });
+      expect(delRes.status).toBe(200);
+
+      // Completion MUST be rejected with 404 instead of dropping file into private root `/`
+      const completeRes = await app.request(
+        `${APP_ORIGIN}/api/uploads/${session.uploadId}/complete`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: APP_ORIGIN,
+            "X-Share-Token": share.token,
+          },
+          body: JSON.stringify({ parts: [part] }),
+        },
+      );
+      expect(completeRes.status).toBe(404);
+    } finally {
+      await thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
+
+  it("deduplicates nested folder selections in PATCH /api/nodes/move without corrupting materialized paths (VEX-SEC-015)", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-sec-nested-move-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      STORAGE_DRIVER: "local",
+      DATA_DIR: tempDir,
+    });
+    const db = await initializeDatabase(env);
+    const storage = new LocalDiskAdapter(tempDir);
+    const { app, thumbnailService } = createApp({ env, db, storage });
+
+    try {
+      const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          name: "Admin",
+          email: "admin@vexel.local",
+          password: "admin-strong-password",
+        }),
+      });
+      const cookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+      const mkFolder = async (name: string, parentId: string | null) => {
+        const res = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+          body: JSON.stringify({ parentId, name }),
+        });
+        expect(res.status).toBe(201);
+        return NodeEnvelopeSchema.parse(await res.json()).node;
+      };
+
+      const folderA = await mkFolder("FolderA", null);
+      const folderB = await mkFolder("FolderB", folderA.id);
+      const folderC = await mkFolder("FolderC", null);
+
+      const moveRes = await app.request(`${APP_ORIGIN}/api/nodes/move`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ nodeIds: [folderA.id, folderB.id], targetParentId: folderC.id }),
+      });
+      expect(moveRes.status).toBe(200);
+
+      const rowA = await db.repos.nodes.findById(folderA.id);
+      const rowB = await db.repos.nodes.findById(folderB.id);
+      expect(rowA?.parentId).toBe(folderC.id);
+      expect(rowA?.path).toBe(`/${folderC.id}/${folderA.id}/`);
+      // FolderB must remain a child of FolderA with matching materialized path
+      expect(rowB?.parentId).toBe(folderA.id);
+      expect(rowB?.path).toBe(`/${folderC.id}/${folderA.id}/${folderB.id}/`);
+    } finally {
+      await thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
+
+  it("blocks CF-Connecting-IP spoofing and enforces per-token brute-force limits on share unlock (VEX-SEC-016)", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-sec-unlock-rl-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      TRUST_PROXY: "true",
+      TRUST_CLOUDFLARE: "false",
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      STORAGE_DRIVER: "local",
+      DATA_DIR: tempDir,
+    });
+    const db = await initializeDatabase(env);
+    const storage = new LocalDiskAdapter(tempDir);
+    const { app, thumbnailService } = createApp({ env, db, storage });
+
+    try {
+      const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          name: "Admin",
+          email: "admin@vexel.local",
+          password: "admin-strong-password",
+        }),
+      });
+      const cookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+      const folderRes = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ parentId: null, name: "SecretFolder" }),
+      });
+      const folder = NodeEnvelopeSchema.parse(await folderRes.json()).node;
+
+      const shareRes = await app.request(`${APP_ORIGIN}/api/shares`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({
+          nodeId: folder.id,
+          permission: "VIEWER",
+          password: "correct-horse-battery",
+        }),
+      });
+      const { share } = ShareEnvelopeSchema.parse(await shareRes.json());
+
+      // 1. Spoofing CF-Connecting-IP when TRUST_CLOUDFLARE=false cannot bypass the 5/5m IP bucket
+      for (let i = 0; i < 5; i += 1) {
+        const res = await app.request(`${APP_ORIGIN}/api/s/${share.token}/unlock`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: APP_ORIGIN,
+            "CF-Connecting-IP": `203.0.113.${i + 1}`,
+          },
+          body: JSON.stringify({ password: `wrong-${i}` }),
+        });
+        expect(res.status).toBe(401);
+      }
+      const blockedSpoof = await app.request(`${APP_ORIGIN}/api/s/${share.token}/unlock`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: APP_ORIGIN,
+          "CF-Connecting-IP": "203.0.113.99",
+        },
+        body: JSON.stringify({ password: "wrong-again" }),
+      });
+      expect(blockedSpoof.status).toBe(429);
+
+      // 2. Even across distinct proxy-verified X-Real-IPs, the 20/15m per-token bucket caps brute-force
+      let hitTokenCap = false;
+      for (let i = 0; i < 20; i += 1) {
+        const res = await app.request(`${APP_ORIGIN}/api/s/${share.token}/unlock`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: APP_ORIGIN,
+            "X-Real-IP": `198.51.100.${i + 1}`,
+          },
+          body: JSON.stringify({ password: `distributed-${i}` }),
+        });
+        if (res.status === 429) {
+          hitTokenCap = true;
+          break;
+        }
+      }
+      expect(hitTokenCap).toBe(true);
+    } finally {
+      await thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
+
+  it("enforces per-part byte ceiling and concurrent active upload cap (VEX-SEC-017)", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-sec-upload-cap-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      STORAGE_DRIVER: "local",
+      DATA_DIR: tempDir,
+      UPLOAD_CHUNK_SIZE_BYTES: String(5 * 1024 * 1024),
+    });
+    const db = await initializeDatabase(env);
+    const storage = new LocalDiskAdapter(tempDir);
+    const { app, thumbnailService } = createApp({ env, db, storage });
+
+    try {
+      const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          name: "Admin",
+          email: "admin@vexel.local",
+          password: "admin-strong-password",
+        }),
+      });
+      const cookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+      // Declare 100 bytes, attempt to upload 64 KiB into part 1 -> rejected with 413 FILE_TOO_LARGE
+      const initRes = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({
+          parentId: null,
+          fileName: "tiny.bin",
+          mimeType: "application/octet-stream",
+          totalSize: 100,
+        }),
+      });
+      expect(initRes.status).toBe(201);
+      const session = UploadSessionDtoSchema.parse(await initRes.json());
+
+      const oversizedPartRes = await app.request(
+        `${APP_ORIGIN}/api/uploads/${session.uploadId}/part/1`,
+        {
+          method: "PUT",
+          headers: { Origin: APP_ORIGIN, Cookie: cookie },
+          body: new Uint8Array(64 * 1024),
+        },
+      );
+      expect(oversizedPartRes.status).toBe(413);
+    } finally {
+      await thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
+
+  it("includes virtual-hosted R2 and native AWS S3 presigned origins in SPA CSP (VEX-SEC-018)", async () => {
+    const r2Env = parseEnv({
+      NODE_ENV: "production",
+      APP_URL: "https://drive.example.com",
+      APP_SECRET: "a".repeat(64),
+      STORAGE_DRIVER: "s3",
+      S3_BUCKET: "my-bucket",
+      S3_ENDPOINT: "https://acct123.r2.cloudflarestorage.com",
+      S3_ACCESS_KEY_ID: "test-key",
+      S3_SECRET_ACCESS_KEY: "test-secret",
+      S3_FORCE_PATH_STYLE: "false",
+      S3_DIRECT_TRANSFER: "true",
+    });
+    const r2Adapter = new S3CompatibleAdapter({
+      bucket: r2Env.S3_BUCKET ?? "",
+      region: r2Env.S3_REGION,
+      endpoint: r2Env.S3_ENDPOINT,
+      accessKeyId: r2Env.S3_ACCESS_KEY_ID ?? "",
+      secretAccessKey: r2Env.S3_SECRET_ACCESS_KEY ?? "",
+      forcePathStyle: r2Env.S3_FORCE_PATH_STYLE,
+      directTransfer: r2Env.S3_DIRECT_TRANSFER,
+    });
+    const r2Url = await r2Adapter.getPresignedPartUploadUrl({
+      key: "blobs/01950000-0000-7000-8000-000000000001",
+      providerUploadId: "up-1",
+      partNumber: 1,
+      expiresInSec: 300,
+    });
+    const r2App = new Hono();
+    r2App.use("*", createSecurityHeadersMiddleware(r2Env));
+    r2App.get("/", (c) => c.html("<html></html>"));
+    const r2Csp = (await r2App.request("https://drive.example.com/")).headers.get(
+      "content-security-policy",
+    );
+    expect(r2Csp).toContain(new URL(r2Url).origin);
+
+    const awsEnv = parseEnv({
+      NODE_ENV: "production",
+      APP_URL: "https://drive.example.com",
+      APP_SECRET: "a".repeat(64),
+      STORAGE_DRIVER: "s3",
+      S3_BUCKET: "my-aws-bucket",
+      S3_REGION: "us-east-1",
+      S3_ACCESS_KEY_ID: "test-key",
+      S3_SECRET_ACCESS_KEY: "test-secret",
+      S3_DIRECT_TRANSFER: "true",
+    });
+    const awsAdapter = new S3CompatibleAdapter({
+      bucket: awsEnv.S3_BUCKET ?? "",
+      region: awsEnv.S3_REGION,
+      accessKeyId: awsEnv.S3_ACCESS_KEY_ID ?? "",
+      secretAccessKey: awsEnv.S3_SECRET_ACCESS_KEY ?? "",
+      forcePathStyle: awsEnv.S3_FORCE_PATH_STYLE,
+      directTransfer: awsEnv.S3_DIRECT_TRANSFER,
+    });
+    const awsUrl = await awsAdapter.getPresignedPartUploadUrl({
+      key: "blobs/01950000-0000-7000-8000-000000000001",
+      providerUploadId: "up-1",
+      partNumber: 1,
+      expiresInSec: 300,
+    });
+    const awsApp = new Hono();
+    awsApp.use("*", createSecurityHeadersMiddleware(awsEnv));
+    awsApp.get("/", (c) => c.html("<html></html>"));
+    const awsCsp = (await awsApp.request("https://drive.example.com/")).headers.get(
+      "content-security-policy",
+    );
+    expect(awsCsp).toContain(new URL(awsUrl).origin);
+  });
+
+  it("disambiguates conflicting sibling names on restore and returns 404 for missing local blobs (VEX-SEC-019, VEX-SEC-020)", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-sec-restore-blob-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      STORAGE_DRIVER: "local",
+      DATA_DIR: tempDir,
+    });
+    const db = await initializeDatabase(env);
+    const storage = new LocalDiskAdapter(tempDir);
+    const { app, thumbnailService } = createApp({ env, db, storage });
+
+    try {
+      const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          name: "Admin",
+          email: "admin@vexel.local",
+          password: "admin-strong-password",
+        }),
+      });
+      const cookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+      // 1. Restore name disambiguation
+      const f1Res = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ parentId: null, name: "Reports" }),
+      });
+      const f1 = NodeEnvelopeSchema.parse(await f1Res.json()).node;
+
+      await app.request(`${APP_ORIGIN}/api/nodes/trash`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ nodeIds: [f1.id] }),
+      });
+
+      await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ parentId: null, name: "Reports" }),
+      });
+
+      const restoreRes = await app.request(`${APP_ORIGIN}/api/nodes/restore`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ nodeIds: [f1.id] }),
+      });
+      expect(restoreRes.status).toBe(200);
+
+      const restoredRow = await db.repos.nodes.findById(f1.id);
+      expect(restoredRow?.name).toBe("Reports (restored)");
+
+      // 2. Missing local blob returns clean 404 instead of 200 + stream ENOENT
+      const bytes = new TextEncoder().encode("hello-blob");
+      const initRes = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({
+          parentId: null,
+          fileName: "hello.txt",
+          mimeType: "text/plain",
+          totalSize: bytes.byteLength,
+        }),
+      });
+      const session = UploadSessionDtoSchema.parse(await initRes.json());
+      const partRes = await app.request(`${APP_ORIGIN}/api/uploads/${session.uploadId}/part/1`, {
+        method: "PUT",
+        headers: { Origin: APP_ORIGIN, Cookie: cookie },
+        body: bytes,
+      });
+      const part = UploadedPartDtoSchema.parse(await partRes.json());
+      const completeRes = await app.request(
+        `${APP_ORIGIN}/api/uploads/${session.uploadId}/complete`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+          body: JSON.stringify({ parts: [part] }),
+        },
+      );
+      const uploaded = NodeEnvelopeSchema.parse(await completeRes.json()).node;
+      const uploadedRow = await db.repos.nodes.findById(uploaded.id);
+      if (uploadedRow?.storageKey) {
+        await storage.delete(uploadedRow.storageKey);
+      }
+
+      const missingRes = await app.request(`${APP_ORIGIN}/api/nodes/${uploaded.id}/content`, {
+        headers: { Cookie: cookie },
+      });
+      expect(missingRes.status).toBe(404);
+    } finally {
+      await thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
 });

@@ -17,6 +17,8 @@ export const EnvSchema = z
     APP_SECRET: z.string().optional(),
     COOKIE_SECURE: z.enum(["auto", "true", "false"]).default("auto"),
     TRUST_PROXY: BooleanStringSchema.default(false),
+    /** Set true only when traffic passes exclusively through Cloudflare (trusts CF-Connecting-IP). */
+    TRUST_CLOUDFLARE: BooleanStringSchema.default(false),
 
     DB_DRIVER: z.enum(["sqlite", "postgres"]).default("sqlite"),
     SQLITE_PATH: z.string().min(1).default("./data/db/vexel.sqlite"),

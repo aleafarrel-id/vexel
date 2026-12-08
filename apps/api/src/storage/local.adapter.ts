@@ -168,6 +168,9 @@ export class LocalDiskAdapter implements StorageAdapter {
     }
 
     const bunFile = Bun.file(finalPath);
+    if (!(await bunFile.exists())) {
+      throw new AppError("NODE_NOT_FOUND", 404, "Stored file content was not found.");
+    }
     if (!params.range) {
       return {
         stream: bunFile.stream(),
