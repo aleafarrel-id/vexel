@@ -1,5 +1,6 @@
 # Agent
-.agents/
+.agents/*
+!.agents/environment.json
 .claude/
 .cursor/
 .codegraph/
