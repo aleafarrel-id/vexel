@@ -1,5 +1,5 @@
 import type { NodeDto } from "@vexel/shared/core";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hasOpenOverlay, isEditableShortcutTarget } from "./use-drive-keyboard-shortcuts";
 
 export interface DriveSelectionController<T extends { readonly id: string } = NodeDto> {
@@ -37,7 +37,9 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
   items: readonly T[],
 ): DriveSelectionController<T> {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [anchorId, setAnchorId] = useState<string | null>(null);
+  const anchorIdRef = useRef<string | null>(null);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
 
   const itemIds = useMemo(() => new Set(items.map((item) => item.id)), [items]);
 
@@ -59,13 +61,15 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
   }, [itemIds]);
 
   const clearSelection = useCallback(() => {
-    setSelectedIds(new Set());
-    setAnchorId(null);
+    setSelectedIds((prev) => (prev.size === 0 ? prev : new Set()));
+    anchorIdRef.current = null;
     blurFocusedRowControl();
   }, []);
 
   const setItemSelected = useCallback((id: string, selected: boolean) => {
     setSelectedIds((prev) => {
+      const has = prev.has(id);
+      if (has === selected) return prev;
       const next = new Set(prev);
       if (selected) {
         next.add(id);
@@ -74,47 +78,46 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
       }
       return next;
     });
-    setAnchorId(id);
+    anchorIdRef.current = id;
   }, []);
 
-  const toggleItem = useCallback(
-    (id: string, options?: { readonly shiftKey?: boolean }) => {
-      if (options?.shiftKey && anchorId) {
-        const startIdx = items.findIndex((item) => item.id === anchorId);
-        const endIdx = items.findIndex((item) => item.id === id);
-        if (startIdx !== -1 && endIdx !== -1) {
-          const [from, to] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
-          setSelectedIds((prev) => {
-            const next = new Set(prev);
-            for (let i = from; i <= to; i += 1) {
-              const target = items[i];
-              if (target) next.add(target.id);
-            }
-            return next;
-          });
-          return;
-        }
+  const toggleItem = useCallback((id: string, options?: { readonly shiftKey?: boolean }) => {
+    const anchorId = anchorIdRef.current;
+    if (options?.shiftKey && anchorId) {
+      const currentItems = itemsRef.current;
+      const startIdx = currentItems.findIndex((item) => item.id === anchorId);
+      const endIdx = currentItems.findIndex((item) => item.id === id);
+      if (startIdx !== -1 && endIdx !== -1) {
+        const [from, to] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          for (let i = from; i <= to; i += 1) {
+            const target = currentItems[i];
+            if (target) next.add(target.id);
+          }
+          return next;
+        });
+        return;
       }
+    }
 
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        if (next.has(id)) {
-          next.delete(id);
-        } else {
-          next.add(id);
-        }
-        return next;
-      });
-      setAnchorId(id);
-    },
-    [anchorId, items],
-  );
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+    anchorIdRef.current = id;
+  }, []);
 
   const setSelectedIdsDirect = useCallback((ids: Iterable<string>) => {
     const next = new Set(ids);
     setSelectedIds(next);
     const first = next.values().next().value;
-    setAnchorId(first ?? null);
+    anchorIdRef.current = first ?? null;
   }, []);
 
   const setAllSelected = useCallback(
@@ -123,10 +126,11 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
         clearSelection();
         return;
       }
-      setSelectedIds(new Set(items.map((item) => item.id)));
-      setAnchorId(items[0]?.id ?? null);
+      const currentItems = itemsRef.current;
+      setSelectedIds(new Set(currentItems.map((item) => item.id)));
+      anchorIdRef.current = currentItems[0]?.id ?? null;
     },
-    [clearSelection, items],
+    [clearSelection],
   );
 
   const selectedNodes = useMemo(

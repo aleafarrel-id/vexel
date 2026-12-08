@@ -249,7 +249,7 @@ export function DriveToolbarHeader({
                 onClick={onRequestEmptyTrash}
               />
             )}
-            {selectedId === "my-files" && (
+            {selectedId === "my-files" && !isPhoneViewport && (
               <CreateActionMenu
                 onCreateFolder={onCreateFolder}
                 onUploadFiles={onUploadFiles}

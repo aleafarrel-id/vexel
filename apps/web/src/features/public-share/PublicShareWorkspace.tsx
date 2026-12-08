@@ -33,6 +33,8 @@ import {
   useState,
 } from "react";
 import { FolderGlyph } from "../../components/FolderGlyph";
+import "../../styles/features/share-workspace.css";
+import { MobileCreateFab } from "../../components/MobileCreateFab";
 import { NodePreview } from "../../components/NodePreview";
 import { ApiClientError } from "../../lib/api-client";
 import {
@@ -85,7 +87,7 @@ const GUEST_DESTINATION: DriveDestination = {
 };
 
 const KEEP_SELECTION_CLICK_SELECTOR =
-  '[data-vexel-node-row], [data-vexel-selection-bar], [data-vexel-view-bar], [data-vexel-upload-tray], thead, button, a, input, label, [role="checkbox"], [role="menu"], [role="dialog"]';
+  '[data-vexel-node-row], [data-vexel-selection-bar], [data-vexel-view-bar], [data-vexel-upload-tray], [data-vexel-mobile-fab], thead, button, a, input, label, [role="checkbox"], [role="menu"], [role="dialog"]';
 
 interface GuestSelectionBarProps {
   readonly selectedNodes: readonly NodeDto[];
@@ -545,7 +547,6 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
           variant={isEditor ? "secondary" : "primary"}
           size="sm"
           label="Download all"
-          isIconOnly={isPhoneViewport && isEditor}
           icon={<Icon icon={DownloadIcon} size="sm" />}
           isDisabled={nodesQuery.isPending || sortedItems.length === 0}
           onClick={() => void handleDownloadTargets()}
@@ -560,7 +561,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
           href={getPublicShareDownloadUrl(token, sharedSingleFile.id)}
         />
       )}
-      {isEditor && (
+      {isEditor && !isPhoneViewport && (
         <DropdownMenu
           renderTrigger={(triggerProps) => (
             <Button
@@ -779,6 +780,16 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
             tabIndex={-1}
           />
         </>
+      )}
+
+      {isEditor && isPhoneViewport && info.type === "FOLDER" && (
+        <MobileCreateFab
+          onCreateFolder={() => setIsCreateFolderOpen(true)}
+          onUploadFiles={() => fileInputRef.current?.click()}
+          hasBottomNav={false}
+          hasActiveTransfers={hasActiveTransfers}
+          resetKey={`${currentFolderId ?? "root"}:${previewNode?.id ?? ""}`}
+        />
       )}
 
       {hasActiveTransfers && (

@@ -4,7 +4,7 @@ description: Responsive breakpoints, touch-first ergonomics, portrait navigation
 type: reference
 quadrant: reference
 status: active
-updated: 2026-12-05
+updated: 2026-12-08
 tags:
   - vexel/reference
   - vexel/ui
@@ -71,8 +71,8 @@ flowchart LR
 
 ### 3.1 Top Header & Search Adaptation (`< 1024px`)
 - **Left:** Hamburger menu button (opening the slide-over `DriveSidebar` drawer with account info, `Storage` meter, `Workspace Settings`, and `Sign out`), followed by a truncated single-line current folder title (or horizontal scrollable `Breadcrumbs` showing parent + current folder).
-- **Right:** Icon-only **Search** button (expands a full-width inline search bar with `×` dismiss when tapped on `< 640px`), View toggle (`List` / `Tiles`), and primary **`+ New`** action button (`Upload Files`, `New Folder`).
-- **Phone Portrait (`< 640px`) Bottom Navigation:** Pin a 4-item bottom bar (`My Files`, `Starred`, `Shared`, `Trash`) above `env(safe-area-inset-bottom)` with `44px+` tap targets so core destinations are one thumb-tap away.
+- **Right:** Icon-only **Search** button (expands a full-width inline search bar with `×` dismiss when tapped on `< 640px`). On tablet (`640px–1023px`), the primary **`+ New`** dropdown remains in the top toolbar; on phone portrait (`< 640px`), creation moves to a thumb-reachable bottom-right **`MobileCreateFab`** speed-dial (`56×56px` circular Astryx `IconButton` expanding into pill sub-actions: `New folder`, `Upload files`, `Upload folder` in `/drive`, and `New folder` / `Upload files` for `EDITOR` guests on `/s/:token`).
+- **Phone Portrait (`< 640px`) Bottom Navigation & Zero-Collision Floating Stack:** Pin a 4-item bottom bar (`My Files`, `Starred`, `Shared`, `Trash`) above `env(safe-area-inset-bottom)` with `44px+` tap targets so core destinations are one thumb-tap away. Position phone toasts at the top center (`LayerProvider` `position="topEnd"`, `maxVisible: 2`) and lift `MobileCreateFab` automatically above `UploadQueueCard` using its `ResizeObserver`-measured `--vexel-upload-tray-height` so toasts, transfer progress, and the FAB never overlap.
 
 ### 3.2 Contextual Selection Bar, Details Inspector & `UploadQueueCard`
 - **Selection Action Bar (`DriveSelectionBar`):** On `< 640px`, dock the selection bar cleanly at the bottom (or pinned below the header) as a single horizontal row displaying the top 2–3 context actions (`Share`, `Download`, `Move to` / `Trash`) and spilling remaining actions (`Copy to`, `Star`, `Rename`, `Restore`) into an Astryx `MoreMenu` - never wrapping into multi-line button walls.

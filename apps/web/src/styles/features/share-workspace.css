@@ -17,6 +17,7 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding-block-end: var(--spacing-5) !important;
 }
 
 [data-vexel-share-dialog-footer] {

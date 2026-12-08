@@ -104,6 +104,10 @@
   [data-vexel-workspace-shell] [data-vexel-upload-tray] {
     inset-block-end: calc(4.75rem + env(safe-area-inset-bottom, 0px));
   }
+
+  [data-vexel-upload-list] {
+    max-height: 11rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

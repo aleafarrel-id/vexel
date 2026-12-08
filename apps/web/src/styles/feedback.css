@@ -66,29 +66,21 @@
   }
 }
 
-/* Lift toast viewport above mobile bottom navigation & make mobile toasts compact */
-@media (max-width: 1023px) {
-  :root {
-    --astryx-layer-inset-block-end: calc(4.75rem + env(safe-area-inset-bottom, 0px));
-  }
-
-  [popover="manual"]:has([data-toast-id]) {
-    padding-block-end: var(--spacing-3) !important;
-  }
-}
-
+/* Keep phone toasts anchored cleanly at the top so they never collide with
+   bottom navigation, bottom-right FAB, or the active upload/download status tray */
 @media (max-width: 639px) {
   [popover="manual"]:has([data-toast-id]) {
     align-items: center !important;
   }
 
   [data-toast-id] {
+    --_toast-slide-y: calc(0rem - var(--spacing-3));
     width: auto !important;
     max-width: min(22rem, calc(100vw - 1.5rem)) !important;
   }
 
   .astryx-toast {
-    --_vexel-toast-enter-transform: translate3d(0, var(--spacing-4), 0) scale(0.96);
+    --_vexel-toast-enter-transform: translate3d(0, calc(0rem - var(--spacing-3)), 0) scale(0.96);
     width: auto !important;
     max-width: min(22rem, calc(100vw - 1.5rem));
     padding-block: var(--spacing-2) !important;

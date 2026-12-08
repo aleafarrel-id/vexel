@@ -18,6 +18,7 @@ import {
   formatBytes,
 } from "@vexel/shared/core";
 import { type CSSProperties, useEffect, useMemo, useState } from "react";
+import "../../../styles/features/folder-picker.css";
 import { NodePreview } from "../../../components/NodePreview";
 import {
   ChevronDownIcon,

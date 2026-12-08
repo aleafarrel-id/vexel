@@ -3,6 +3,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import type { ReactNode } from "react";
+import "../../styles/features/auth.css";
 import { BrandLogo } from "../../components/BrandLogo";
 import { useSystemStatus } from "../../lib/queries/system.queries";
 import { useThemeStore } from "../../stores/theme.store";

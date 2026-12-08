@@ -36,6 +36,7 @@ import {
 const INTERACTIVE_TILE_TARGET_SELECTOR =
   'button, a, input, label, [role="checkbox"], [data-vexel-node-open]';
 const GRID_PREFETCH_ROW_THRESHOLD = 3;
+const EMPTY_DRAG_IDS: readonly string[] = [];
 
 export interface DriveTileGridProps {
   readonly items: readonly NodeDto[];
@@ -198,11 +199,11 @@ const DriveTileCard = memo(function DriveTileCard({
   );
 });
 
-export function DriveTileGrid({
+export const DriveTileGrid = memo(function DriveTileGrid({
   items,
   isTrashView,
   isDndEnabled = false,
-  activeDragIds = [],
+  activeDragIds = EMPTY_DRAG_IDS,
   selection,
   onOpenFolder,
   onOpenFile,
@@ -386,4 +387,4 @@ export function DriveTileGrid({
       )}
     </VStack>
   );
-}
+});

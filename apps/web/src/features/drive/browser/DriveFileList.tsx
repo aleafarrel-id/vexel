@@ -55,6 +55,7 @@ const LazyDriveTileGrid = lazy(() =>
 );
 
 const LIST_PREFETCH_ROW_THRESHOLD = 15;
+const EMPTY_DRAG_IDS: readonly string[] = [];
 
 export interface DriveFileListProps {
   readonly items: readonly NodeDto[];
@@ -101,7 +102,7 @@ export const DriveFileList = memo(function DriveFileList({
   onShareNode,
   showSharingColumn,
   isDndEnabled = false,
-  activeDragIds = [],
+  activeDragIds = EMPTY_DRAG_IDS,
   hasNextPage = false,
   isFetchingNextPage = false,
   onLoadMore,

@@ -11,9 +11,12 @@ import { UUID_V7_REGEX } from "@vexel/shared/core";
 import { Suspense, lazy } from "react";
 import { RoutePendingFallback } from "./components/RoutePendingFallback";
 import { loadDriveDndRuntimeIfDesktop } from "./features/drive/browser/drive-dnd-loader";
+import { loadDriveSidebarIfDesktop } from "./features/drive/layout/drive-sidebar-loader";
 import { meQueryOptions } from "./lib/queries/auth.queries";
-import { systemStatusOptions } from "./lib/queries/system.queries";
+import { infiniteNodesListOptions } from "./lib/queries/nodes.queries";
+import { systemStatusOptions, systemStorageOptions } from "./lib/queries/system.queries";
 import { queryClient } from "./lib/query-client";
+import { useViewStore } from "./stores/view.store";
 
 const LazyRouteNotFoundPage = lazy(() =>
   import("./components/RouteFeedback").then((mod) => ({ default: mod.RouteNotFoundPage })),
@@ -46,12 +49,13 @@ const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: "/",
   beforeLoad: async () => {
-    const status = await queryClient.ensureQueryData(systemStatusOptions);
+    const [status, user] = await Promise.all([
+      queryClient.ensureQueryData(systemStatusOptions),
+      queryClient.ensureQueryData(meQueryOptions).catch(() => null),
+    ]);
     if (status.needsSetup) {
       throw redirect({ to: "/setup", replace: true });
     }
-
-    const user = await queryClient.ensureQueryData(meQueryOptions).catch(() => null);
     if (user) {
       throw redirect({ to: "/drive", replace: true });
     }
@@ -73,11 +77,13 @@ const setupRoute = createRoute({
 });
 
 async function redirectIfSetupNeededOrSignedIn() {
-  const status = await queryClient.ensureQueryData(systemStatusOptions);
+  const [status, user] = await Promise.all([
+    queryClient.ensureQueryData(systemStatusOptions),
+    queryClient.ensureQueryData(meQueryOptions).catch(() => null),
+  ]);
   if (status.needsSetup) {
     throw redirect({ to: "/setup", replace: true });
   }
-  const user = await queryClient.ensureQueryData(meQueryOptions).catch(() => null);
   if (user) {
     throw redirect({ to: "/drive", replace: true });
   }
@@ -149,21 +155,44 @@ const driveRoute = createRoute({
     };
   },
   beforeLoad: async () => {
-    const status = await queryClient.ensureQueryData(systemStatusOptions);
+    const [status, user] = await Promise.all([
+      queryClient.ensureQueryData(systemStatusOptions),
+      queryClient.ensureQueryData(meQueryOptions).catch(() => null),
+    ]);
     if (status.needsSetup) {
       throw redirect({ to: "/setup", replace: true });
     }
-    const user = await queryClient.ensureQueryData(meQueryOptions).catch(() => null);
     if (!user) {
       throw redirect({ to: "/login", replace: true });
     }
+    return { user };
+  },
+  loaderDeps: ({ search }) => ({
+    tab: search.tab ?? "my-files",
+    folder: search.folder,
+  }),
+  loader: ({ context, deps }) => {
+    // Prefetch workspace data in parallel with DriveWorkspaceShell chunk loading to eliminate waterfalls.
+    if (deps.tab !== "shared") {
+      const { sortBy, sortDir } = useViewStore.getState();
+      void queryClient.prefetchInfiniteQuery(
+        infiniteNodesListOptions({
+          parentId: deps.tab === "my-files" ? deps.folder : undefined,
+          sortBy,
+          sortDir,
+          starred: deps.tab === "starred" ? true : undefined,
+          trashed: deps.tab === "trash" ? true : undefined,
+        }),
+      );
+    }
+    if (context.user.storageQuota < 0) {
+      void queryClient.prefetchQuery(systemStorageOptions);
+    }
   },
   component: lazyRouteComponent(async () => {
-    const isDesktopViewport =
-      typeof window !== "undefined" && !window.matchMedia("(max-width: 1023px)").matches;
     const [mod] = await Promise.all([
       import("./features/drive/DriveWorkspaceShell"),
-      isDesktopViewport ? import("./features/drive/layout/DriveSidebar") : Promise.resolve(),
+      loadDriveSidebarIfDesktop(),
       loadDriveDndRuntimeIfDesktop(),
     ]);
     return mod;

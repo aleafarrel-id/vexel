@@ -151,6 +151,12 @@
   opacity: 1;
 }
 
+[data-vexel-tile-preview][data-has-thumb="true"]
+  [data-vexel-tile-check]
+  .astryx-checkbox-indicator:not([data-checked]) {
+  background-color: color-mix(in srgb, var(--color-background-card) 76%, transparent);
+}
+
 [data-vexel-tile-star] {
   position: absolute;
   inset-block-start: var(--spacing-1);

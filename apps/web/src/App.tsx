@@ -1,5 +1,6 @@
 import { LayerProvider } from "@astryxdesign/core/Layer";
 import { LinkProvider } from "@astryxdesign/core/Link";
+import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { Theme } from "@astryxdesign/core/theme";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
@@ -13,6 +14,7 @@ import { useThemeStore } from "./stores/theme.store";
 export function App() {
   const resolvedMode = useThemeStore((s) => s.resolvedMode);
   const syncSystemMode = useThemeStore((s) => s.syncSystemMode);
+  const isPhoneViewport = useMediaQuery("(max-width: 639px)");
 
   useEffect(() => {
     const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
@@ -24,7 +26,12 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <Theme theme={themes[defaultThemeSlug]} mode={resolvedMode}>
-        <LayerProvider toast={{ position: "bottomEnd", maxVisible: 4 }}>
+        <LayerProvider
+          toast={{
+            position: isPhoneViewport ? "topEnd" : "bottomEnd",
+            maxVisible: isPhoneViewport ? 2 : 4,
+          }}
+        >
           <LinkProvider component={RouterLink}>
             <RouterProvider router={router} />
           </LinkProvider>

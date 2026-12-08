@@ -30,6 +30,7 @@ import {
   useMemo,
   useState,
 } from "react";
+import "../../styles/features/share-workspace.css";
 import { EmptyIllustration } from "../../components/EmptyIllustration";
 import { FileTypeIcon } from "../../components/FileTypeIcon";
 import { MiddleTruncateName } from "../../components/MiddleTruncateName";

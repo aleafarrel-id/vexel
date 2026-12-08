@@ -1,4 +1,10 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  infiniteQueryOptions,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
 import type {
   BreadcrumbItem,
   CreateFolderRequest,
@@ -80,13 +86,12 @@ async function fetchNodesSearch(q: string): Promise<SearchNodesResponse> {
   return (await res.json()) as SearchNodesResponse;
 }
 
-export function useInfiniteNodesList(params: ListNodesParams, enabled = true) {
-  return useInfiniteQuery({
+export function infiniteNodesListOptions(params: ListNodesParams) {
+  return infiniteQueryOptions({
     queryKey: [...nodeKeys.list(params), "infinite"] as const,
     queryFn: ({ pageParam }) => fetchNodesList(params, pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
-    enabled,
     staleTime: 15_000,
     refetchInterval: (query) =>
       query.state.data?.pages.some((page) =>
@@ -96,6 +101,13 @@ export function useInfiniteNodesList(params: ListNodesParams, enabled = true) {
       )
         ? 2500
         : false,
+  });
+}
+
+export function useInfiniteNodesList(params: ListNodesParams, enabled = true) {
+  return useInfiniteQuery({
+    ...infiniteNodesListOptions(params),
+    enabled,
   });
 }
 
@@ -280,14 +292,37 @@ async function patchStarSingle(id: string, isStarred: boolean): Promise<NodeDto>
   return data.node;
 }
 
+const BULK_STAR_CONCURRENCY = 6;
+
+async function patchStarBatch(ids: readonly string[], isStarred: boolean): Promise<NodeDto[]> {
+  if (ids.length <= BULK_STAR_CONCURRENCY) {
+    return Promise.all(ids.map((id) => patchStarSingle(id, isStarred)));
+  }
+  const results: NodeDto[] = new Array<NodeDto>(ids.length);
+  let cursor = 0;
+  const workerCount = Math.min(BULK_STAR_CONCURRENCY, ids.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < ids.length) {
+        const index = cursor;
+        cursor += 1;
+        const id = ids[index];
+        if (id) {
+          results[index] = await patchStarSingle(id, isStarred);
+        }
+      }
+    }),
+  );
+  return results;
+}
+
 export function useToggleStarNodes() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (params: {
       readonly ids: readonly string[];
       readonly isStarred: boolean;
-    }): Promise<NodeDto[]> =>
-      Promise.all(params.ids.map((id) => patchStarSingle(id, params.isStarred))),
+    }): Promise<NodeDto[]> => patchStarBatch(params.ids, params.isStarred),
     onMutate: async (params) => {
       const snapshot = await prepareOptimisticNodeMutation(queryClient);
       const idsSet = new Set(params.ids);

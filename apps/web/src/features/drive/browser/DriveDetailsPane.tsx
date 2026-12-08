@@ -17,6 +17,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { type BreadcrumbItem, type NodeDto, formatBytes } from "@vexel/shared/core";
 import { useMemo } from "react";
+import "../../../styles/features/drive-details.css";
 import { FileTypeIcon } from "../../../components/FileTypeIcon";
 import { FolderGlyph } from "../../../components/FolderGlyph";
 import { NodePreview } from "../../../components/NodePreview";

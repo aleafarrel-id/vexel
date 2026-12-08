@@ -14,6 +14,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import type { NodeDto, ShareDto } from "@vexel/shared/core";
 import { useEffect, useMemo, useRef, useState } from "react";
+import "../../styles/features/share-workspace.css";
 import { FileTypeIcon } from "../../components/FileTypeIcon";
 import { FolderGlyph } from "../../components/FolderGlyph";
 import { copyTextToClipboard } from "../../lib/clipboard";

@@ -264,7 +264,43 @@ export function UploadQueueCard() {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [activeTotalCount]);
 
-  if (uploadTasks.length === 0 && downloadTasks.length === 0) return null;
+  const hasTasks = uploadTasks.length > 0 || downloadTasks.length > 0;
+
+  // Publish live transfer tray height to CSS so mobile FAB lifts cleanly above it without overlap.
+  useEffect(() => {
+    const root = document.documentElement;
+    if (!hasTasks) {
+      root.style.removeProperty("--vexel-upload-tray-height");
+      return;
+    }
+    const trayEl = document.querySelector<HTMLElement>("[data-vexel-upload-tray]");
+    if (!trayEl) return;
+
+    let lastHeight = -1;
+    const syncHeight = () => {
+      const nextHeight = Math.ceil(trayEl.getBoundingClientRect().height);
+      if (nextHeight !== lastHeight) {
+        lastHeight = nextHeight;
+        root.style.setProperty("--vexel-upload-tray-height", `${nextHeight}px`);
+      }
+    };
+
+    syncHeight();
+    if (typeof ResizeObserver === "undefined") {
+      return () => {
+        root.style.removeProperty("--vexel-upload-tray-height");
+      };
+    }
+
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(trayEl);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--vexel-upload-tray-height");
+    };
+  }, [hasTasks]);
+
+  if (!hasTasks) return null;
 
   let headerTitle: string;
   if (activeUploadCount > 0 && activeDownloadCount > 0) {

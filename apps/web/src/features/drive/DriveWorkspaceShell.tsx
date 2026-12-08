@@ -20,6 +20,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { MobileCreateFab } from "../../components/MobileCreateFab";
 import { ApiClientError } from "../../lib/api-client";
 import { authKeys, useLogout, useMe } from "../../lib/queries/auth.queries";
 import { useInfiniteNodesList, useNodesSearch } from "../../lib/queries/nodes.queries";
@@ -42,13 +43,11 @@ import { DriveMobileBottomNav } from "./layout/DriveMobileBottomNav";
 import type { DriveSearchInputHandle } from "./layout/DriveSearchInput";
 import { DriveToolbarHeader } from "./layout/DriveToolbarHeader";
 import { DRIVE_DESTINATIONS, type DriveDestinationId } from "./layout/drive-destinations";
+import { loadDriveSidebarIfDesktop, useDriveSidebarComponent } from "./layout/drive-sidebar-loader";
 import { resolveStorageMeter } from "./layout/storage-meter";
 import { useDriveDropzone } from "./uploads/use-drive-dropzone";
 import { useDriveActions } from "./use-drive-actions";
 
-const LazyDriveSidebar = lazy(() =>
-  import("./layout/DriveSidebar").then((mod) => ({ default: mod.DriveSidebar })),
-);
 const LazyDriveDesktopKeyboardShortcuts = lazy(() =>
   import("./browser/DriveDesktopKeyboardShortcuts").then((mod) => ({
     default: mod.DriveDesktopKeyboardShortcuts,
@@ -64,7 +63,7 @@ const LazySharedLinksView = lazy(() =>
 const EMPTY_SELECTED_NODES: readonly NodeDto[] = [];
 
 const KEEP_SELECTION_CLICK_SELECTOR =
-  '[data-vexel-node-row], [data-vexel-selection-bar], [data-vexel-view-bar], [data-vexel-details-pane], [data-vexel-upload-tray], thead, button, a, input, label, [role="checkbox"], [role="menu"], [role="dialog"]';
+  '[data-vexel-node-row], [data-vexel-selection-bar], [data-vexel-view-bar], [data-vexel-details-pane], [data-vexel-upload-tray], [data-vexel-mobile-fab], thead, button, a, input, label, [role="checkbox"], [role="menu"], [role="dialog"]';
 
 /**
  * Authenticated Drive workspace orchestrating sidebar navigation,
@@ -242,7 +241,13 @@ export function DriveWorkspaceShell() {
   const canDropOnSidebarMyFiles =
     isTrashView || selectedId !== "my-files" || isSearchActive || currentFolderId !== null;
 
-  // If a desktop browser starts narrow and is resized wider later, load DnD on demand.
+  // If a desktop browser starts narrow and is resized wider later, load desktop Sidebar & DnD on demand.
+  const DesktopSidebarComponent = useDriveSidebarComponent();
+  useEffect(() => {
+    if (!isCompactViewport) {
+      void loadDriveSidebarIfDesktop();
+    }
+  }, [isCompactViewport]);
   useEffect(() => {
     if (!isTouchOrCompact) {
       void loadDriveDndRuntimeIfDesktop();
@@ -377,9 +382,12 @@ export function DriveWorkspaceShell() {
     setSharingNodeId(node.id);
   }, []);
 
-  const handleSortChange = (nextSortBy: NodeSortField, nextSortDir: SortDirection) => {
-    setSort(nextSortBy, nextSortDir);
-  };
+  const handleSortChange = useCallback(
+    (nextSortBy: NodeSortField, nextSortDir: SortDirection) => {
+      setSort(nextSortBy, nextSortDir);
+    },
+    [setSort],
+  );
 
   const navigateToLoginAndClearCache = useCallback(() => {
     sessionRedirectingRef.current = true;
@@ -497,11 +505,10 @@ export function DriveWorkspaceShell() {
     canDropOnMyFiles: canDropOnSidebarMyFiles,
   };
 
-  const desktopSidebarElement = !isCompactViewport ? (
-    <Suspense fallback={null}>
-      <LazyDriveSidebar {...sidebarSharedProps} isDrawerMode={false} />
-    </Suspense>
-  ) : undefined;
+  const desktopSidebarElement =
+    !isCompactViewport && DesktopSidebarComponent ? (
+      <DesktopSidebarComponent {...sidebarSharedProps} isDrawerMode={false} />
+    ) : undefined;
 
   return (
     <DriveDndProvider
@@ -684,6 +691,16 @@ export function DriveWorkspaceShell() {
             }
           />
         </VStack>
+        {isPhoneViewport && canUploadHere && (
+          <MobileCreateFab
+            onCreateFolder={() => setIsCreateFolderOpen(true)}
+            onUploadFiles={() => fileInputRef.current?.click()}
+            onUploadFolder={() => folderInputRef.current?.click()}
+            hasBottomNav
+            hasActiveTransfers={hasActiveTransfers}
+            resetKey={`${selectedId}:${currentFolderId ?? "root"}:${isMobileNavOpen}:${isSettingsOpen}:${isDetailsOpen}:${previewNode?.id ?? ""}`}
+          />
+        )}
         <DriveWorkspaceOverlays
           isCompactViewport={isCompactViewport}
           isCoarsePointer={isCoarsePointer}

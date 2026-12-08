@@ -2,12 +2,29 @@ import { MAX_CLIENT_THUMBNAIL_BYTES, isVideoThumbnailable } from "@vexel/shared/
 import { getNodeContentUrl, getNodeThumbnailUrl } from "../../../lib/queries/nodes.queries";
 
 const MAX_CONCURRENT_EXTRACTIONS = 2;
+const MAX_CACHED_VIDEO_POSTERS = 64;
 const THUMB_MAX_DIMENSION = 400;
 const EXTRACTION_TIMEOUT_MS = 12_000;
 
 const objectUrlCache = new Map<string, string>();
 const inFlightCache = new Map<string, Promise<string | null>>();
 const failedIds = new Set<string>();
+
+function setCachedVideoThumbnailUrl(nodeId: string, objectUrl: string): void {
+  const existing = objectUrlCache.get(nodeId);
+  if (existing && existing !== objectUrl) {
+    URL.revokeObjectURL(existing);
+    objectUrlCache.delete(nodeId);
+  }
+  while (objectUrlCache.size >= MAX_CACHED_VIDEO_POSTERS) {
+    const oldestKey = objectUrlCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestUrl = objectUrlCache.get(oldestKey);
+    objectUrlCache.delete(oldestKey);
+    if (oldestUrl) URL.revokeObjectURL(oldestUrl);
+  }
+  objectUrlCache.set(nodeId, objectUrl);
+}
 
 let activeCount = 0;
 const waitQueue: Array<() => void> = [];
@@ -32,7 +49,12 @@ function releaseSlot(): void {
 }
 
 export function getCachedVideoThumbnailUrl(nodeId: string): string | null {
-  return objectUrlCache.get(nodeId) ?? null;
+  const cached = objectUrlCache.get(nodeId);
+  if (!cached) return null;
+  // Refresh LRU recency on hit.
+  objectUrlCache.delete(nodeId);
+  objectUrlCache.set(nodeId, cached);
+  return cached;
 }
 
 /**
@@ -78,7 +100,7 @@ export function requestVideoThumbnail(nodeId: string): Promise<string | null> {
       }
 
       const objectUrl = URL.createObjectURL(blob);
-      objectUrlCache.set(nodeId, objectUrl);
+      setCachedVideoThumbnailUrl(nodeId, objectUrl);
 
       // Persist in the background so future loads & devices receive the cached WebP directly.
       void persistVideoThumbnail(nodeId, blob);
