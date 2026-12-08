@@ -15,6 +15,7 @@ import { CheckCircleIcon, LockIcon, MailIcon } from "../../lib/icons";
 import { useLogin } from "../../lib/queries/auth.queries";
 import { useSystemStatus } from "../../lib/queries/system.queries";
 import { useAppToast } from "../../lib/toast";
+import { useRetryCountdown } from "../../lib/use-retry-countdown";
 import { AuthShell } from "./AuthShell";
 
 interface LoginFieldErrors {
@@ -61,7 +62,12 @@ export function LoginPage() {
   };
 
   const registrationMode = systemStatus?.registrationMode ?? "CLOSED";
-  const serverError = !dismissedServerError ? error?.message : undefined;
+  const cooldown = useRetryCountdown(error);
+  const serverError = !dismissedServerError
+    ? error
+      ? cooldown.formatBannerMessage(error.message)
+      : undefined
+    : undefined;
 
   return (
     <AuthShell title="Welcome back" subtitle="Sign in to access your files and shared folders.">
@@ -148,8 +154,11 @@ export function LoginPage() {
                 variant="primary"
                 size="lg"
                 width="100%"
-                label="Sign in"
+                label={
+                  cooldown.isCoolingDown ? `Try again in ${cooldown.formattedRemaining}` : "Sign in"
+                }
                 isLoading={isPending}
+                isDisabled={cooldown.isCoolingDown}
               />
             </FormLayout>
           </form>

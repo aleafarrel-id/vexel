@@ -22,6 +22,7 @@ import {
 import { useRegister } from "../../lib/queries/auth.queries";
 import { useSystemStatus } from "../../lib/queries/system.queries";
 import { useAppToast } from "../../lib/toast";
+import { useRetryCountdown } from "../../lib/use-retry-countdown";
 import { AuthShell } from "./AuthShell";
 
 interface RegisterFieldErrors {
@@ -59,6 +60,7 @@ export function RegisterPage() {
   const showToast = useAppToast();
   const { data: systemStatus } = useSystemStatus();
   const { mutate: register, isPending, isSuccess, error, reset: resetMutation } = useRegister();
+  const cooldown = useRetryCountdown(error);
 
   const registrationMode = systemStatus?.registrationMode ?? "OPEN";
   const isInviteRequired = registrationMode === "INVITE_ONLY";
@@ -151,7 +153,11 @@ export function RegisterPage() {
       ) : (
         <VStack gap={5} width="100%">
           {error ? (
-            <Banner status="error" title="Could not create account" description={error.message} />
+            <Banner
+              status="error"
+              title="Could not create account"
+              description={cooldown.formatBannerMessage(error.message)}
+            />
           ) : null}
 
           <form noValidate onSubmit={handleSubmit}>
@@ -283,8 +289,13 @@ export function RegisterPage() {
                 variant="primary"
                 size="lg"
                 width="100%"
-                label="Create account"
+                label={
+                  cooldown.isCoolingDown
+                    ? `Try again in ${cooldown.formattedRemaining}`
+                    : "Create account"
+                }
                 isLoading={isPending}
+                isDisabled={cooldown.isCoolingDown}
               />
             </FormLayout>
           </form>

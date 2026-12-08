@@ -13,6 +13,7 @@ import { type FormEvent, useEffect, useState } from "react";
 import { ArrowBackIcon, CheckCircleIcon, KeyIcon, LockIcon } from "../../lib/icons";
 import { useResetPassword } from "../../lib/queries/auth.queries";
 import { useAppToast } from "../../lib/toast";
+import { useRetryCountdown } from "../../lib/use-retry-countdown";
 import { AuthShell } from "./AuthShell";
 
 interface ResetFieldErrors {
@@ -64,6 +65,7 @@ export function ResetPasswordPage() {
     error,
     reset: resetMutation,
   } = useResetPassword();
+  const cooldown = useRetryCountdown(error);
 
   const resolvedToken = extractTokenInput(tokenInput || tokenParam);
 
@@ -130,7 +132,11 @@ export function ResetPasswordPage() {
       ) : (
         <VStack gap={5} width="100%">
           {error ? (
-            <Banner status="error" title="Could not reset password" description={error.message} />
+            <Banner
+              status="error"
+              title="Could not reset password"
+              description={cooldown.formatBannerMessage(error.message)}
+            />
           ) : !hasUrlToken ? (
             <Banner
               status="info"
@@ -222,8 +228,13 @@ export function ResetPasswordPage() {
                 variant="primary"
                 size="lg"
                 width="100%"
-                label="Update password"
+                label={
+                  cooldown.isCoolingDown
+                    ? `Try again in ${cooldown.formattedRemaining}`
+                    : "Update password"
+                }
                 isLoading={isPending}
+                isDisabled={cooldown.isCoolingDown}
               />
             </FormLayout>
           </form>
