@@ -32,10 +32,12 @@ import { useDownloadStore } from "../../stores/download.store";
 import { useUploadStore } from "../../stores/upload.store";
 import { useViewStore } from "../../stores/view.store";
 import { DriveWorkspaceOverlays } from "./DriveWorkspaceOverlays";
+import { DriveContextMenu } from "./browser/DriveContextMenu";
 import { DriveDndProvider, loadDriveDndRuntimeIfDesktop } from "./browser/DriveDndPrimitives";
 import { DriveFileList } from "./browser/DriveFileList";
 import { DriveSelectionBar } from "./browser/DriveSelectionBar";
 import { DriveViewBar } from "./browser/DriveViewBar";
+import { buildDriveContextMenuItems } from "./browser/context-menu-items";
 import { blurFocusedRowControl, useDriveSelection } from "./browser/use-drive-selection";
 import { useMarqueeSelection } from "./browser/use-marquee-selection";
 import { flattenUniqueNodes } from "./browser/virtual-layout";
@@ -636,30 +638,74 @@ export function DriveWorkspaceShell() {
                       )}
                     </VStack>
                     <VStack data-vexel-drive-viewport="" gap={0} width="100%">
-                      <DriveFileList
-                        items={activeItems}
-                        isLoading={isLoadingItems}
-                        error={activeError}
-                        onRetry={handleListRetry}
-                        isTrashView={isTrashView}
-                        isSearchActive={isSearchActive}
-                        searchQuery={debouncedSearch}
-                        destination={activeDestination}
-                        sortBy={sortBy}
-                        sortDir={sortDir}
-                        onSortChange={handleSortChange}
-                        viewMode={viewMode}
+                      <DriveContextMenu
                         selection={selection}
-                        onOpenFolder={handleOpenFolder}
-                        onOpenFile={handleOpenFile}
-                        onShareNode={handleShareNode}
-                        isDndEnabled={isInternalDndEnabled}
-                        activeDragIds={actions.activeDragIds}
-                        hasNextPage={hasMoreItems}
-                        isFetchingNextPage={!isSearchActive && listQuery.isFetchingNextPage}
-                        onLoadMore={handleListLoadMore}
-                        scrollResetKey={scrollResetKey}
-                      />
+                        isDisabled={actions.activeDragIds.length > 0}
+                        getItems={(targetKind) =>
+                          buildDriveContextMenuItems({
+                            targetKind,
+                            selectedNodes: selection.selectedNodes,
+                            isTrashView,
+                            isStarredView: selectedId === "starred",
+                            canUploadHere,
+                            isTrashEmpty: activeItems.length === 0,
+                            isMutating: actions.isMutating,
+                            isRefreshing: isSearchActive
+                              ? searchQuery.isFetching
+                              : listQuery.isFetching,
+                            onOpenNode: (node) => {
+                              if (node.type === "FOLDER") {
+                                handleOpenFolder(node);
+                              } else {
+                                handleOpenFile(node);
+                              }
+                            },
+                            onShare: (node) => setSharingNodeId(node.id),
+                            onDownload: () => void actions.handleDownloadSelected(),
+                            onMoveTo: () => actions.setFolderPickerMode("move"),
+                            onCopyTo: () => actions.setFolderPickerMode("copy"),
+                            onRename: (node) => setRenamingNode(node),
+                            onToggleStar: actions.handleToggleStarSelected,
+                            onShowDetails: () => setIsDetailsOpen(true),
+                            onMoveToTrash: actions.handleRequestMoveSelectedToTrash,
+                            onRestore: actions.handleRestoreSelected,
+                            onPermanentDelete: () =>
+                              actions.setDeletingNodes(selection.selectedNodes),
+                            onCreateFolder: () => setIsCreateFolderOpen(true),
+                            onUploadFiles: () => fileInputRef.current?.click(),
+                            onUploadFolder: () => folderInputRef.current?.click(),
+                            onEmptyTrash: actions.handleRequestEmptyTrash,
+                            onRefresh: () => {
+                              void (isSearchActive ? searchQuery.refetch() : listQuery.refetch());
+                            },
+                          })
+                        }
+                      >
+                        <DriveFileList
+                          items={activeItems}
+                          isLoading={isLoadingItems}
+                          error={activeError}
+                          onRetry={handleListRetry}
+                          isTrashView={isTrashView}
+                          isSearchActive={isSearchActive}
+                          searchQuery={debouncedSearch}
+                          destination={activeDestination}
+                          sortBy={sortBy}
+                          sortDir={sortDir}
+                          onSortChange={handleSortChange}
+                          viewMode={viewMode}
+                          selection={selection}
+                          onOpenFolder={handleOpenFolder}
+                          onOpenFile={handleOpenFile}
+                          onShareNode={handleShareNode}
+                          isDndEnabled={isInternalDndEnabled}
+                          activeDragIds={actions.activeDragIds}
+                          hasNextPage={hasMoreItems}
+                          isFetchingNextPage={!isSearchActive && listQuery.isFetchingNextPage}
+                          onLoadMore={handleListLoadMore}
+                          scrollResetKey={scrollResetKey}
+                        />
+                      </DriveContextMenu>
                     </VStack>
                     <VStack ref={marqueeBoxRef} data-vexel-marquee-box="" aria-hidden="true" />
                   </VStack>

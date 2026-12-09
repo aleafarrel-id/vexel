@@ -33,6 +33,8 @@ import {
   useState,
 } from "react";
 import { FolderGlyph } from "../../components/FolderGlyph";
+import { DriveContextMenu } from "../drive/browser/DriveContextMenu";
+import { buildPublicShareContextMenuItems } from "../drive/browser/context-menu-items";
 import "../../styles/features/share-workspace.css";
 import { MobileCreateFab } from "../../components/MobileCreateFab";
 import { NodePreview } from "../../components/NodePreview";
@@ -702,28 +704,54 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                 </VStack>
 
                 <VStack data-vexel-drive-viewport="" gap={0} width="100%">
-                  <DriveFileList
-                    items={sortedItems}
-                    isLoading={nodesQuery.isPending}
-                    error={nodesQuery.error}
-                    onRetry={() => void nodesQuery.refetch()}
-                    isTrashView={false}
-                    showSharingColumn={false}
-                    isSearchActive={false}
-                    searchQuery=""
-                    destination={GUEST_DESTINATION}
-                    sortBy={sortBy}
-                    sortDir={sortDir}
-                    onSortChange={(nextSortBy, nextSortDir) => {
-                      setSortBy(nextSortBy);
-                      setSortDir(nextSortDir);
-                    }}
-                    viewMode={viewMode}
+                  <DriveContextMenu
                     selection={selection}
-                    onOpenFolder={(folder) => handleNavigateFolder(folder.id)}
-                    onOpenFile={handleOpenFile}
-                    scrollResetKey={`${token}:${currentFolderId ?? "root"}:${sortBy}:${sortDir}`}
-                  />
+                    getItems={(targetKind) =>
+                      buildPublicShareContextMenuItems({
+                        targetKind,
+                        selectedNodes: selection.selectedNodes,
+                        allowDownload: info.allowDownload,
+                        isEditor,
+                        isRefreshing: nodesQuery.isFetching,
+                        onOpenNode: (node) => {
+                          if (node.type === "FOLDER") {
+                            handleNavigateFolder(node.id);
+                          } else {
+                            handleOpenFile(node);
+                          }
+                        },
+                        onDownload: () => void handleDownloadTargets(selection.selectedNodes),
+                        onRename: (node) => setRenamingNode(node),
+                        onDelete: () => setDeletingNodes(selection.selectedNodes),
+                        onCreateFolder: () => setIsCreateFolderOpen(true),
+                        onUploadFiles: () => fileInputRef.current?.click(),
+                        onRefresh: () => void nodesQuery.refetch(),
+                      })
+                    }
+                  >
+                    <DriveFileList
+                      items={sortedItems}
+                      isLoading={nodesQuery.isPending}
+                      error={nodesQuery.error}
+                      onRetry={() => void nodesQuery.refetch()}
+                      isTrashView={false}
+                      showSharingColumn={false}
+                      isSearchActive={false}
+                      searchQuery=""
+                      destination={GUEST_DESTINATION}
+                      sortBy={sortBy}
+                      sortDir={sortDir}
+                      onSortChange={(nextSortBy, nextSortDir) => {
+                        setSortBy(nextSortBy);
+                        setSortDir(nextSortDir);
+                      }}
+                      viewMode={viewMode}
+                      selection={selection}
+                      onOpenFolder={(folder) => handleNavigateFolder(folder.id)}
+                      onOpenFile={handleOpenFile}
+                      scrollResetKey={`${token}:${currentFolderId ?? "root"}:${sortBy}:${sortDir}`}
+                    />
+                  </DriveContextMenu>
                 </VStack>
               </VStack>
             )}
