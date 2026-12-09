@@ -1,6 +1,7 @@
 import { isThumbnailableMime } from "@vexel/shared";
 import type { Logger } from "pino";
 import type { DatabaseBackupOptions, Repositories } from "../db";
+import { UPLOAD_SESSION_TTL_MS } from "../db/repositories/upload-session.repo";
 import type { ThumbnailService } from "../services/thumbnail.service";
 import type { StorageAdapter } from "../storage/adapter";
 
@@ -175,8 +176,10 @@ export class HousekeepingJob {
       const expiredInvitesDeleted = await this.repos.invites.deleteExpired(now);
 
       const expiredUploads = await this.repos.uploadSessions.purgeExpired(now);
+      const abortedProviderIds = new Set<string>();
       for (const upload of expiredUploads) {
         if (!upload.providerUploadId) continue;
+        abortedProviderIds.add(upload.providerUploadId);
         await this.storage
           .abortMultipartUpload({
             key: upload.storageKey,
@@ -188,6 +191,36 @@ export class HousekeepingJob {
               "Failed to abort expired multipart upload during housekeeping",
             );
           });
+      }
+
+      // Sweep any orphaned provider multipart uploads older than UPLOAD_SESSION_TTL_MS
+      // (e.g. from crash mid-init, tab force-close before abort, or prior transient S3 error).
+      let orphanedUploadsAborted = 0;
+      if (this.storage.listStaleMultipartUploads) {
+        try {
+          const orphaned = await this.storage.listStaleMultipartUploads(
+            now - UPLOAD_SESSION_TTL_MS,
+          );
+          for (const item of orphaned) {
+            if (abortedProviderIds.has(item.providerUploadId)) continue;
+            await this.storage
+              .abortMultipartUpload({
+                key: item.key,
+                providerUploadId: item.providerUploadId,
+              })
+              .then(() => {
+                orphanedUploadsAborted += 1;
+              })
+              .catch((err: unknown) => {
+                this.logger.warn(
+                  { err, key: item.key, providerUploadId: item.providerUploadId },
+                  "Failed to abort orphaned multipart upload during housekeeping",
+                );
+              });
+          }
+        } catch (err) {
+          this.logger.warn({ err }, "Failed to list stale multipart uploads during housekeeping");
+        }
       }
 
       const cutoffMs = now - this.trashRetentionDays * MS_PER_DAY;
@@ -273,7 +306,7 @@ export class HousekeepingJob {
         skipped: false,
         expiredSessionsDeleted,
         expiredInvitesDeleted,
-        staleUploadsPurged: expiredUploads.length,
+        staleUploadsPurged: expiredUploads.length + orphanedUploadsAborted,
         trashedNodesPurged,
         freedBytes,
         thumbnailsRecovered,
@@ -285,6 +318,7 @@ export class HousekeepingJob {
         expiredSessionsDeleted > 0 ||
         expiredInvitesDeleted > 0 ||
         expiredUploads.length > 0 ||
+        orphanedUploadsAborted > 0 ||
         trashedNodesPurged > 0 ||
         thumbnailsRecovered > 0 ||
         thumbnailsFailed > 0 ||

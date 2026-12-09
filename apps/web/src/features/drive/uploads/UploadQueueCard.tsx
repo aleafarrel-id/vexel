@@ -23,6 +23,7 @@ import { type DownloadTask, useDownloadStore } from "../../../stores/download.st
 import { type UploadTask, useUploadStore } from "../../../stores/upload.store";
 import { cancelDownloadTask, computeDownloadPercent } from "../downloads/download-engine";
 import {
+  abortActiveUploadsOnPageHide,
   cancelUploadTask,
   pauseUploadTask,
   resumeUploadTask,
@@ -263,6 +264,16 @@ export function UploadQueueCard() {
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [activeTotalCount]);
+
+  // Abort unfinished server upload sessions (including S3 multipart uploads) on actual tab close.
+  useEffect(() => {
+    if (activeUploadCount + pausedCount === 0) return;
+    const handlePageHide = () => {
+      abortActiveUploadsOnPageHide();
+    };
+    window.addEventListener("pagehide", handlePageHide);
+    return () => window.removeEventListener("pagehide", handlePageHide);
+  }, [activeUploadCount, pausedCount]);
 
   const hasTasks = uploadTasks.length > 0 || downloadTasks.length > 0;
 

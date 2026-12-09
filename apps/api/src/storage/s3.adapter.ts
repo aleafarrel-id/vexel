@@ -8,6 +8,7 @@ import {
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
+  ListMultipartUploadsCommand,
   PutObjectCommand,
   S3Client,
   type S3ClientConfig,
@@ -20,6 +21,7 @@ import type {
   ByteRange,
   CompleteMultipartResult,
   PutStreamResult,
+  StaleMultipartUpload,
   StorageAdapter,
   StorageStat,
   StorageStreamResult,
@@ -549,6 +551,48 @@ export class S3CompatibleAdapter implements StorageAdapter {
         throw err;
       }
     }
+  }
+
+  public async listStaleMultipartUploads(
+    cutoffMs: number,
+  ): Promise<readonly StaleMultipartUpload[]> {
+    const stale: StaleMultipartUpload[] = [];
+    const blobPrefix = `${this.keyPrefix}blobs/`;
+    const maxSweep = 500;
+    let keyMarker: string | undefined;
+    let uploadIdMarker: string | undefined;
+
+    while (stale.length < maxSweep) {
+      const response = await this.client.send(
+        new ListMultipartUploadsCommand({
+          Bucket: this.bucket,
+          Prefix: blobPrefix,
+          MaxUploads: Math.min(1000, maxSweep - stale.length),
+          ...(keyMarker ? { KeyMarker: keyMarker } : {}),
+          ...(uploadIdMarker ? { UploadIdMarker: uploadIdMarker } : {}),
+        }),
+      );
+
+      for (const upload of response.Uploads ?? []) {
+        if (!upload.Key || !upload.UploadId) continue;
+        const initiatedMs = upload.Initiated ? upload.Initiated.getTime() : 0;
+        if (initiatedMs > 0 && initiatedMs >= cutoffMs) continue;
+        const unprefixedKey =
+          this.keyPrefix && upload.Key.startsWith(this.keyPrefix)
+            ? upload.Key.slice(this.keyPrefix.length)
+            : upload.Key;
+        if (!StorageKeySchema.safeParse(unprefixedKey).success) continue;
+        stale.push({ key: unprefixedKey, providerUploadId: upload.UploadId });
+      }
+
+      if (!response.IsTruncated || !response.NextKeyMarker) {
+        break;
+      }
+      keyMarker = response.NextKeyMarker;
+      uploadIdMarker = response.NextUploadIdMarker;
+    }
+
+    return stale;
   }
 
   public async getPresignedDownloadUrl(params: {

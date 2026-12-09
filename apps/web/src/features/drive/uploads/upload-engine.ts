@@ -27,6 +27,22 @@ function isAbortError(err: unknown): boolean {
     : err instanceof Error && err.name === "AbortError";
 }
 
+class LocalFileReadError extends Error {
+  constructor() {
+    super("Could not read file. Close any app using it and try again.");
+    this.name = "LocalFileReadError";
+  }
+}
+
+async function assertBlobReadable(blob: Blob): Promise<void> {
+  if (blob.size <= 0) return;
+  try {
+    await blob.slice(0, 1).arrayBuffer();
+  } catch {
+    throw new LocalFileReadError();
+  }
+}
+
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
@@ -95,20 +111,27 @@ async function uploadPartViaProxy(params: {
   readonly signal: AbortSignal;
 }): Promise<UploadedPartDto> {
   const { uploadId, partNumber, chunk, shareToken, signal } = params;
-  const partRes = await fetch(`/api/uploads/${encodeURIComponent(uploadId)}/part/${partNumber}`, {
-    method: "PUT",
-    credentials: "include",
-    headers: {
-      "Content-Type": "application/octet-stream",
-      ...shareHeaders(shareToken),
-    },
-    body: chunk,
-    signal,
-  });
-  if (!partRes.ok) {
-    throw await parseApiError(partRes, `Failed uploading part ${partNumber}.`);
+  try {
+    const partRes = await fetch(`/api/uploads/${encodeURIComponent(uploadId)}/part/${partNumber}`, {
+      method: "PUT",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/octet-stream",
+        ...shareHeaders(shareToken),
+      },
+      body: chunk,
+      signal,
+    });
+    if (!partRes.ok) {
+      throw await parseApiError(partRes, `Failed uploading part ${partNumber}.`);
+    }
+    return (await partRes.json()) as UploadedPartDto;
+  } catch (err) {
+    if (err instanceof TypeError) {
+      await assertBlobReadable(chunk);
+    }
+    throw err;
   }
-  return (await partRes.json()) as UploadedPartDto;
 }
 
 async function uploadSinglePart(params: {
@@ -153,6 +176,7 @@ async function uploadSinglePart(params: {
       if (isAbortError(err)) throw err;
       // Direct browser-to-S3/R2 PUT blocked by CORS or network; transparently fall back to API proxy.
       if (err instanceof TypeError) {
+        await assertBlobReadable(chunk);
         onFallbackToProxy();
         return uploadPartViaProxy({ uploadId, partNumber, chunk, shareToken, signal });
       }
@@ -185,7 +209,7 @@ async function uploadPartWithRetry(params: {
         signal: params.signal,
       });
     } catch (err) {
-      if (isAbortError(err)) throw err;
+      if (isAbortError(err) || err instanceof LocalFileReadError) throw err;
       lastError = err;
       if (attempt < MAX_PART_ATTEMPTS - 1) {
         const retryWaitMs =
@@ -224,6 +248,7 @@ async function abortServerUpload(uploadId: string, shareToken: string | null): P
       method: "DELETE",
       credentials: "include",
       headers: shareHeaders(shareToken),
+      keepalive: true,
     });
   } catch {
     // Housekeeping purges stale upload sessions if the abort request fails.
@@ -244,13 +269,38 @@ async function runUploadTask(taskId: string): Promise<void> {
       throw new Error("Empty files (0 bytes) cannot be uploaded.");
     }
 
+    let resolvedParentId = initialTask.parentId;
+    if (initialTask.folderSegments && initialTask.folderSegments.length > 0) {
+      resolvedParentId = await ensureFolderPath(
+        initialTask.folderSegments,
+        initialTask.parentId,
+        sharedFolderCache,
+      );
+      if (controller.signal.aborted) return;
+      useUploadStore.getState().updateTask(taskId, {
+        parentId: resolvedParentId,
+        folderSegments: undefined,
+      });
+    }
+
     let uploadId = initialTask.uploadId;
     let chunkSize = initialTask.chunkSize;
     let totalParts = initialTask.totalParts;
     let directUpload = initialTask.directUpload;
 
     if (!uploadId) {
-      const session = await initUploadSession(initialTask, controller.signal);
+      const taskForInit =
+        resolvedParentId === initialTask.parentId
+          ? initialTask
+          : { ...initialTask, parentId: resolvedParentId };
+      const session = await initUploadSession(taskForInit, controller.signal);
+      if (
+        controller.signal.aborted ||
+        !useUploadStore.getState().tasks.some((t) => t.id === taskId)
+      ) {
+        void abortServerUpload(session.uploadId, initialTask.shareToken);
+        return;
+      }
       uploadId = session.uploadId;
       chunkSize = session.chunkSize;
       totalParts = session.totalParts;
@@ -429,14 +479,68 @@ export function cancelUploadTask(taskId: string): void {
 }
 
 /**
+ * Aborts active/paused server upload sessions during page unload (`pagehide`)
+ * using `keepalive: true` so S3/R2 Ongoing Multipart Uploads do not leak.
+ */
+export function abortActiveUploadsOnPageHide(): void {
+  const tasks = useUploadStore.getState().tasks;
+  for (const task of tasks) {
+    if (task.uploadId && task.status !== "completed") {
+      void abortServerUpload(task.uploadId, task.shareToken);
+    }
+  }
+}
+
+/**
  * Aborts all active transfers and clears the upload queue (called on sign-out).
  */
 export function resetAllUploadTasks(): void {
+  const tasks = useUploadStore.getState().tasks;
+  for (const task of tasks) {
+    if (task.uploadId && task.status !== "completed") {
+      void abortServerUpload(task.uploadId, task.shareToken);
+    }
+  }
   for (const controller of activeControllers.values()) {
     controller.abort();
   }
   activeControllers.clear();
+  sharedFolderCache.clear();
+  inFlightFolderPromises.clear();
   useUploadStore.getState().clearAll();
+}
+
+const sharedFolderCache = new Map<string, string>();
+const inFlightFolderPromises = new Map<string, Promise<string | null>>();
+
+async function createOrLookupSingleFolder(
+  parentId: string | null,
+  segment: string,
+): Promise<string> {
+  const res = await apiClient.api.nodes.folder.$post({
+    json: { parentId, name: segment },
+  });
+  if (res.ok) {
+    const data = (await res.json()) as { node: { id: string } };
+    void queryClient.invalidateQueries({ queryKey: nodeKeys.all });
+    return data.node.id;
+  }
+
+  // Folder may already exist; look up matching child in parentId.
+  const listRes = await apiClient.api.nodes.$get({
+    query: parentId ? { parentId } : {},
+  });
+  if (!listRes.ok) {
+    throw await parseApiError(res, `Unable to create folder "${segment}".`);
+  }
+  const listData = (await listRes.json()) as {
+    items: Array<{ id: string; name: string; type: string }>;
+  };
+  const match = listData.items.find((item) => item.type === "FOLDER" && item.name === segment);
+  if (!match) {
+    throw await parseApiError(res, `Unable to create folder "${segment}".`);
+  }
+  return match.id;
 }
 
 async function ensureFolderPath(
@@ -455,62 +559,60 @@ async function ensureFolderPath(
       continue;
     }
 
-    const res = await apiClient.api.nodes.folder.$post({
-      json: { parentId, name: segment },
-    });
-    if (res.ok) {
-      const data = (await res.json()) as { node: { id: string } };
-      cache.set(pathKey, data.node.id);
-      parentId = data.node.id;
-    } else {
-      // Folder may already exist; look up matching child in parentId.
-      const listRes = await apiClient.api.nodes.$get({
-        query: parentId ? { parentId } : {},
-      });
-      if (!listRes.ok) {
-        throw await parseApiError(res, `Unable to create folder "${segment}".`);
-      }
-      const listData = (await listRes.json()) as {
-        items: Array<{ id: string; name: string; type: string }>;
-      };
-      const match = listData.items.find((item) => item.type === "FOLDER" && item.name === segment);
-      if (!match) {
-        throw await parseApiError(res, `Unable to create folder "${segment}".`);
-      }
-      cache.set(pathKey, match.id);
-      parentId = match.id;
+    let pending = inFlightFolderPromises.get(pathKey);
+    if (!pending) {
+      const capturedParentId = parentId;
+      const capturedPathKey = pathKey;
+      pending = createOrLookupSingleFolder(capturedParentId, segment)
+        .then((id) => {
+          cache.set(capturedPathKey, id);
+          return id;
+        })
+        .finally(() => {
+          inFlightFolderPromises.delete(capturedPathKey);
+        });
+      inFlightFolderPromises.set(pathKey, pending);
     }
+
+    const resolvedId = await pending;
+    if (!resolvedId) {
+      throw new Error(`Unable to resolve folder "${segment}".`);
+    }
+    parentId = resolvedId;
   }
 
   return parentId;
 }
 
 /**
- * Recreates nested folder hierarchies from `webkitRelativePath` (folder picker or
- * recursive OS drop) and enqueues all contained files into their target folders.
+ * Enqueues dropped or selected folder hierarchies immediately so the upload UI
+ * appears on frame 1, then lazily resolves nested folder paths as tasks run.
  */
-export async function enqueueStructuredUpload(
+export function enqueueStructuredUpload(
   items: readonly { readonly file: File; readonly relativePath?: string | undefined }[],
   rootParentId: string | null,
-): Promise<void> {
-  const folderCache = new Map<string, string>();
-  const entries: UploadEnqueueInput[] = [];
+): void {
+  if (items.length === 0) return;
 
-  for (const item of items) {
+  // Clear per-batch folder cache so deleted/renamed folders from earlier sessions are recreated cleanly.
+  if (
+    activeFileCount === 0 &&
+    !useUploadStore.getState().tasks.some((t) => t.status === "queued")
+  ) {
+    sharedFolderCache.clear();
+  }
+
+  const entries: UploadEnqueueInput[] = items.map((item) => {
     const rawPath = item.relativePath || item.file.webkitRelativePath || "";
     const segments = rawPath.split("/").filter(Boolean);
-    const folderSegments = segments.length > 1 ? segments.slice(0, -1) : [];
+    const folderSegments = segments.length > 1 ? segments.slice(0, -1) : undefined;
+    return {
+      file: item.file,
+      parentId: rootParentId,
+      ...(folderSegments && folderSegments.length > 0 ? { folderSegments } : {}),
+    };
+  });
 
-    const targetParentId =
-      folderSegments.length > 0
-        ? await ensureFolderPath(folderSegments, rootParentId, folderCache)
-        : rootParentId;
-    entries.push({ file: item.file, parentId: targetParentId });
-  }
-
-  if (folderCache.size > 0) {
-    await queryClient.invalidateQueries({ queryKey: nodeKeys.all });
-  }
   enqueueFileUploads(entries);
 }
 

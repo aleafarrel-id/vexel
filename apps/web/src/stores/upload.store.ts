@@ -8,6 +8,7 @@ export interface UploadTask {
   readonly file: File;
   readonly fileName: string;
   readonly parentId: string | null;
+  readonly folderSegments?: readonly string[] | undefined;
   readonly shareToken: string | null;
   readonly status: UploadTaskStatus;
   readonly totalBytes: number;
@@ -25,6 +26,7 @@ export interface UploadTask {
 export interface UploadEnqueueInput {
   readonly file: File;
   readonly parentId: string | null;
+  readonly folderSegments?: readonly string[] | undefined;
   readonly shareToken?: string | null | undefined;
 }
 
@@ -58,6 +60,9 @@ export const useUploadStore = create<UploadStoreState>((set) => ({
         file: entry.file,
         fileName: entry.file.name,
         parentId: entry.parentId,
+        ...(entry.folderSegments && entry.folderSegments.length > 0
+          ? { folderSegments: entry.folderSegments }
+          : {}),
         shareToken: entry.shareToken ?? null,
         status: isEmpty ? "error" : "queued",
         totalBytes: entry.file.size,

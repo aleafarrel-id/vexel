@@ -32,6 +32,11 @@ export interface PutStreamResult {
   readonly checksumSha256: string;
 }
 
+export interface StaleMultipartUpload {
+  readonly key: string;
+  readonly providerUploadId: string;
+}
+
 export interface StorageAdapter {
   readonly driverName: "local" | "s3";
   readonly supportsPresignedUrls: boolean;
@@ -79,6 +84,9 @@ export interface StorageAdapter {
     key: string;
     providerUploadId: string;
   }): Promise<void>;
+
+  /** Lists orphaned provider multipart uploads initiated before `cutoffMs` for housekeeping cleanup. */
+  listStaleMultipartUploads?(cutoffMs: number): Promise<readonly StaleMultipartUpload[]>;
 
   getPresignedDownloadUrl?(params: {
     key: string;

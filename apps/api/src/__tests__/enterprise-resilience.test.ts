@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import { migrate as migratePglite } from "drizzle-orm/pglite/migrator";
+import pino from "pino";
 import sharp from "sharp";
 import { createApp } from "../app";
 import { parseEnv } from "../config/env";
@@ -15,6 +16,7 @@ import {
   createPgRepositories,
   initializeDatabase,
 } from "../db";
+import { HousekeepingJob } from "../jobs/housekeeping.job";
 import { shouldBypassCompression } from "../middleware/compress.middleware";
 import { LocalDiskAdapter } from "../storage/local.adapter";
 
@@ -455,5 +457,51 @@ describe("Enterprise Resilience, Online Backups, Crash Recovery & Compression", 
     } finally {
       await pglite.close();
     }
+  });
+
+  it("sweeps orphaned S3/provider multipart uploads during housekeeping even without a DB row", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-orphan-mpu-"));
+    cleanupPaths.push(tempDir);
+    const db = await initializeDatabase(
+      parseEnv({
+        NODE_ENV: "test",
+        DB_DRIVER: "sqlite",
+        SQLITE_PATH: join(tempDir, "vexel.sqlite"),
+        STORAGE_DRIVER: "local",
+        DATA_DIR: tempDir,
+      }),
+    );
+    dbsToClose.push(db);
+
+    const backingStorage = new LocalDiskAdapter(tempDir);
+    const abortedCalls: Array<{ key: string; providerUploadId: string }> = [];
+    const mockStorage = Object.create(backingStorage) as LocalDiskAdapter & {
+      listStaleMultipartUploads: (
+        cutoffMs: number,
+      ) => Promise<Array<{ key: string; providerUploadId: string }>>;
+      abortMultipartUpload: (params: { key: string; providerUploadId: string }) => Promise<void>;
+    };
+    mockStorage.listStaleMultipartUploads = async () => [
+      { key: "blobs/01930000-0000-7000-8000-000000000001", providerUploadId: "orphan-mpu-1" },
+      { key: "blobs/01930000-0000-7000-8000-000000000002", providerUploadId: "orphan-mpu-2" },
+    ];
+    mockStorage.abortMultipartUpload = async (params) => {
+      abortedCalls.push(params);
+    };
+
+    const job = new HousekeepingJob({
+      repos: db.repos,
+      storage: mockStorage,
+      logger: pino({ level: "silent" }),
+      trashRetentionDays: 30,
+    });
+
+    const summary = await job.runOnce(Date.now());
+    expect(summary.skipped).toBe(false);
+    expect(summary.staleUploadsPurged).toBe(2);
+    expect(abortedCalls).toEqual([
+      { key: "blobs/01930000-0000-7000-8000-000000000001", providerUploadId: "orphan-mpu-1" },
+      { key: "blobs/01930000-0000-7000-8000-000000000002", providerUploadId: "orphan-mpu-2" },
+    ]);
   });
 });
