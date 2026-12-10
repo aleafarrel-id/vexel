@@ -7,6 +7,7 @@ import { useState } from "react";
 import { FolderGlyph } from "../../../components/FolderGlyph";
 import { useCreateFolder } from "../../../lib/queries/nodes.queries";
 import { useAppToast } from "../../../lib/toast";
+import { useDialogAutoFocus } from "../../../lib/use-dialog-auto-focus";
 
 export interface FolderPickerNewFolderBarProps {
   readonly parentId: string | null;
@@ -27,6 +28,7 @@ export function FolderPickerNewFolderBar({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { mutate: createFolder, isPending } = useCreateFolder();
   const showToast = useAppToast();
+  const nameInputRef = useDialogAutoFocus(true);
 
   const handleSubmit = () => {
     const trimmed = name.trim();
@@ -57,6 +59,7 @@ export function FolderPickerNewFolderBar({
         </VStack>
         <VStack data-vexel-picker-new-folder-input="" gap={0}>
           <TextInput
+            ref={nameInputRef}
             label="New folder name"
             isLabelHidden
             size="sm"

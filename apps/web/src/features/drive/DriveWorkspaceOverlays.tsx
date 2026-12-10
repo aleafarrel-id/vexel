@@ -304,6 +304,7 @@ export function DriveWorkspaceOverlays({
             title="Empty Trash?"
             description="All items in Trash will be permanently deleted and cannot be recovered."
             confirmLabel="Empty trash"
+            purpose="required"
             isPending={false}
             onCancel={onCancelEmptyTrash}
             onConfirm={onConfirmEmptyTrash}

@@ -204,10 +204,15 @@ describe("resolveDriveShortcutAction (browser-safe shortcuts)", () => {
     expect(resolveDriveShortcutAction({ ...baseKey, key: "N", shiftKey: true }, baseCtx)).toEqual({
       type: "new-folder",
     });
+    expect(resolveDriveShortcutAction({ ...baseKey, key: "r" }, baseCtx)).toEqual({
+      type: "refresh",
+    });
   });
 
   test("never intercepts browser-reserved Ctrl/Cmd/Alt shortcuts or interactive targets", () => {
     expect(resolveDriveShortcutAction({ ...baseKey, key: "s", ctrlKey: true }, baseCtx)).toBeNull();
+    expect(resolveDriveShortcutAction({ ...baseKey, key: "r", ctrlKey: true }, baseCtx)).toBeNull();
+    expect(resolveDriveShortcutAction({ ...baseKey, key: "R", metaKey: true }, baseCtx)).toBeNull();
     expect(resolveDriveShortcutAction({ ...baseKey, key: "n", ctrlKey: true }, baseCtx)).toBeNull();
     expect(resolveDriveShortcutAction({ ...baseKey, key: "w", metaKey: true }, baseCtx)).toBeNull();
     expect(resolveDriveShortcutAction({ ...baseKey, key: "f", ctrlKey: true }, baseCtx)).toBeNull();

@@ -12,6 +12,7 @@ export type DriveShortcutAction =
   | { readonly type: "toggle-star" }
   | { readonly type: "focus-search" }
   | { readonly type: "new-folder" }
+  | { readonly type: "refresh" }
   | {
       readonly type: "navigate";
       readonly targetIndex: number;
@@ -147,6 +148,12 @@ export const DRIVE_SHORTCUT_GROUPS: readonly DriveShortcutGroup[] = [
         label: "New folder",
         description: "Create a new folder in the current My Files location.",
         keys: [["Shift", "N"]],
+      },
+      {
+        id: "refresh",
+        label: "Refresh view",
+        description: "Reload files and folders in the current view.",
+        keys: [["R"]],
       },
     ],
   },
@@ -301,6 +308,11 @@ export function resolveDriveShortcutAction(
     return { type: "new-folder" };
   }
 
+  // Refresh active view (`r` / `R` without modifiers - preserves Ctrl/Cmd+R browser reload)
+  if (event.key.toLowerCase() === "r" && !event.shiftKey) {
+    return { type: "refresh" };
+  }
+
   return null;
 }
 
@@ -328,6 +340,7 @@ export interface UseDriveKeyboardShortcutsParams {
   readonly onToggleStar: () => void;
   readonly onFocusSearch: () => void;
   readonly onCreateFolder: () => void;
+  readonly onRefresh: () => void;
 }
 
 /**
@@ -418,6 +431,9 @@ export function useDriveKeyboardShortcuts(params: UseDriveKeyboardShortcutsParam
           break;
         case "new-folder":
           current.onCreateFolder();
+          break;
+        case "refresh":
+          current.onRefresh();
           break;
       }
     };

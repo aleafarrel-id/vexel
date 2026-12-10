@@ -9,6 +9,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useEffect, useId, useState } from "react";
 import { LockIcon, MailIcon, TrashIcon, UserRemoveIcon } from "../../lib/icons";
+import { useDialogAutoFocus } from "../../lib/use-dialog-auto-focus";
 
 export interface DeleteAccountDialogProps {
   readonly isOpen: boolean;
@@ -43,6 +44,7 @@ export function DeleteAccountDialog({
 }: DeleteAccountDialogProps) {
   const [confirmEmail, setConfirmEmail] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
+  const emailInputRef = useDialogAutoFocus(isOpen);
   const [latchedTarget, setLatchedTarget] = useState({ name: targetName, email: targetEmail });
 
   useEffect(() => {
@@ -122,6 +124,8 @@ export function DeleteAccountDialog({
               to confirm:
             </Text>
             <TextInput
+              ref={emailInputRef}
+              hasAutoFocus
               type="email"
               size="md"
               label="Confirm email address"

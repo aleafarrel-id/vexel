@@ -7,6 +7,7 @@ import { type NodeDto, preserveFileExtension, splitFileNameExtension } from "@ve
 import { useEffect, useState } from "react";
 import { useCreateFolder, useRenameNode } from "../../../lib/queries/nodes.queries";
 import { useAppToast } from "../../../lib/toast";
+import { useDialogAutoFocus } from "../../../lib/use-dialog-auto-focus";
 
 interface CreateFolderDialogProps {
   readonly isOpen: boolean;
@@ -19,6 +20,7 @@ export function CreateFolderDialog({ isOpen, onOpenChange, parentId }: CreateFol
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { mutate: createFolder, isPending } = useCreateFolder();
   const showToast = useAppToast();
+  const nameInputRef = useDialogAutoFocus(isOpen);
 
   useEffect(() => {
     if (isOpen) {
@@ -55,6 +57,7 @@ export function CreateFolderDialog({ isOpen, onOpenChange, parentId }: CreateFol
       </VStack>
       <VStack gap={4} padding={4}>
         <TextInput
+          ref={nameInputRef}
           label="Folder name"
           placeholder="Untitled folder"
           value={name}
@@ -93,6 +96,7 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { mutate: renameNode, isPending } = useRenameNode();
   const showToast = useAppToast();
+  const nameInputRef = useDialogAutoFocus(node !== null, { selectAll: true });
 
   useEffect(() => {
     if (node) {
@@ -163,6 +167,7 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
       </VStack>
       <VStack gap={4} padding={4}>
         <TextInput
+          ref={nameInputRef}
           label="Name"
           description={
             lockedExtension
@@ -195,6 +200,7 @@ interface ConfirmDeleteDialogProps {
   readonly description: string;
   readonly confirmLabel: string;
   readonly confirmVariant?: "destructive" | "primary";
+  readonly purpose?: "info" | "form" | "required";
   readonly isPending: boolean;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
@@ -206,11 +212,15 @@ export function ConfirmDeleteDialog({
   description,
   confirmLabel,
   confirmVariant = "destructive",
+  purpose,
   isPending,
   onCancel,
   onConfirm,
 }: ConfirmDeleteDialogProps) {
   const [latchedCopy, setLatchedCopy] = useState({ title, description, confirmLabel });
+  const cancelButtonRef = useDialogAutoFocus<HTMLButtonElement>(
+    isOpen && confirmVariant === "destructive",
+  );
 
   useEffect(() => {
     if (isOpen) {
@@ -219,6 +229,7 @@ export function ConfirmDeleteDialog({
   }, [confirmLabel, description, isOpen, title]);
 
   const copy = isOpen ? { title, description, confirmLabel } : latchedCopy;
+  const resolvedPurpose = purpose ?? (confirmVariant === "destructive" ? "form" : "info");
 
   return (
     <Dialog
@@ -226,7 +237,7 @@ export function ConfirmDeleteDialog({
       onOpenChange={(open) => {
         if (!open && !isPending) onCancel();
       }}
-      purpose={confirmVariant === "destructive" ? "form" : "info"}
+      purpose={resolvedPurpose}
       width={420}
       padding={0}
     >
@@ -247,7 +258,13 @@ export function ConfirmDeleteDialog({
             isLoading={isPending}
             onClick={onConfirm}
           />
-          <Button variant="secondary" label="Cancel" onClick={onCancel} isDisabled={isPending} />
+          <Button
+            ref={cancelButtonRef}
+            variant="secondary"
+            label="Cancel"
+            onClick={onCancel}
+            isDisabled={isPending}
+          />
         </HStack>
       </VStack>
     </Dialog>

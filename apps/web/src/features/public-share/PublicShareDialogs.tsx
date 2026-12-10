@@ -9,6 +9,7 @@ import {
   useRenamePublicShareNode,
 } from "../../lib/queries/public-share.queries";
 import { useAppToast } from "../../lib/toast";
+import { useDialogAutoFocus } from "../../lib/use-dialog-auto-focus";
 
 export function GuestCreateFolderDialog({
   token,
@@ -25,6 +26,7 @@ export function GuestCreateFolderDialog({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { mutate: createFolder, isPending } = useCreatePublicShareFolder(token);
   const showToast = useAppToast();
+  const nameInputRef = useDialogAutoFocus(isOpen);
 
   useEffect(() => {
     if (isOpen) {
@@ -61,6 +63,7 @@ export function GuestCreateFolderDialog({
       </VStack>
       <VStack gap={4} padding={4}>
         <TextInput
+          ref={nameInputRef}
           label="Folder name"
           placeholder="Untitled folder"
           value={name}
@@ -102,6 +105,7 @@ export function GuestRenameDialog({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { mutate: renameNode } = useRenamePublicShareNode(token);
   const showToast = useAppToast();
+  const nameInputRef = useDialogAutoFocus(node !== null, { selectAll: true });
 
   useEffect(() => {
     if (node) {
@@ -168,6 +172,7 @@ export function GuestRenameDialog({
       </VStack>
       <VStack gap={4} padding={4}>
         <TextInput
+          ref={nameInputRef}
           label="Name"
           description={
             lockedExtension

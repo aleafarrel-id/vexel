@@ -431,6 +431,10 @@ export function DriveWorkspaceShell() {
     }
   };
 
+  const handleRefreshActiveView = useCallback(() => {
+    void (isSearchActive ? searchQuery.refetch() : listQuery.refetch());
+  }, [isSearchActive, listQuery, searchQuery]);
+
   const keyboardShortcutsProps = !isCoarsePointer
     ? {
         isEnabled: isNodeView && actions.activeDragIds.length === 0,
@@ -456,6 +460,7 @@ export function DriveWorkspaceShell() {
           searchInputRef.current?.focus();
         },
         onCreateFolder: () => setIsCreateFolderOpen(true),
+        onRefresh: handleRefreshActiveView,
       }
     : null;
 
@@ -629,9 +634,7 @@ export function DriveWorkspaceShell() {
                           isRefreshing={
                             isSearchActive ? searchQuery.isFetching : listQuery.isFetching
                           }
-                          onRefresh={() => {
-                            void (isSearchActive ? searchQuery.refetch() : listQuery.refetch());
-                          }}
+                          onRefresh={handleRefreshActiveView}
                           isDetailsOpen={isDetailsOpen}
                           onToggleDetails={() => setIsDetailsOpen((prev) => !prev)}
                         />
@@ -675,9 +678,7 @@ export function DriveWorkspaceShell() {
                             onUploadFiles: () => fileInputRef.current?.click(),
                             onUploadFolder: () => folderInputRef.current?.click(),
                             onEmptyTrash: actions.handleRequestEmptyTrash,
-                            onRefresh: () => {
-                              void (isSearchActive ? searchQuery.refetch() : listQuery.refetch());
-                            },
+                            onRefresh: handleRefreshActiveView,
                           })
                         }
                       >
