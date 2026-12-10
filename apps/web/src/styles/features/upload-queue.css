@@ -110,6 +110,12 @@
   }
 }
 
+@media (max-width: 639px) and (max-height: 540px) {
+  [data-vexel-upload-list] {
+    max-height: 7.5rem;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-vexel-upload-tray],
   [data-vexel-upload-progress="active"] [role="progressbar"]::after,

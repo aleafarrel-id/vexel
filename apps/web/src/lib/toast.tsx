@@ -4,7 +4,13 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { type ToastContentRenderProps, useToast } from "@astryxdesign/core/Toast";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
-import { type ReactNode, type PointerEvent as ReactPointerEvent, useCallback, useRef } from "react";
+import {
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useCallback,
+  useEffect,
+  useRef,
+} from "react";
 import { CheckCircleIcon, CloseIcon, ErrorCircleIcon } from "../lib/icons";
 
 export interface AppToastOptions {
@@ -116,11 +122,51 @@ function SlidingToastContent({
     const host = containerRef.current?.closest(".astryx-toast") as HTMLElement | null;
     if (host) {
       host.setAttribute("data-vexel-dismissing", "true");
-      host.style.setProperty("--_vexel-toast-drag-x", isPhoneViewport ? "0px" : "24px");
+      host.style.setProperty(
+        "--_vexel-toast-drag-x",
+        isPhoneViewport ? "0px" : "calc(100% + var(--spacing-6))",
+      );
       host.style.setProperty("--_vexel-toast-drag-opacity", "0");
     }
     toast.dismiss();
   };
+
+  useEffect(() => {
+    const inner = containerRef.current;
+    const row = inner?.closest("[data-toast-id]") as HTMLElement | null;
+    const host = inner?.closest(".astryx-toast") as HTMLElement | null;
+    if (!row || !host) return;
+
+    const handleRowTransitionEnd = (event: TransitionEvent) => {
+      if (event.target === row && event.propertyName === "grid-template-rows") {
+        row.setAttribute("data-vexel-settled", "true");
+      }
+    };
+
+    const handleHostTransitionStart = (event: TransitionEvent) => {
+      if (
+        event.target === host &&
+        event.propertyName === "opacity" &&
+        row.getAttribute("data-vexel-settled") === "true" &&
+        !host.hasAttribute("data-dragging") &&
+        !host.hasAttribute("data-vexel-dismissing")
+      ) {
+        host.setAttribute("data-vexel-dismissing", "true");
+        host.style.setProperty(
+          "--_vexel-toast-drag-x",
+          isPhoneViewport ? "0px" : "calc(100% + var(--spacing-6))",
+        );
+        host.style.setProperty("--_vexel-toast-drag-opacity", "0");
+      }
+    };
+
+    row.addEventListener("transitionend", handleRowTransitionEnd);
+    host.addEventListener("transitionstart", handleHostTransitionStart);
+    return () => {
+      row.removeEventListener("transitionend", handleRowTransitionEnd);
+      host.removeEventListener("transitionstart", handleHostTransitionStart);
+    };
+  }, [isPhoneViewport]);
 
   return (
     <HStack
@@ -201,7 +247,7 @@ export function useAppToast() {
 
       const isPhone =
         typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches;
-      const defaultDuration = isPhone ? 2600 : 4200;
+      const defaultDuration = isPhone ? 2200 : 2800;
 
       showAstryxToast({
         body: options.description ? `${options.title}: ${options.description}` : options.title,

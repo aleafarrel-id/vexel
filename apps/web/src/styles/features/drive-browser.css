@@ -549,6 +549,7 @@
 
 [data-vexel-drag-pill] {
   pointer-events: none;
+  width: fit-content;
   max-width: 17rem;
   box-shadow: var(
     --shadow-lg,

@@ -1,4 +1,3 @@
-import { Badge } from "@astryxdesign/core/Badge";
 import { Card } from "@astryxdesign/core/Card";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
@@ -7,6 +6,7 @@ import {
   type DragEndEvent,
   DragOverlay,
   type DragStartEvent,
+  type Modifier,
   MouseSensor,
   pointerWithin,
   useDraggable,
@@ -30,6 +30,42 @@ import type {
 } from "./drive-dnd-loader";
 
 const DND_IGNORE_TILE_TARGET_SELECTOR = 'input, label, [role="checkbox"]';
+const DRAG_PILL_ESTIMATED_HEIGHT_PX = 40;
+const DRAG_PILL_CURSOR_OFFSET_X_PX = 16;
+
+/**
+ * Anchors the compact drag pill directly under the pointer regardless of how
+ * wide the source table row or tile card is.
+ */
+const snapPillToCursor: Modifier = ({
+  activatorEvent,
+  activeNodeRect,
+  overlayNodeRect,
+  transform,
+}) => {
+  if (
+    !activatorEvent ||
+    !activeNodeRect ||
+    !("clientX" in activatorEvent) ||
+    !("clientY" in activatorEvent) ||
+    typeof activatorEvent.clientX !== "number" ||
+    typeof activatorEvent.clientY !== "number"
+  ) {
+    return transform;
+  }
+
+  const pillHeight = overlayNodeRect?.height ?? DRAG_PILL_ESTIMATED_HEIGHT_PX;
+  const offsetX = activatorEvent.clientX - activeNodeRect.left;
+  const offsetY = activatorEvent.clientY - activeNodeRect.top;
+
+  return {
+    ...transform,
+    x: transform.x + offsetX - DRAG_PILL_CURSOR_OFFSET_X_PX,
+    y: transform.y + offsetY - pillHeight / 2,
+  };
+};
+
+const DRAG_OVERLAY_MODIFIERS: readonly Modifier[] = [snapPillToCursor];
 
 function DriveDragOverlayPill({ nodes }: { readonly nodes: readonly NodeDto[] }) {
   const primary = nodes[0];
@@ -38,7 +74,7 @@ function DriveDragOverlayPill({ nodes }: { readonly nodes: readonly NodeDto[] })
 
   return (
     <Card data-vexel-drag-pill="" variant="default" padding={2}>
-      <HStack vAlign="center" gap={2}>
+      <HStack vAlign="center" gap={2} wrap="nowrap">
         {primary.type === "FOLDER" ? (
           <FolderGlyph size="sm" />
         ) : (
@@ -47,7 +83,6 @@ function DriveDragOverlayPill({ nodes }: { readonly nodes: readonly NodeDto[] })
         <Text type="label" maxLines={1}>
           {count === 1 ? primary.name : `Move ${count} items`}
         </Text>
-        {count > 1 && <Badge variant="info" label={String(count)} />}
       </HStack>
     </Card>
   );
@@ -86,7 +121,7 @@ function DesktopDndProvider({
       onDragCancel={onDragCancel}
     >
       {children}
-      <DragOverlay dropAnimation={null}>
+      <DragOverlay dropAnimation={null} modifiers={[...DRAG_OVERLAY_MODIFIERS]}>
         {activeDragNodes.length > 0 ? <DriveDragOverlayPill nodes={activeDragNodes} /> : null}
       </DragOverlay>
     </DndContext>

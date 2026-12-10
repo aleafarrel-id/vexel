@@ -19,6 +19,7 @@ import {
   PlayIcon,
   RetryIcon,
 } from "../../../lib/icons";
+import { useAppToast } from "../../../lib/toast";
 import { type DownloadTask, useDownloadStore } from "../../../stores/download.store";
 import { type UploadTask, useUploadStore } from "../../../stores/upload.store";
 import { cancelDownloadTask, computeDownloadPercent } from "../downloads/download-engine";
@@ -79,10 +80,23 @@ function formatDownloadStatus(task: DownloadTask): string {
 }
 
 function UploadTaskRow({ task }: { readonly task: UploadTask }) {
+  const showToast = useAppToast();
   const isCompleted = task.status === "completed";
   const isError = task.status === "error";
   const isActive = task.status === "uploading" || task.status === "queued";
   const isPaused = task.status === "paused";
+  const canCancel = isActive || isPaused;
+
+  const handleCancelOrDismiss = () => {
+    cancelUploadTask(task.id);
+    if (canCancel) {
+      showToast({
+        title: "Upload cancelled",
+        description: task.fileName,
+        uniqueID: `upload-cancelled-${task.id}`,
+      });
+    }
+  };
 
   return (
     <VStack data-vexel-upload-row="" gap={1.5} paddingInline={3} paddingBlock={2}>
@@ -147,7 +161,7 @@ function UploadTaskRow({ task }: { readonly task: UploadTask }) {
             isIconOnly
             label={isCompleted ? `Dismiss ${task.fileName}` : `Cancel ${task.fileName}`}
             icon={<Icon icon={CloseIcon} size="sm" />}
-            onClick={() => cancelUploadTask(task.id)}
+            onClick={handleCancelOrDismiss}
           />
         </HStack>
       </HStack>
@@ -167,11 +181,23 @@ function UploadTaskRow({ task }: { readonly task: UploadTask }) {
 }
 
 function DownloadTaskRow({ task }: { readonly task: DownloadTask }) {
+  const showToast = useAppToast();
   const isCompleted = task.status === "completed";
   const isError = task.status === "error";
   const isActive = task.status === "preparing" || task.status === "downloading";
   const pct = computeDownloadPercent(task.loadedBytes, task.estimatedBytes, task.status);
   const isIndeterminate = isActive && pct === null;
+
+  const handleCancelOrDismiss = () => {
+    cancelDownloadTask(task.id);
+    if (isActive) {
+      showToast({
+        title: "Download cancelled",
+        description: task.fileName,
+        uniqueID: `download-cancelled-${task.id}`,
+      });
+    }
+  };
 
   return (
     <VStack data-vexel-upload-row="" gap={1.5} paddingInline={3} paddingBlock={2}>
@@ -206,7 +232,7 @@ function DownloadTaskRow({ task }: { readonly task: DownloadTask }) {
             isIconOnly
             label={isCompleted || isError ? `Dismiss ${task.fileName}` : `Cancel ${task.fileName}`}
             icon={<Icon icon={CloseIcon} size="sm" />}
-            onClick={() => cancelDownloadTask(task.id)}
+            onClick={handleCancelOrDismiss}
           />
         </HStack>
       </HStack>

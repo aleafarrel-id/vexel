@@ -1,24 +1,37 @@
 /* ==========================================================================
    Toasts & Standard Dialog Motion
    ========================================================================== */
+/* Keep grid-template-rows fast on enter so the toast enters at full height
+   (pure horizontal slide, never diagonal) while still firing transitionend.
+   Once settled, delay exit collapse by 180ms so the horizontal slide-out
+   finishes before ToastViewport unmounts the node (zero memory leak). */
 [data-toast-id] {
-  --_toast-slide-y: var(--spacing-5);
-  transition-duration: 240ms !important;
-  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+  --_toast-slide-y: 0px;
+  transition: grid-template-rows 1ms linear, opacity 1ms linear;
+}
+
+[data-toast-id][data-vexel-settled="true"] {
+  transition: grid-template-rows 1ms linear 180ms, opacity 1ms linear 180ms;
+}
+
+/* Prevent vertical 0fr->1fr clip from looking like a growing chat bubble while keeping
+   [data-toast-id]'s grid-template-rows transition intact so onExited always cleans up. */
+[data-toast-id] > div {
+  overflow: visible;
 }
 
 .astryx-toast {
-  --_vexel-toast-enter-transform: translate3d(var(--spacing-6), 0, 0) scale(0.97);
-  background-color: var(--color-background-card) !important;
-  color: var(--color-text-primary) !important;
+  --_vexel-toast-enter-transform: translate3d(calc(100% + var(--spacing-6)), 0, 0);
+  background-color: var(--color-background-card);
+  color: var(--color-text-primary);
   border: 1px solid var(--color-border);
   box-shadow: var(--shadow-med);
-  max-width: min(26rem, calc(100vw - 2rem));
+  max-width: calc(100vw - var(--spacing-8));
   overflow: hidden;
   touch-action: pan-y;
   cursor: grab;
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms
-    cubic-bezier(0.22, 1, 0.36, 1) !important;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms
+    cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-vexel-toast-inner] {
@@ -49,13 +62,13 @@
 
 .astryx-toast[data-dragging="true"],
 .astryx-toast[data-vexel-dismissing="true"] {
-  transform: translate3d(var(--_vexel-toast-drag-x, 0px), 0, 0) !important;
-  opacity: var(--_vexel-toast-drag-opacity, 1) !important;
+  transform: translate3d(var(--_vexel-toast-drag-x, 0px), 0, 0);
+  opacity: var(--_vexel-toast-drag-opacity, 1);
 }
 
 .astryx-toast[data-dragging="true"] {
   cursor: grabbing;
-  transition: none !important;
+  transition: none;
   user-select: none;
 }
 
@@ -66,25 +79,57 @@
   }
 }
 
+/* Keep desktop bottom-right toasts aligned with and lifted cleanly above the upload/download tray */
+@media (min-width: 640px) {
+  .astryx-toast {
+    box-sizing: border-box;
+    width: 360px;
+    max-width: calc(100vw - var(--spacing-8));
+    margin-inline: 0;
+  }
+
+  [data-toast-id] {
+    margin-inline: 0;
+    padding-inline: 0;
+  }
+
+  [popover="manual"]:has([data-toast-id]) {
+    left: auto;
+    right: var(--spacing-6);
+    inset-inline-start: auto;
+    inset-inline-end: var(--spacing-6);
+    bottom: var(--spacing-6);
+    width: auto;
+    margin: 0;
+    padding-inline-end: 0;
+    padding-block-end: 0;
+    transition: bottom 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  :root:has([data-vexel-upload-tray]) [popover="manual"]:has([data-toast-id]) {
+    bottom: calc(var(--vexel-upload-tray-height, 0px) + var(--spacing-6) + var(--spacing-3));
+  }
+}
+
 /* Keep phone toasts anchored cleanly at the top so they never collide with
    bottom navigation, bottom-right FAB, or the active upload/download status tray */
 @media (max-width: 639px) {
   [popover="manual"]:has([data-toast-id]) {
-    align-items: center !important;
+    align-items: center;
   }
 
   [data-toast-id] {
     --_toast-slide-y: calc(0rem - var(--spacing-3));
-    width: auto !important;
-    max-width: min(22rem, calc(100vw - 1.5rem)) !important;
+    width: auto;
+    max-width: min(22rem, calc(100vw - 1.5rem));
   }
 
   .astryx-toast {
-    --_vexel-toast-enter-transform: translate3d(0, calc(0rem - var(--spacing-3)), 0) scale(0.96);
-    width: auto !important;
+    --_vexel-toast-enter-transform: translate3d(0, calc(0rem - var(--spacing-3)), 0);
+    width: auto;
     max-width: min(22rem, calc(100vw - 1.5rem));
-    padding-block: var(--spacing-2) !important;
-    padding-inline: var(--spacing-3) !important;
+    padding-block: var(--spacing-2);
+    padding-inline: var(--spacing-3);
   }
 }
 
