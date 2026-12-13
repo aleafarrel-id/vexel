@@ -18,6 +18,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { FileTypeIcon } from "../../../components/FileTypeIcon";
 import { MiddleTruncateName } from "../../../components/MiddleTruncateName";
 import { NodePreview } from "../../../components/NodePreview";
 import { StarSolidIcon } from "../../../lib/icons";
@@ -72,7 +73,10 @@ const DriveTileCard = memo(function DriveTileCard({
   readonly isSelected: boolean;
   readonly isCoarsePointer: boolean;
   readonly hasSelectionRef: RefObject<boolean>;
-  readonly onToggleSelect: (id: string, options?: { readonly shiftKey?: boolean }) => void;
+  readonly onToggleSelect: (
+    id: string,
+    options?: { readonly shiftKey?: boolean; readonly additive?: boolean },
+  ) => void;
   readonly onSetSelected: (id: string, selected: boolean) => void;
   readonly onOpenFolder: (folder: NodeDto) => void;
   readonly onOpenFile: (file: NodeDto) => void;
@@ -97,7 +101,10 @@ const DriveTileCard = memo(function DriveTileCard({
       }
       return;
     }
-    onToggleSelect(node.id, { shiftKey: event.shiftKey });
+    onToggleSelect(node.id, {
+      shiftKey: event.shiftKey,
+      additive: event.ctrlKey || event.metaKey,
+    });
   };
 
   const handleTileDoubleClick = () => {
@@ -123,6 +130,11 @@ const DriveTileCard = memo(function DriveTileCard({
       variant="muted"
       padding={3}
       height="100%"
+      onMouseDown={(event) => {
+        if (event.shiftKey && event.button === 0) {
+          event.preventDefault();
+        }
+      }}
       onClick={handleTileClick}
       onDoubleClick={handleTileDoubleClick}
     >
@@ -151,31 +163,34 @@ const DriveTileCard = memo(function DriveTileCard({
         </VStack>
 
         <VStack data-vexel-tile-caption="" gap={0.5} align="start">
-          <VStack data-vexel-truncate-wrap="" gap={0} width="100%">
-            {isTrashView ? (
-              <MiddleTruncateName name={node.name} isFolder={isFolder} />
-            ) : isFolder ? (
-              <Button
-                data-vexel-node-open=""
-                variant="ghost"
-                size="sm"
-                label={node.name}
-                onClick={() => onOpenFolder(node)}
-              >
-                <MiddleTruncateName name={node.name} isFolder />
-              </Button>
-            ) : (
-              <Button
-                data-vexel-node-open=""
-                variant="ghost"
-                size="sm"
-                label={node.name}
-                onClick={() => onOpenFile(node)}
-              >
-                <MiddleTruncateName name={node.name} />
-              </Button>
-            )}
-          </VStack>
+          <HStack vAlign="center" gap={1.5} wrap="nowrap" width="100%">
+            {!isFolder && <FileTypeIcon fileName={node.name} mimeType={node.mimeType} size="sm" />}
+            <VStack data-vexel-truncate-wrap="" gap={0} width="100%">
+              {isTrashView ? (
+                <MiddleTruncateName name={node.name} isFolder={isFolder} />
+              ) : isFolder ? (
+                <Button
+                  data-vexel-node-open=""
+                  variant="ghost"
+                  size="sm"
+                  label={node.name}
+                  onClick={() => onOpenFolder(node)}
+                >
+                  <MiddleTruncateName name={node.name} isFolder />
+                </Button>
+              ) : (
+                <Button
+                  data-vexel-node-open=""
+                  variant="ghost"
+                  size="sm"
+                  label={node.name}
+                  onClick={() => onOpenFile(node)}
+                >
+                  <MiddleTruncateName name={node.name} />
+                </Button>
+              )}
+            </VStack>
+          </HStack>
           <Text type="supporting" size="xsm" hasTabularNumbers maxLines={1}>
             {subtitle}
           </Text>

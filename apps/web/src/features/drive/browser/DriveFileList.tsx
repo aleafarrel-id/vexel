@@ -359,6 +359,9 @@ export const DriveFileList = memo(function DriveFileList({
             "data-vexel-draggable": isDndEnabled ? "true" : undefined,
             onMouseDown: (event: MouseEvent<HTMLTableRowElement>) => {
               prevOnMouseDown?.(event);
+              if (event.shiftKey && event.button === 0) {
+                event.preventDefault();
+              }
               if (!isDndEnabled || event.button !== 0) return;
               const target = event.target;
               if (target instanceof Element && target.closest(DND_IGNORE_ROW_TARGET_SELECTOR)) {
@@ -384,7 +387,10 @@ export const DriveFileList = memo(function DriveFileList({
                 }
                 return;
               }
-              toggleRowSelection(item.id, { shiftKey: event.shiftKey });
+              toggleRowSelection(item.id, {
+                shiftKey: event.shiftKey,
+                additive: event.ctrlKey || event.metaKey,
+              });
             },
           },
         };

@@ -1,6 +1,10 @@
 import type { NodeDto } from "@vexel/shared/core";
 import { useEffect, useRef } from "react";
-import type { DriveSelectionController } from "./use-drive-selection";
+import {
+  type DriveSelectionController,
+  getActiveVerticalSelectionStride,
+  resolveShiftArrowTargetIndex,
+} from "./use-drive-selection";
 
 export type DriveShortcutAction =
   | { readonly type: "open"; readonly node: NodeDto }
@@ -33,6 +37,8 @@ export interface ShortcutKeyInput {
 export interface DriveShortcutContext {
   readonly items: readonly NodeDto[];
   readonly selectedNodes: readonly NodeDto[];
+  readonly focusNodeId?: string | null | undefined;
+  readonly verticalStride?: number | undefined;
   readonly isTrashView: boolean;
   readonly canCreateFolder: boolean;
   readonly canSearch: boolean;
@@ -246,26 +252,33 @@ export function resolveDriveShortcutAction(
   const hasPrimaryModifier = event.ctrlKey || event.metaKey || event.altKey;
   if (hasPrimaryModifier) return null;
 
-  // Arrow / Home / End navigation across the active node list
+  // Arrow / Home / End navigation across the active node list or Tiles grid
+  const isHorizontalArrow = event.key === "ArrowLeft" || event.key === "ArrowRight";
+  const isVerticalArrow = event.key === "ArrowDown" || event.key === "ArrowUp";
   if (
     items.length > 0 &&
-    (event.key === "ArrowDown" ||
-      event.key === "ArrowUp" ||
+    (isVerticalArrow ||
+      (isHorizontalArrow && (!event.isInteractiveTarget || event.isCheckboxTarget)) ||
       event.key === "Home" ||
       event.key === "End")
   ) {
-    const lastSelected = selectedNodes[selectedNodes.length - 1];
-    const currentIndex = lastSelected ? items.findIndex((item) => item.id === lastSelected.id) : -1;
+    const activeFocusId = ctx.focusNodeId ?? selectedNodes[selectedNodes.length - 1]?.id ?? null;
+    const currentIndex = activeFocusId ? items.findIndex((item) => item.id === activeFocusId) : -1;
 
     let targetIndex: number;
     if (event.key === "Home") {
       targetIndex = 0;
     } else if (event.key === "End") {
       targetIndex = items.length - 1;
-    } else if (event.key === "ArrowDown") {
-      targetIndex = currentIndex < 0 ? 0 : Math.min(items.length - 1, currentIndex + 1);
+    } else if (currentIndex < 0) {
+      targetIndex = event.key === "ArrowDown" || event.key === "ArrowRight" ? 0 : items.length - 1;
     } else {
-      targetIndex = currentIndex < 0 ? items.length - 1 : Math.max(0, currentIndex - 1);
+      targetIndex = resolveShiftArrowTargetIndex({
+        key: event.key as "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown",
+        currentIndex,
+        itemCount: items.length,
+        verticalStride: ctx.verticalStride ?? 1,
+      });
     }
 
     return { type: "navigate", targetIndex, extend: event.shiftKey };
@@ -383,6 +396,8 @@ export function useDriveKeyboardShortcuts(params: UseDriveKeyboardShortcutsParam
         {
           items: current.items,
           selectedNodes: current.selection.selectedNodes,
+          focusNodeId: current.selection.getFocusId(),
+          verticalStride: getActiveVerticalSelectionStride(),
           isTrashView: current.isTrashView,
           canCreateFolder: current.canCreateFolder,
           canSearch: current.canSearch,

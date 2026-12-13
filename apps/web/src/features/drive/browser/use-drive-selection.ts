@@ -2,18 +2,98 @@ import type { NodeDto } from "@vexel/shared/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { hasOpenOverlay, isEditableShortcutTarget } from "./use-drive-keyboard-shortcuts";
 
+export interface DriveSelectionOptions {
+  readonly shiftKey?: boolean | undefined;
+  readonly additive?: boolean | undefined;
+}
+
 export interface DriveSelectionController<T extends { readonly id: string } = NodeDto> {
   readonly selectedIds: ReadonlySet<string>;
   readonly selectedNodes: readonly T[];
   readonly selectedCount: number;
   readonly isAllSelected: boolean;
   readonly isIndeterminate: boolean;
+  readonly getFocusId: () => string | null;
   readonly isItemSelected: (id: string) => boolean;
-  readonly toggleItem: (id: string, options?: { readonly shiftKey?: boolean }) => void;
-  readonly setItemSelected: (id: string, selected: boolean) => void;
+  readonly toggleItem: (id: string, options?: DriveSelectionOptions) => void;
+  readonly setItemSelected: (
+    id: string,
+    selected: boolean,
+    options?: DriveSelectionOptions,
+  ) => void;
   readonly setSelectedIds: (ids: Iterable<string>) => void;
   readonly setAllSelected: (selected: boolean) => void;
   readonly clearSelection: () => void;
+}
+
+/**
+ * Pure File Explorer range-selection computation between `anchorId` and `targetId`.
+ * Replaces the active selection with the contiguous `[anchor..target]` slice by default,
+ * or unions it into `existingSelectedIds` when `additive` (Ctrl/Cmd+Shift) is true.
+ */
+export function computeRangeSelectionIds<T extends { readonly id: string }>(params: {
+  readonly items: readonly T[];
+  readonly anchorId: string;
+  readonly targetId: string;
+  readonly existingSelectedIds?: ReadonlySet<string> | undefined;
+  readonly additive?: boolean | undefined;
+}): Set<string> | null {
+  const startIdx = params.items.findIndex((item) => item.id === params.anchorId);
+  const endIdx = params.items.findIndex((item) => item.id === params.targetId);
+  if (startIdx === -1 || endIdx === -1) {
+    return null;
+  }
+  const [from, to] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
+  const next =
+    params.additive && params.existingSelectedIds
+      ? new Set(params.existingSelectedIds)
+      : new Set<string>();
+  for (let i = from; i <= to; i += 1) {
+    const target = params.items[i];
+    if (target) next.add(target.id);
+  }
+  return next;
+}
+
+/**
+ * Computes the next focus index for Shift+Arrow keyboard range selection.
+ * Left/Right step by 1 item (natural in Tiles grid view), while Up/Down step by
+ * `verticalStride` (1 in List view, or the rendered column count in Tiles view).
+ */
+export function resolveShiftArrowTargetIndex(params: {
+  readonly key: "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown";
+  readonly currentIndex: number;
+  readonly itemCount: number;
+  readonly verticalStride?: number | undefined;
+}): number {
+  if (params.itemCount <= 0) return -1;
+  const stride = Math.max(1, params.verticalStride ?? 1);
+  const delta =
+    params.key === "ArrowRight"
+      ? 1
+      : params.key === "ArrowLeft"
+        ? -1
+        : params.key === "ArrowDown"
+          ? stride
+          : -stride;
+  return Math.max(0, Math.min(params.itemCount - 1, params.currentIndex + delta));
+}
+
+export function getActiveVerticalSelectionStride(): number {
+  if (typeof document === "undefined") return 1;
+  const virtualRow = document.querySelector<HTMLElement>("[data-vexel-tiles-row]");
+  if (virtualRow && virtualRow.children.length > 1) {
+    return virtualRow.children.length;
+  }
+  const staticGrid = document.querySelector<HTMLElement>("[data-vexel-drive-tiles]");
+  if (staticGrid) {
+    const tracks = window.getComputedStyle(staticGrid).gridTemplateColumns.trim();
+    if (tracks && tracks !== "none") {
+      const count = tracks.split(/\s+/).length;
+      if (count > 1) return count;
+    }
+  }
+  return 1;
 }
 
 /**
@@ -38,13 +118,43 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
 ): DriveSelectionController<T> {
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const anchorIdRef = useRef<string | null>(null);
+  const focusIdRef = useRef<string | null>(null);
+  const shiftKeyDownRef = useRef(false);
+  const ctrlMetaKeyDownRef = useRef(false);
   const itemsRef = useRef(items);
   itemsRef.current = items;
 
   const itemIds = useMemo(() => new Set(items.map((item) => item.id)), [items]);
 
+  // Track Shift and Ctrl/Meta modifier state globally so CheckboxInput and Table
+  // selection callbacks (which do not forward MouseEvent) also support Shift+Click ranges.
+  useEffect(() => {
+    const syncModifiers = (event: KeyboardEvent) => {
+      shiftKeyDownRef.current = event.shiftKey;
+      ctrlMetaKeyDownRef.current = event.ctrlKey || event.metaKey;
+    };
+    const clearModifiers = () => {
+      shiftKeyDownRef.current = false;
+      ctrlMetaKeyDownRef.current = false;
+    };
+    window.addEventListener("keydown", syncModifiers, true);
+    window.addEventListener("keyup", syncModifiers, true);
+    window.addEventListener("blur", clearModifiers);
+    return () => {
+      window.removeEventListener("keydown", syncModifiers, true);
+      window.removeEventListener("keyup", syncModifiers, true);
+      window.removeEventListener("blur", clearModifiers);
+    };
+  }, []);
+
   // Prune selections that are no longer present after folder change or deletion.
   useEffect(() => {
+    if (anchorIdRef.current && !itemIds.has(anchorIdRef.current)) {
+      anchorIdRef.current = null;
+    }
+    if (focusIdRef.current && !itemIds.has(focusIdRef.current)) {
+      focusIdRef.current = null;
+    }
     setSelectedIds((prev) => {
       if (prev.size === 0) return prev;
       let changed = false;
@@ -63,61 +173,86 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
   const clearSelection = useCallback(() => {
     setSelectedIds((prev) => (prev.size === 0 ? prev : new Set()));
     anchorIdRef.current = null;
+    focusIdRef.current = null;
     blurFocusedRowControl();
   }, []);
 
-  const setItemSelected = useCallback((id: string, selected: boolean) => {
+  const applyRangeSelection = useCallback((targetId: string, additive: boolean): boolean => {
+    const anchorId = anchorIdRef.current;
+    if (!anchorId) return false;
+    const currentItems = itemsRef.current;
+    const hasBoth =
+      currentItems.some((item) => item.id === anchorId) &&
+      currentItems.some((item) => item.id === targetId);
+    if (!hasBoth) return false;
+
     setSelectedIds((prev) => {
-      const has = prev.has(id);
-      if (has === selected) return prev;
-      const next = new Set(prev);
-      if (selected) {
-        next.add(id);
-      } else {
-        next.delete(id);
-      }
-      return next;
+      const ranged = computeRangeSelectionIds({
+        items: currentItems,
+        anchorId,
+        targetId,
+        existingSelectedIds: prev,
+        additive,
+      });
+      return ranged ?? prev;
     });
-    anchorIdRef.current = id;
+    focusIdRef.current = targetId;
+    return true;
   }, []);
 
-  const toggleItem = useCallback((id: string, options?: { readonly shiftKey?: boolean }) => {
-    const anchorId = anchorIdRef.current;
-    if (options?.shiftKey && anchorId) {
-      const currentItems = itemsRef.current;
-      const startIdx = currentItems.findIndex((item) => item.id === anchorId);
-      const endIdx = currentItems.findIndex((item) => item.id === id);
-      if (startIdx !== -1 && endIdx !== -1) {
-        const [from, to] = startIdx < endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
-        setSelectedIds((prev) => {
-          const next = new Set(prev);
-          for (let i = from; i <= to; i += 1) {
-            const target = currentItems[i];
-            if (target) next.add(target.id);
-          }
-          return next;
-        });
+  const setItemSelected = useCallback(
+    (id: string, selected: boolean, options?: DriveSelectionOptions) => {
+      const useShift = options?.shiftKey ?? shiftKeyDownRef.current;
+      const additive = options?.additive ?? ctrlMetaKeyDownRef.current;
+      if (useShift && applyRangeSelection(id, additive)) {
         return;
       }
-    }
+      setSelectedIds((prev) => {
+        const has = prev.has(id);
+        if (has === selected) return prev;
+        const next = new Set(prev);
+        if (selected) {
+          next.add(id);
+        } else {
+          next.delete(id);
+        }
+        return next;
+      });
+      anchorIdRef.current = id;
+      focusIdRef.current = id;
+    },
+    [applyRangeSelection],
+  );
 
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) {
-        next.delete(id);
-      } else {
-        next.add(id);
+  const toggleItem = useCallback(
+    (id: string, options?: DriveSelectionOptions) => {
+      const useShift = options?.shiftKey ?? shiftKeyDownRef.current;
+      const additive = options?.additive ?? ctrlMetaKeyDownRef.current;
+      if (useShift && applyRangeSelection(id, additive)) {
+        return;
       }
-      return next;
-    });
-    anchorIdRef.current = id;
-  }, []);
+
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) {
+          next.delete(id);
+        } else {
+          next.add(id);
+        }
+        return next;
+      });
+      anchorIdRef.current = id;
+      focusIdRef.current = id;
+    },
+    [applyRangeSelection],
+  );
 
   const setSelectedIdsDirect = useCallback((ids: Iterable<string>) => {
     const next = new Set(ids);
     setSelectedIds(next);
     const first = next.values().next().value;
     anchorIdRef.current = first ?? null;
+    focusIdRef.current = first ?? null;
   }, []);
 
   const setAllSelected = useCallback(
@@ -129,6 +264,7 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
       const currentItems = itemsRef.current;
       setSelectedIds(new Set(currentItems.map((item) => item.id)));
       anchorIdRef.current = currentItems[0]?.id ?? null;
+      focusIdRef.current = currentItems[currentItems.length - 1]?.id ?? null;
     },
     [clearSelection],
   );
@@ -160,14 +296,48 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
         if (items.length === 0) return;
         event.preventDefault();
         setAllSelected(!isAllSelected);
+      } else if (
+        event.shiftKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        (event.key === "ArrowDown" ||
+          event.key === "ArrowUp" ||
+          event.key === "ArrowLeft" ||
+          event.key === "ArrowRight") &&
+        anchorIdRef.current !== null &&
+        items.length > 0
+      ) {
+        const currentItems = itemsRef.current;
+        const currentFocusId = focusIdRef.current ?? anchorIdRef.current;
+        const focusIdx = currentItems.findIndex((item) => item.id === currentFocusId);
+        if (focusIdx === -1) return;
+        const nextIdx = resolveShiftArrowTargetIndex({
+          key: event.key,
+          currentIndex: focusIdx,
+          itemCount: currentItems.length,
+          verticalStride: getActiveVerticalSelectionStride(),
+        });
+        const nextItem = currentItems[nextIdx];
+        if (!nextItem) return;
+        event.preventDefault();
+        applyRangeSelection(nextItem.id, false);
       }
     };
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [clearSelection, isAllSelected, items.length, selectedIds.size, setAllSelected]);
+  }, [
+    applyRangeSelection,
+    clearSelection,
+    isAllSelected,
+    items.length,
+    selectedIds.size,
+    setAllSelected,
+  ]);
 
   const isItemSelected = useCallback((id: string) => selectedIds.has(id), [selectedIds]);
+  const getFocusId = useCallback(() => focusIdRef.current ?? anchorIdRef.current, []);
 
   return useMemo(
     () => ({
@@ -176,6 +346,7 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
       selectedCount,
       isAllSelected,
       isIndeterminate,
+      getFocusId,
       isItemSelected,
       toggleItem,
       setItemSelected,
@@ -185,6 +356,7 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
     }),
     [
       clearSelection,
+      getFocusId,
       isAllSelected,
       isIndeterminate,
       isItemSelected,
