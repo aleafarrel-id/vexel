@@ -33,6 +33,7 @@ flowchart TD
     Home --> Ref["03-Reference"]
     Home --> Exp["04-Explanation"]
     Home --> ADR["05-ADR"]
+    Home --> Plans["06-Improvement-Plans"]
 
     Tut --> T1["Quickstart-Development-Setup"]
     HowTo --> H1["Deploy-Homelab-CasaOS-ZimaOS"]
@@ -46,6 +47,7 @@ flowchart TD
     Ref --> R5["Security-and-Access-Control"]
     Ref --> R6["UI-UX-and-Astryx-Design-System"]
     Ref --> R7["Mobile-and-Portrait-UI-UX"]
+    Ref --> R8["Archive-Preview-Specification"]
 
     Exp --> E1["Vision-and-Architecture-Overview"]
     Exp --> E2["Implementation-Roadmap"]
@@ -56,8 +58,11 @@ flowchart TD
     ADR --> A3["ADR-0003-Single-Container-Bun-Hono-RPC"]
     ADR --> A4["ADR-0004-Capability-Share-Links-and-Session-Auth"]
     ADR --> A5["ADR-0005-Astryx-Design-System-and-Fluid-UI"]
+    ADR --> A6["ADR-0006-Stateless-Archive-Preview-and-Streaming-Extraction"]
 
-    class Arch,Glossary,T1,H1,H2,H3,R1,R2,R3,R4,R5,R6,R7,E1,E2,E3,A1,A2,A3,A4,A5 internal-link;
+    Plans --> P0["06-Improvement-Plans/README (Audit Plans)"]
+
+    class Arch,Glossary,T1,H1,H2,H3,R1,R2,R3,R4,R5,R6,R7,R8,E1,E2,E3,A1,A2,A3,A4,A5,A6,P0 internal-link;
 ```
 
 ---
@@ -87,6 +92,7 @@ Exact schemas, interfaces, API endpoints, security rules, and UI design tokens.
 - [[Security-and-Access-Control|Security Controls: Auth, CSRF, Anti-IDOR, Anti-XSS & Atomic Quotas]]
 - [[UI-UX-and-Astryx-Design-System|UI/UX Specification, Astryx Workflow & Fluid Motion Standards]]
 - [[Mobile-and-Portrait-UI-UX|Mobile & Portrait Tablet UI/UX Specification (Touch, Breakpoints & Gestures)]]
+- [[Archive-Preview-Specification|Archive Preview & Single-File Streaming Specification]]
 
 ### 4. Explanation *(Understanding-Oriented)*
 Architectural rationale, trade-offs, security assessments, and phased execution strategy.
@@ -101,6 +107,11 @@ Settled decisions that engineers and AI agents must **not** re-litigate without 
 - [[ADR-0003-Single-Container-Bun-Hono-RPC|ADR-0003: Single-Container Bun Runtime (`oven/bun:1-slim`) & Hono RPC]]
 - [[ADR-0004-Capability-Share-Links-and-Session-Auth|ADR-0004: Stateful HttpOnly Session Cookies & Ancestry-Scoped Capability Shares]]
 - [[ADR-0005-Astryx-Design-System-and-Fluid-UI|ADR-0005: Official Astryx Design System (`@astryxdesign/core`) & Anti-Slop Craft]]
+- [[ADR-0006-Stateless-Archive-Preview-and-Streaming-Extraction|ADR-0006: Stateless Archive Preview & Single-File Streaming Extraction]]
+
+### 6. Improvement Plans *(Phased Audit Execution Backlog)*
+Self-contained, verification-gated handoff plans produced from full-codebase audits.
+- [[06-Improvement-Plans/README|Improvement Plans Index (001–008)]] - Execution order, dependency graph, verification gates, and rejected/settled findings.
 
 ---
 
