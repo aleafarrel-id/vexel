@@ -40,6 +40,7 @@ All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404
 - **Nodes & Quota:** `NODE_NOT_FOUND` (`404`), `NAME_CONFLICT` (`409`), `INVALID_NODE_MOVE` (`400`), `QUOTA_EXCEEDED` (`413`), `FILE_TOO_LARGE` (`413`), `RANGE_NOT_SATISFIABLE` (`416`)
 - **Sharing:** `SHARE_NOT_FOUND` (`404`), `SHARE_EXPIRED` (`410`), `SHARE_DOWNLOAD_LIMIT_REACHED` (`410`), `SHARE_PASSWORD_REQUIRED` (`401`), `SHARE_INVALID_PASSWORD` (`401`), `NODE_OUT_OF_SHARE_SCOPE` (`403`), `SHARE_ROOT_IMMUTABLE` (`403`)
 - **Uploads:** `UPLOAD_SESSION_NOT_FOUND` (`404`), `UPLOAD_SESSION_EXPIRED` (`410`), `UPLOAD_PART_MISMATCH` (`400`)
+- **Archive Preview:** `ARCHIVE_TOO_LARGE` (`413`), `INVALID_ARCHIVE` (`422`), `ARCHIVE_ENCRYPTED_HEADER` (`422`), `UNSUPPORTED_ARCHIVE_ENTRY` (`422`), `ARCHIVE_FORMAT_DISABLED` (`501`), `ARCHIVE_BUSY` (`503`, includes `Retry-After`)
 
 ---
 
@@ -48,7 +49,7 @@ All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404
 | Method & Path | Auth | Description |
 | :--- | :--- | :--- |
 | `GET /api/health` | Public | Container liveness check: `{ status: "ok", db: "ok", storage: "local" \| "s3" }` |
-| `GET /api/system/status` | Public | Boot metadata: `{ needsSetup, instanceName, registrationMode, maxUploadSizeBytes }` |
+| `GET /api/system/status` | Public | Boot metadata: `{ needsSetup, instanceName, registrationMode, maxUploadSizeBytes, capabilities: { archivePreview: { zip, rar, maxRarBytes, maxExtractBytes } } }` |
 | `GET /api/system/storage` | `requireAuth` | Storage driver, auto-detected local volume capacity, and optional workspace storage cap: `{ driver: "local" \| "s3", disk: { totalBytes, availableBytes, freeBytes, usedBytes } \| null, planCapacityBytes: number \| null, workspaceStorageUsed: number \| null }`. `disk` is populated automatically via `statfs` on local storage, and `planCapacityBytes`/`workspaceStorageUsed` are populated on **both** local disk and S3/R2 whenever an admin configures `storage_plan_bytes > 0`, exclusively for `ADMIN` or unlimited-quota (`storageQuota = -1`) accounts; otherwise `null`. |
 | `POST /api/setup` | Public (Once) | Creates the initial `ADMIN` account (`storageQuota = -1`), sets `setup_completed = true`, and issues session cookie in a single DB transaction. Permanently returns `403 SETUP_ALREADY_COMPLETED` once `COUNT(users) > 0`. |
 
@@ -88,6 +89,8 @@ All error responses return an appropriate HTTP status (`400`, `401`, `403`, `404
 | `GET /api/nodes/:id/thumbnail` | Serves `thumbs/<id>.webp` with `Cache-Control: private, max-age=86400`. |
 | `PUT /api/nodes/:id/thumbnail` | Accepts a bounded (`<= 512 KiB`) client-extracted raster image for an active video or supported document node (`PDF`, `DOCX`, `PPTX`, `XLSX`) owned by the caller, always re-encodes/sanitizes it through `sharp` as a `400×400` WebP thumbnail stored at `thumbs/<id>-<hash>.webp`, and marks `thumbnailStatus = "READY"` (`200`, `{ thumbnailStatus: "READY", thumbnailVersion }`). |
 | `POST /api/nodes/:id/thumbnail/unavailable` | Marks an active video or supported document node owned by the caller as `thumbnailStatus = "FAILED"` when deterministic client thumbnail extraction fails (never downgrading `READY` or active server jobs), returning `{ thumbnailStatus }`. |
+| `GET /api/nodes/:id/archive-preview` | Rate-limited (`60 / 5m`). Inspects a `.zip` file owned by the caller via zero-download `StorageAdapter.readRange()` and returns `ArchivePreviewResponse`. See [[Archive-Preview-Specification]]. |
+| `GET /api/nodes/:id/archive-extract` | Rate-limited (`40 / 5m`). Query: `?entryPath=<normalized-path>`. Streams a single entry directly with sandboxed attachment headers (`application/octet-stream`, `nosniff`, `CSP: default-src 'none'; sandbox`), live Zip-Bomb byte counting, and compression bypass. Public share parity is exposed at `GET /api/s/:token/nodes/:nodeId/archive-preview` and `GET /api/s/:token/nodes/:nodeId/archive-extract`. |
 | `POST /api/nodes/archive` | Streams on-the-fly ZIP archive (`fflate`) of `{ nodeIds: string[] }` preserving relative folder hierarchy; emits `X-Archive-Estimated-Bytes` and `X-Archive-File-Count` headers so clients can render live download progress and speed. |
 
 ---

@@ -20,6 +20,7 @@ import { createSharesRoutes } from "./routes/shares.route";
 import { createSystemRoutes } from "./routes/system.route";
 import { createUploadsRoutes } from "./routes/uploads.route";
 import { AdminService } from "./services/admin.service";
+import { ArchiveInspectorService } from "./services/archive-inspector.service";
 import { AuthService } from "./services/auth.service";
 import { NodeService } from "./services/node.service";
 import { ShareService } from "./services/share.service";
@@ -67,6 +68,27 @@ export function createApp(deps: AppDependencies) {
     maxConcurrency: deps.env.MAX_THUMBNAIL_CONCURRENCY,
     cache: thumbnailCache,
   });
+  const archiveInspector = new ArchiveInspectorService(deps.storage, {
+    limits: {
+      maxCentralDirBytes: deps.env.ARCHIVE_MAX_CENTRAL_DIR_BYTES,
+      maxEntries: deps.env.ARCHIVE_MAX_ENTRIES,
+      maxExtractBytes: deps.env.ARCHIVE_MAX_EXTRACT_BYTES,
+      maxCompressionRatio: deps.env.ARCHIVE_MAX_COMPRESSION_RATIO,
+    },
+    zipConcurrency: deps.env.ARCHIVE_ZIP_CONCURRENCY,
+    zipMaxQueue: deps.env.ARCHIVE_ZIP_MAX_QUEUE,
+    rarConcurrency: deps.env.ARCHIVE_RAR_CONCURRENCY,
+    rarMaxQueue: deps.env.ARCHIVE_RAR_MAX_QUEUE,
+    cacheMaxBytes: deps.env.ARCHIVE_CACHE_MAX_MB * 1024 * 1024,
+    rarEnabled: deps.env.ARCHIVE_RAR_ENABLED,
+    maxRarBytes: deps.env.ARCHIVE_RAR_MAX_BYTES,
+    tempTotalMaxBytes: deps.env.ARCHIVE_TEMP_TOTAL_MAX_BYTES,
+    tempDir: deps.env.ARCHIVE_TEMP_DIR,
+    rarBinaryPath: deps.env.ARCHIVE_RAR_BIN,
+    instanceId,
+    listTimeoutMs: deps.env.ARCHIVE_LIST_TIMEOUT_MS,
+    extractTimeoutMs: deps.env.ARCHIVE_EXTRACT_TIMEOUT_MS,
+  });
   const housekeepingJob = new HousekeepingJob({
     repos: deps.db.repos,
     storage: deps.storage,
@@ -77,6 +99,7 @@ export function createApp(deps: AppDependencies) {
     backupDatabase: deps.db.backup
       ? (options) => deps.db.backup?.(options) ?? Promise.resolve(null)
       : undefined,
+    sweepArchiveTempFiles: () => archiveInspector.sweepOrphanTempFiles(),
   });
 
   const authService = new AuthService(deps.db.repos, {
@@ -89,8 +112,15 @@ export function createApp(deps: AppDependencies) {
     deps.storage,
     thumbnailService,
     thumbnailCache,
+    archiveInspector,
   );
-  const shareService = new ShareService(deps.db.repos, deps.storage, appSecret, thumbnailCache);
+  const shareService = new ShareService(
+    deps.db.repos,
+    deps.storage,
+    appSecret,
+    thumbnailCache,
+    archiveInspector,
+  );
   const uploadService = new UploadService(deps.db.repos, deps.storage, thumbnailService);
   const adminService = new AdminService({
     env: deps.env,
@@ -98,6 +128,7 @@ export function createApp(deps: AppDependencies) {
     storage: deps.storage,
     thumbnailService,
     thumbnailCache,
+    archiveInspector,
     logger,
   });
 
@@ -154,6 +185,7 @@ export function createApp(deps: AppDependencies) {
         db: deps.db,
         storage: deps.storage,
         authService,
+        archiveInspector,
         rateLimiter,
         isDraining,
       }),
@@ -207,6 +239,7 @@ export function createApp(deps: AppDependencies) {
     uploadService,
     adminService,
     thumbnailService,
+    archiveInspector,
     housekeepingJob,
     thumbnailCache,
     rateLimiter,

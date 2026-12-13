@@ -116,6 +116,9 @@ export function createErrorHandler(logger: Logger): ErrorHandler {
       if (err.status === 416 && err.details && typeof err.details.totalSize === "number") {
         c.header("Content-Range", `bytes */${err.details.totalSize}`);
       }
+      if (err.status === 503 && err.details && typeof err.details.retryAfterSec === "number") {
+        c.header("Retry-After", String(Math.max(1, Math.ceil(err.details.retryAfterSec))));
+      }
       return c.json(
         {
           error: {

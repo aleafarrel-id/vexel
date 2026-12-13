@@ -1,5 +1,6 @@
 import { zValidator } from "@hono/zod-validator";
 import {
+  ArchiveExtractQuerySchema,
   BatchNodeIdsRequestSchema,
   ContentDownloadQuerySchema,
   CopyNodesRequestSchema,
@@ -22,7 +23,11 @@ import {
 import { zodHook } from "../middleware/validate";
 import type { NodeService } from "../services/node.service";
 import type { HonoAppBindings } from "../types/context";
-import { createZipArchiveResponse, sendStreamOutcome } from "./stream-response";
+import {
+  createArchiveExtractResponse,
+  createZipArchiveResponse,
+  sendStreamOutcome,
+} from "./stream-response";
 
 export interface NodesRouteDeps {
   readonly env: AppEnv;
@@ -48,6 +53,24 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
     env: deps.env,
     keyPrefix: "nodes-archive",
     maxRequests: 15,
+    windowMs: 5 * 60 * 1000,
+    extraKey: (c) => c.get("user")?.id ?? "",
+  });
+
+  const archivePreviewRateLimit = createRateLimitMiddleware({
+    limiter: deps.rateLimiter,
+    env: deps.env,
+    keyPrefix: "nodes-archive-preview",
+    maxRequests: 60,
+    windowMs: 5 * 60 * 1000,
+    extraKey: (c) => c.get("user")?.id ?? "",
+  });
+
+  const archiveExtractRateLimit = createRateLimitMiddleware({
+    limiter: deps.rateLimiter,
+    env: deps.env,
+    keyPrefix: "nodes-archive-extract",
+    maxRequests: 40,
     windowMs: 5 * 60 * 1000,
     extraKey: (c) => c.get("user")?.id ?? "",
   });
@@ -237,6 +260,39 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
           estimatedBytes,
           fileCount,
         });
+      },
+    )
+    .get(
+      "/:id/archive-preview",
+      archivePreviewRateLimit,
+      zValidator("param", NodeIdParamSchema, zodHook),
+      async (c) => {
+        const user = c.get("user");
+        const { id } = c.req.valid("param");
+        const result = await deps.nodeService.inspectArchiveForOwner({
+          ownerId: user.id,
+          nodeId: id,
+          signal: c.req.raw.signal,
+        });
+        return c.json(result, 200);
+      },
+    )
+    .get(
+      "/:id/archive-extract",
+      archiveExtractRateLimit,
+      zValidator("param", NodeIdParamSchema, zodHook),
+      zValidator("query", ArchiveExtractQuerySchema, zodHook),
+      async (c) => {
+        const user = c.get("user");
+        const { id } = c.req.valid("param");
+        const { entryPath } = c.req.valid("query");
+        const extracted = await deps.nodeService.extractArchiveEntryForOwner({
+          ownerId: user.id,
+          nodeId: id,
+          entryPath,
+          signal: c.req.raw.signal,
+        });
+        return createArchiveExtractResponse(extracted.stream, extracted.fileName);
       },
     );
 }

@@ -63,6 +63,7 @@ describe("Smart Caching Integration (R2/S3 Read Reduction, ETag/304 & Anti-IDOR)
         getStreamCalls += 1;
         return backing.getStream(p);
       },
+      readRange: (p) => backing.readRange(p),
       stat: (k) => {
         statCalls += 1;
         return backing.stat(k);

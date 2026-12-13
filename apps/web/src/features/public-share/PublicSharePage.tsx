@@ -3,6 +3,8 @@ import { useMemo } from "react";
 import { RoutePendingFallback } from "../../components/RouteFeedback";
 import { type NodeMediaSource, NodeMediaSourceProvider } from "../../lib/media-source";
 import {
+  getPublicShareArchiveExtractUrl,
+  getPublicShareArchivePreviewUrl,
   getPublicShareContentUrl,
   getPublicShareDownloadUrl,
   getPublicShareThumbnailUrl,
@@ -24,6 +26,9 @@ export function PublicSharePage() {
       getContentUrl: (nodeId, options) => getPublicShareContentUrl(token, nodeId, options),
       getDownloadUrl: (nodeId) => getPublicShareDownloadUrl(token, nodeId),
       getThumbnailUrl: (nodeId) => getPublicShareThumbnailUrl(token, nodeId),
+      getArchivePreviewUrl: (nodeId) => getPublicShareArchivePreviewUrl(token, nodeId),
+      getArchiveExtractUrl: (nodeId, entryPath) =>
+        getPublicShareArchiveExtractUrl(token, nodeId, entryPath),
       allowDownload,
       allowClientThumbnailUpload: false,
     }),

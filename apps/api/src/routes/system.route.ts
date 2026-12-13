@@ -11,6 +11,7 @@ import {
   resolveClientIp,
 } from "../middleware/rate-limit.middleware";
 import { zodHook } from "../middleware/validate";
+import type { ArchiveInspectorService } from "../services/archive-inspector.service";
 import {
   type AuthService,
   SESSION_COOKIE_NAME,
@@ -55,6 +56,7 @@ export interface SystemRouteDeps {
   readonly db: DatabaseContext;
   readonly storage: StorageAdapter;
   readonly authService: AuthService;
+  readonly archiveInspector?: ArchiveInspectorService | undefined;
   readonly rateLimiter: SlidingWindowRateLimiter;
   readonly isDraining?: (() => boolean) | undefined;
 }
@@ -106,8 +108,27 @@ export function createSystemRoutes(deps: SystemRouteDeps) {
       );
     })
     .get("/system/status", async (c) => {
-      const status = await deps.authService.getSystemStatus();
-      return c.json(status, 200);
+      const [status, settings] = await Promise.all([
+        deps.authService.getSystemStatus(),
+        deps.archiveInspector ? deps.db.repos.settings.getAll() : Promise.resolve(undefined),
+      ]);
+      return c.json(
+        {
+          ...status,
+          ...(deps.archiveInspector && settings
+            ? {
+                capabilities: {
+                  archivePreview: deps.archiveInspector.getCapabilities({
+                    maxExtractBytes: settings.archive_max_extract_bytes,
+                    rarEnabled: settings.archive_rar_enabled,
+                    maxRarBytes: settings.archive_rar_max_bytes,
+                  }),
+                },
+              }
+            : {}),
+        },
+        200,
+      );
     })
     .get("/system/storage", requireAuth, async (c) => {
       const user = c.get("user");

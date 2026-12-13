@@ -1,5 +1,6 @@
 import { zValidator } from "@hono/zod-validator";
 import {
+  ArchiveExtractQuerySchema,
   ContentDownloadQuerySchema,
   CreateShareFolderSchema,
   CreateShareSchema,
@@ -29,7 +30,11 @@ import {
   shareUnlockCookieName,
 } from "../services/share.service";
 import type { HonoAppBindings } from "../types/context";
-import { createZipArchiveResponse, sendStreamOutcome } from "./stream-response";
+import {
+  createArchiveExtractResponse,
+  createZipArchiveResponse,
+  sendStreamOutcome,
+} from "./stream-response";
 
 export interface SharesRouteDeps {
   readonly env: AppEnv;
@@ -66,6 +71,24 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
     env,
     keyPrefix: "share-archive",
     maxRequests: 15,
+    windowMs: 5 * 60 * 1000,
+    extraKey: (c) => c.req.param("token") ?? "",
+  });
+
+  const shareArchivePreviewRateLimit = createRateLimitMiddleware({
+    limiter: rateLimiter,
+    env,
+    keyPrefix: "share-archive-preview",
+    maxRequests: 40,
+    windowMs: 5 * 60 * 1000,
+    extraKey: (c) => c.req.param("token") ?? "",
+  });
+
+  const shareArchiveExtractRateLimit = createRateLimitMiddleware({
+    limiter: rateLimiter,
+    env,
+    keyPrefix: "share-archive-extract",
+    maxRequests: 30,
     windowMs: 5 * 60 * 1000,
     extraKey: (c) => c.req.param("token") ?? "",
   });
@@ -253,6 +276,46 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         );
 
         return sendStreamOutcome(c, outcome);
+      },
+    )
+    // GET /api/s/:token/nodes/:nodeId/archive-preview - inspect archive manifest within ShareScope
+    .get(
+      "/:token/nodes/:nodeId/archive-preview",
+      shareArchivePreviewRateLimit,
+      zValidator("param", TokenNodeParamSchema, zodHook),
+      async (c) => {
+        const { token, nodeId } = c.req.valid("param");
+        const ctx = await shareService.resolveShareAccess({
+          token,
+          requiredPermission: "VIEWER",
+          getUnlockCookie: (shareId) => getCookie(c, shareUnlockCookieName(shareId)),
+        });
+        const result = await shareService.inspectShareArchive(ctx, nodeId, c.req.raw.signal);
+        return c.json(result, 200);
+      },
+    )
+    // GET /api/s/:token/nodes/:nodeId/archive-extract - stream a single entry within ShareScope
+    .get(
+      "/:token/nodes/:nodeId/archive-extract",
+      shareArchiveExtractRateLimit,
+      zValidator("param", TokenNodeParamSchema, zodHook),
+      zValidator("query", ArchiveExtractQuerySchema, zodHook),
+      async (c) => {
+        const { token, nodeId } = c.req.valid("param");
+        const { entryPath } = c.req.valid("query");
+        const ctx = await shareService.resolveShareAccess({
+          token,
+          requiredPermission: "VIEWER",
+          getUnlockCookie: (shareId) => getCookie(c, shareUnlockCookieName(shareId)),
+          checkDownloadLimit: true,
+        });
+        const extracted = await shareService.extractShareArchiveEntry(
+          ctx,
+          nodeId,
+          entryPath,
+          c.req.raw.signal,
+        );
+        return createArchiveExtractResponse(extracted.stream, extracted.fileName);
       },
     )
     // POST /api/s/:token/archive - rate-limited streaming ZIP archive of shared folder or selected descendants

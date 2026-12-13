@@ -9,7 +9,12 @@ import { compress } from "hono/compress";
 export function shouldBypassCompression(path: string, hasRangeHeader: boolean): boolean {
   if (hasRangeHeader) return true;
   if (!path.startsWith("/api/")) return false;
-  return path.endsWith("/content") || path.endsWith("/thumbnail") || path.endsWith("/archive");
+  return (
+    path.endsWith("/content") ||
+    path.endsWith("/thumbnail") ||
+    path.endsWith("/archive") ||
+    path.endsWith("/archive-extract")
+  );
 }
 
 /**

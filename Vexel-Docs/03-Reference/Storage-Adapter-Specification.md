@@ -87,6 +87,14 @@ export interface StorageAdapter {
     knownSize?: number;
   }): Promise<StorageStreamResult>;
 
+  /** Reads a bounded inclusive byte range into memory (used for zero-download archive inspection). */
+  readRange(params: {
+    key: string;
+    range: ByteRange;
+    knownSize?: number;
+    signal?: AbortSignal;
+  }): Promise<Uint8Array>;
+
   stat(key: string): Promise<StorageStat | null>;
   delete(key: string): Promise<void>;
   deleteMany(keys: readonly string[]): Promise<void>;

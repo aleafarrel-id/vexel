@@ -193,6 +193,55 @@ export class LocalDiskAdapter implements StorageAdapter {
     };
   }
 
+  public async readRange(params: {
+    key: string;
+    range: { readonly start: number; readonly end: number };
+    knownSize?: number | undefined;
+    signal?: AbortSignal | undefined;
+  }): Promise<Uint8Array> {
+    if (params.signal?.aborted) {
+      throw new DOMException("Storage range read aborted.", "AbortError");
+    }
+
+    const finalPath = this.resolveShardedPath(params.key);
+    let size: number;
+    if (
+      params.knownSize !== undefined &&
+      Number.isFinite(params.knownSize) &&
+      params.knownSize >= 0
+    ) {
+      size = params.knownSize;
+    } else {
+      const stats = await this.stat(params.key);
+      if (!stats) {
+        throw new AppError("NODE_NOT_FOUND", 404, "Stored file content was not found.");
+      }
+      size = stats.size;
+    }
+
+    const { start, end } = params.range;
+    if (
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      end < start ||
+      end >= size
+    ) {
+      throw new AppError("RANGE_NOT_SATISFIABLE", 416, "Requested byte range is out of bounds.");
+    }
+
+    const bunFile = Bun.file(finalPath);
+    if (!(await bunFile.exists())) {
+      throw new AppError("NODE_NOT_FOUND", 404, "Stored file content was not found.");
+    }
+
+    const bytes = await bunFile.slice(start, end + 1).bytes();
+    if (params.signal?.aborted) {
+      throw new DOMException("Storage range read aborted.", "AbortError");
+    }
+    return bytes;
+  }
+
   public async stat(key: string): Promise<StorageStat | null> {
     const finalPath = this.resolveShardedPath(key);
     try {

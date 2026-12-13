@@ -24,6 +24,7 @@ export interface HousekeepingJobDeps {
   readonly backupDatabase?:
     | ((options?: DatabaseBackupOptions) => Promise<string | null>)
     | undefined;
+  readonly sweepArchiveTempFiles?: (() => Promise<number>) | undefined;
 }
 
 export interface HousekeepingStartOptions {
@@ -66,6 +67,7 @@ export class HousekeepingJob {
   private readonly backupDatabase:
     | ((options?: DatabaseBackupOptions) => Promise<string | null>)
     | undefined;
+  private readonly sweepArchiveTempFiles: (() => Promise<number>) | undefined;
 
   private timer: ReturnType<typeof setInterval> | null = null;
   private initialTimer: ReturnType<typeof setTimeout> | null = null;
@@ -86,6 +88,7 @@ export class HousekeepingJob {
     this.thumbnailService = deps.thumbnailService;
     this.intervalMs = deps.intervalMs ?? DEFAULT_INTERVAL_MS;
     this.backupDatabase = deps.backupDatabase;
+    this.sweepArchiveTempFiles = deps.sweepArchiveTempFiles;
   }
 
   public start(options?: HousekeepingStartOptions): void {
@@ -300,6 +303,12 @@ export class HousekeepingJob {
         } catch (err: unknown) {
           this.logger.warn({ err }, "Rolling SQLite backup failed during housekeeping");
         }
+      }
+
+      if (this.sweepArchiveTempFiles) {
+        await this.sweepArchiveTempFiles().catch((err: unknown) => {
+          this.logger.warn({ err }, "Failed to sweep orphaned archive temp files");
+        });
       }
 
       const summary: HousekeepingRunSummary = {

@@ -139,6 +139,9 @@ export interface SystemSettingsMap {
   readonly default_quota_bytes: number;
   readonly max_file_size_bytes: number;
   readonly storage_plan_bytes: number;
+  readonly archive_max_extract_bytes: number;
+  readonly archive_rar_enabled: boolean;
+  readonly archive_rar_max_bytes: number;
 }
 
 export type SystemSettingKey = keyof SystemSettingsMap;

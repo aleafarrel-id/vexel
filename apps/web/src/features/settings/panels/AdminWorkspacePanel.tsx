@@ -4,15 +4,18 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Selector } from "@astryxdesign/core/Selector";
 import { Skeleton } from "@astryxdesign/core/Skeleton";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Switch } from "@astryxdesign/core/Switch";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Token } from "@astryxdesign/core/Token";
 import { type RegistrationMode, formatBytes } from "@vexel/shared/core";
 import { useEffect, useMemo, useState } from "react";
-import { CloudIcon, PeopleIcon, SettingsIcon, StorageIcon } from "../../../lib/icons";
+import { CloudIcon, DownloadIcon, PeopleIcon, SettingsIcon, StorageIcon } from "../../../lib/icons";
 import { useAdminSettings, useUpdateAdminSettings } from "../../../lib/queries/admin.queries";
 import { useAppToast } from "../../../lib/toast";
 import { SETTINGS_CONTROL_WIDTH, SettingsCard, SettingsRow } from "../SettingsPrimitives";
 import {
+  ARCHIVE_EXTRACT_LIMIT_PRESET_OPTIONS,
+  ARCHIVE_RAR_MAX_PRESET_OPTIONS,
   LOCAL_STORAGE_LIMIT_PRESET_OPTIONS,
   MAX_FILE_SIZE_PRESET_OPTIONS,
   QUOTA_PRESET_OPTIONS,
@@ -30,6 +33,9 @@ export function AdminWorkspacePanel() {
   const [defaultQuotaBytes, setDefaultQuotaBytes] = useState<number>(10 * 1024 * 1024 * 1024);
   const [maxFileSizeBytes, setMaxFileSizeBytes] = useState<number>(1024 * 1024 * 1024);
   const [storagePlanBytes, setStoragePlanBytes] = useState<number>(-1);
+  const [archiveMaxExtractBytes, setArchiveMaxExtractBytes] = useState<number>(256 * 1024 * 1024);
+  const [archiveRarEnabled, setArchiveRarEnabled] = useState<boolean>(true);
+  const [archiveRarMaxBytes, setArchiveRarMaxBytes] = useState<number>(100 * 1024 * 1024);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const serverSettings = settingsQuery.data;
@@ -41,6 +47,9 @@ export function AdminWorkspacePanel() {
     setDefaultQuotaBytes(serverSettings.defaultQuotaBytes);
     setMaxFileSizeBytes(serverSettings.maxFileSizeBytes);
     setStoragePlanBytes(serverSettings.storagePlanBytes);
+    setArchiveMaxExtractBytes(serverSettings.archiveMaxExtractBytes);
+    setArchiveRarEnabled(serverSettings.archiveRarEnabled);
+    setArchiveRarMaxBytes(serverSettings.archiveRarMaxBytes);
   }, [serverSettings]);
 
   const quotaOptions = useMemo(
@@ -57,6 +66,24 @@ export function AdminWorkspacePanel() {
         formatBytes(bytes),
       ),
     [maxFileSizeBytes],
+  );
+
+  const archiveExtractOptions = useMemo(
+    () =>
+      buildByteSelectorOptions(
+        ARCHIVE_EXTRACT_LIMIT_PRESET_OPTIONS,
+        archiveMaxExtractBytes,
+        (bytes) => formatBytes(bytes),
+      ),
+    [archiveMaxExtractBytes],
+  );
+
+  const archiveRarMaxOptions = useMemo(
+    () =>
+      buildByteSelectorOptions(ARCHIVE_RAR_MAX_PRESET_OPTIONS, archiveRarMaxBytes, (bytes) =>
+        formatBytes(bytes),
+      ),
+    [archiveRarMaxBytes],
   );
 
   const isS3Driver = serverSettings?.storageDriver === "s3";
@@ -111,7 +138,10 @@ export function AdminWorkspacePanel() {
     registrationMode !== serverSettings.registrationMode ||
     defaultQuotaBytes !== serverSettings.defaultQuotaBytes ||
     maxFileSizeBytes !== serverSettings.maxFileSizeBytes ||
-    storagePlanBytes !== serverSettings.storagePlanBytes;
+    storagePlanBytes !== serverSettings.storagePlanBytes ||
+    archiveMaxExtractBytes !== serverSettings.archiveMaxExtractBytes ||
+    archiveRarEnabled !== serverSettings.archiveRarEnabled ||
+    archiveRarMaxBytes !== serverSettings.archiveRarMaxBytes;
 
   const handleReset = () => {
     setInstanceName(serverSettings.instanceName);
@@ -119,6 +149,9 @@ export function AdminWorkspacePanel() {
     setDefaultQuotaBytes(serverSettings.defaultQuotaBytes);
     setMaxFileSizeBytes(serverSettings.maxFileSizeBytes);
     setStoragePlanBytes(serverSettings.storagePlanBytes);
+    setArchiveMaxExtractBytes(serverSettings.archiveMaxExtractBytes);
+    setArchiveRarEnabled(serverSettings.archiveRarEnabled);
+    setArchiveRarMaxBytes(serverSettings.archiveRarMaxBytes);
     setErrorMessage(null);
   };
 
@@ -136,6 +169,11 @@ export function AdminWorkspacePanel() {
         ...(defaultQuotaBytes !== serverSettings.defaultQuotaBytes ? { defaultQuotaBytes } : {}),
         ...(maxFileSizeBytes !== serverSettings.maxFileSizeBytes ? { maxFileSizeBytes } : {}),
         ...(storagePlanBytes !== serverSettings.storagePlanBytes ? { storagePlanBytes } : {}),
+        ...(archiveMaxExtractBytes !== serverSettings.archiveMaxExtractBytes
+          ? { archiveMaxExtractBytes }
+          : {}),
+        ...(archiveRarEnabled !== serverSettings.archiveRarEnabled ? { archiveRarEnabled } : {}),
+        ...(archiveRarMaxBytes !== serverSettings.archiveRarMaxBytes ? { archiveRarMaxBytes } : {}),
       },
       {
         onSuccess: () => {
@@ -259,6 +297,75 @@ export function AdminWorkspacePanel() {
               options={maxUploadOptions}
               onChange={(val) => {
                 if (val !== null) setMaxFileSizeBytes(Number(val));
+              }}
+            />
+          }
+        />
+      </SettingsCard>
+
+      <SettingsCard title="Archive preview">
+        <SettingsRow
+          title="RAR archive preview"
+          titleAccessory={
+            <Token
+              label={serverSettings.archiveRarBinaryAvailable ? "Ready" : "Unavailable"}
+              size="sm"
+              color={serverSettings.archiveRarBinaryAvailable ? "green" : "gray"}
+            />
+          }
+          description={
+            serverSettings.archiveRarBinaryAvailable
+              ? "Allow browsing and extracting individual files from RAR archives in Drive and shared links."
+              : "Requires 7-Zip (7zz) on the server. Included automatically in the official Vexel Docker image."
+          }
+          icon={SettingsIcon}
+          control={
+            <Switch
+              label="Enable RAR archive preview"
+              isLabelHidden
+              size="sm"
+              value={archiveRarEnabled}
+              isDisabled={isSaving}
+              onChange={setArchiveRarEnabled}
+            />
+          }
+        />
+
+        <SettingsRow
+          title="Maximum RAR preview size"
+          description="Largest RAR archive that can be opened for in-browser preview."
+          icon={StorageIcon}
+          control={
+            <Selector
+              label="Maximum RAR preview size"
+              isLabelHidden
+              size="sm"
+              width={SETTINGS_CONTROL_WIDTH}
+              value={String(archiveRarMaxBytes)}
+              isDisabled={isSaving || !archiveRarEnabled}
+              options={archiveRarMaxOptions}
+              onChange={(val) => {
+                if (val !== null) setArchiveRarMaxBytes(Number(val));
+              }}
+            />
+          }
+        />
+
+        <SettingsRow
+          title="Maximum archive file extract size"
+          description="Largest individual file that can be downloaded directly from an archive preview."
+          icon={DownloadIcon}
+          control={
+            <Selector
+              label="Maximum archive file extract size"
+              isLabelHidden
+              size="sm"
+              width={SETTINGS_CONTROL_WIDTH}
+              value={String(archiveMaxExtractBytes)}
+              isDisabled={isSaving}
+              options={archiveExtractOptions}
+              onChange={(val) => {
+                if (val !== null) setArchiveMaxExtractBytes(Number(val));
               }}
             />
           }

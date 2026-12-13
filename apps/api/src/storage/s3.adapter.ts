@@ -389,6 +389,94 @@ export class S3CompatibleAdapter implements StorageAdapter {
     }
   }
 
+  public async readRange(params: {
+    key: string;
+    range: ByteRange;
+    knownSize?: number | undefined;
+    signal?: AbortSignal | undefined;
+  }): Promise<Uint8Array> {
+    if (params.signal?.aborted) {
+      throw new DOMException("Storage range read aborted.", "AbortError");
+    }
+
+    const objectKey = this.resolveObjectKey(params.key);
+    let size: number;
+    if (
+      params.knownSize !== undefined &&
+      Number.isFinite(params.knownSize) &&
+      params.knownSize >= 0
+    ) {
+      size = params.knownSize;
+    } else {
+      const stats = await this.stat(params.key);
+      if (!stats) {
+        throw new AppError("NODE_NOT_FOUND", 404, "Stored file content was not found.");
+      }
+      size = stats.size;
+    }
+
+    const { start, end } = params.range;
+    if (
+      !Number.isInteger(start) ||
+      !Number.isInteger(end) ||
+      start < 0 ||
+      end < start ||
+      end >= size
+    ) {
+      throw new AppError("RANGE_NOT_SATISFIABLE", 416, "Requested byte range is out of bounds.", {
+        totalSize: size,
+      });
+    }
+
+    const expectedLength = end - start + 1;
+    try {
+      const response = await this.client.send(
+        new GetObjectCommand({
+          Bucket: this.bucket,
+          Key: objectKey,
+          Range: `bytes=${start}-${end}`,
+        }),
+        params.signal ? { abortSignal: params.signal } : undefined,
+      );
+
+      const stream = toWebReadableStream(response.Body);
+      const reader = stream.getReader();
+      const out = new Uint8Array(expectedLength);
+      let offset = 0;
+
+      try {
+        while (true) {
+          if (params.signal?.aborted) {
+            await reader.cancel().catch(() => undefined);
+            throw new DOMException("Storage range read aborted.", "AbortError");
+          }
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          if (offset + value.byteLength > expectedLength) {
+            await reader.cancel().catch(() => undefined);
+            throw new AppError(
+              "INTERNAL_ERROR",
+              502,
+              "Object storage returned more bytes than requested in range.",
+            );
+          }
+          out.set(value, offset);
+          offset += value.byteLength;
+        }
+      } finally {
+        reader.releaseLock();
+      }
+
+      return offset === expectedLength ? out : out.subarray(0, offset);
+    } catch (err) {
+      if (isS3NotFoundError(err)) {
+        throw new AppError("NODE_NOT_FOUND", 404, "Stored file content was not found.");
+      }
+      throw err;
+    }
+  }
+
   public async stat(key: string): Promise<StorageStat | null> {
     const objectKey = this.resolveObjectKey(key);
     try {

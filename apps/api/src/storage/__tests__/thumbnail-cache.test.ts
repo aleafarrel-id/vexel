@@ -58,6 +58,9 @@ describe("ThumbnailCache & smart R2 caching", () => {
           }),
         };
       },
+      async readRange({ range }) {
+        return sampleWebp.slice(range.start, range.end + 1);
+      },
       async stat() {
         statCalls += 1;
         return { size: sampleWebp.byteLength, etag: '"abc"' };

@@ -90,6 +90,10 @@ export const AdminSettingsDtoSchema = z.object({
   defaultQuotaBytes: z.number(),
   maxFileSizeBytes: z.number(),
   storagePlanBytes: z.number(),
+  archiveMaxExtractBytes: z.number(),
+  archiveRarEnabled: z.boolean(),
+  archiveRarMaxBytes: z.number(),
+  archiveRarBinaryAvailable: z.boolean(),
   storageDriver: z.enum(["local", "s3"]),
 });
 export type AdminSettingsDto = z.infer<typeof AdminSettingsDtoSchema>;
@@ -104,6 +108,22 @@ export const UpdateAdminSettingsSchema = z
     maxFileSizeBytes: z.number().int().min(1024).optional(),
     /** Optional cloud bucket plan capacity in bytes (S3 / R2); -1 = unset/unlimited. */
     storagePlanBytes: z.number().int().min(-1).optional(),
+    /** Maximum decompressed bytes allowed when extracting a single file from an archive (1 MiB - 4 GiB). */
+    archiveMaxExtractBytes: z
+      .number()
+      .int()
+      .min(1024 * 1024)
+      .max(4 * 1024 * 1024 * 1024)
+      .optional(),
+    /** Whether RAR4/RAR5 archive preview is enabled across the workspace (default: true). */
+    archiveRarEnabled: z.boolean().optional(),
+    /** Maximum RAR archive size allowed for server-side preview (1 MiB - 200 MiB, safely under 256m tmpfs). */
+    archiveRarMaxBytes: z
+      .number()
+      .int()
+      .min(1024 * 1024)
+      .max(200 * 1024 * 1024)
+      .optional(),
   })
   .refine((v) => Object.keys(v).length > 0, {
     message: "At least one setting must be updated.",

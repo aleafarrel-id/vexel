@@ -21,6 +21,7 @@ import { FileTypeIcon } from "../../components/FileTypeIcon";
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, DownloadIcon } from "../../lib/icons";
 import { useNodeMediaSource } from "../../lib/media-source";
 import { useDesktopTooltip } from "../../lib/use-desktop-tooltip";
+import { useDialogAutoFocus } from "../../lib/use-dialog-auto-focus";
 import { formatNodeDate } from "../drive/layout/drive-destinations";
 import "../../styles/features/file-preview.css";
 import { PreviewLoadingBar } from "./PreviewLoadingBar";
@@ -50,6 +51,9 @@ const LazyVideoPreview = lazy(() =>
 const LazyAudioPreview = lazy(() =>
   import("./media/AudioPreview").then((mod) => ({ default: mod.AudioPreview })),
 );
+const LazyArchivePreview = lazy(() =>
+  import("./archive/ArchivePreview").then((mod) => ({ default: mod.ArchivePreview })),
+);
 
 export interface FilePreviewModalProps {
   readonly node: NodeDto | null;
@@ -72,7 +76,7 @@ export function FilePreviewModal({
   const dt = useDesktopTooltip();
   const isCompactHeader = useMediaQuery("(max-width: 639px)");
   const [latchedNode, setLatchedNode] = useState<NodeDto | null>(null);
-  const shellRef = useRef<HTMLDivElement | null>(null);
+  const shellRef = useDialogAutoFocus<HTMLDivElement>(node !== null);
   const previewBodyRef = useRef<HTMLDivElement | null>(null);
   const prevSwipeRef = useRef<HTMLDivElement | null>(null);
   const nextSwipeRef = useRef<HTMLDivElement | null>(null);
@@ -101,7 +105,7 @@ export function FilePreviewModal({
       setLatchedNode(null);
     }, 220);
     return () => window.clearTimeout(timer);
-  }, [node]);
+  }, [node, shellRef]);
 
   const activeNode = node ?? latchedNode;
 
@@ -288,7 +292,14 @@ export function FilePreviewModal({
       aria-label={activeNode ? `Preview ${activeNode.name}` : "File preview"}
     >
       {activeNode && (
-        <VStack ref={shellRef} data-vexel-preview-shell="" height="100%" width="100%" gap={0}>
+        <VStack
+          ref={shellRef}
+          tabIndex={-1}
+          data-vexel-preview-shell=""
+          height="100%"
+          width="100%"
+          gap={0}
+        >
           <output data-vexel-sr-only="" aria-live="polite" aria-atomic="true">
             {siblingFiles.length > 1
               ? `Previewing ${activeNode.name}, file ${currentIndex + 1} of ${siblingFiles.length}`
@@ -512,6 +523,15 @@ export function FilePreviewModal({
             {previewKind === "text" && (
               <Suspense fallback={<PreviewLoadingBar label="Loading file…" placement="center" />}>
                 <LazyTextPreview key={activeNode.id} node={activeNode} />
+              </Suspense>
+            )}
+            {previewKind === "archive" && (
+              <Suspense
+                fallback={
+                  <PreviewLoadingBar label="Reading archive contents…" placement="center" />
+                }
+              >
+                <LazyArchivePreview key={activeNode.id} node={activeNode} />
               </Suspense>
             )}
             {previewKind === "unsupported" && (

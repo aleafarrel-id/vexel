@@ -158,6 +158,9 @@ export const SETTINGS_PANELS: readonly SettingsPanelMeta[] = [
       "default quota",
       "upload limit",
       "max file size",
+      "archive",
+      "zip",
+      "extract",
       "storage plan",
       "capacity",
       "r2",
@@ -289,6 +292,24 @@ export const MAX_FILE_SIZE_PRESET_OPTIONS: readonly BytePresetOption[] = [
   { value: String(2 * GIB), label: "2 GiB", bytes: 2 * GIB },
   { value: String(5 * GIB), label: "5 GiB", bytes: 5 * GIB },
   { value: String(10 * GIB), label: "10 GiB", bytes: 10 * GIB },
+];
+
+export const ARCHIVE_EXTRACT_LIMIT_PRESET_OPTIONS: readonly BytePresetOption[] = [
+  { value: String(64 * MIB), label: "64 MiB", bytes: 64 * MIB },
+  { value: String(128 * MIB), label: "128 MiB", bytes: 128 * MIB },
+  { value: String(256 * MIB), label: "256 MiB", bytes: 256 * MIB },
+  { value: String(512 * MIB), label: "512 MiB", bytes: 512 * MIB },
+  { value: String(1 * GIB), label: "1 GiB", bytes: 1 * GIB },
+  { value: String(2 * GIB), label: "2 GiB", bytes: 2 * GIB },
+  { value: String(4 * GIB), label: "4 GiB", bytes: 4 * GIB },
+];
+
+export const ARCHIVE_RAR_MAX_PRESET_OPTIONS: readonly BytePresetOption[] = [
+  { value: String(25 * MIB), label: "25 MiB", bytes: 25 * MIB },
+  { value: String(50 * MIB), label: "50 MiB", bytes: 50 * MIB },
+  { value: String(100 * MIB), label: "100 MiB", bytes: 100 * MIB },
+  { value: String(150 * MIB), label: "150 MiB", bytes: 150 * MIB },
+  { value: String(200 * MIB), label: "200 MiB", bytes: 200 * MIB },
 ];
 
 export function buildByteSelectorOptions(

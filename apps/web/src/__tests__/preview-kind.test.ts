@@ -42,10 +42,15 @@ describe("resolvePreviewKind", () => {
     ).toBe("pptx");
   });
 
+  it("classifies ZIP and RAR archives as archive preview while keeping Office OpenXML documents distinct", () => {
+    expect(resolvePreviewKind("archive.zip", "application/zip")).toBe("archive");
+    expect(resolvePreviewKind("backup.ZIP", "application/octet-stream")).toBe("archive");
+    expect(resolvePreviewKind("release.rar", "application/vnd.rar")).toBe("archive");
+  });
+
   it("never classifies SVG or HTML as live image/document and falls back on binaries", () => {
     expect(resolvePreviewKind("vector.svg", "image/svg+xml")).toBe("text");
     expect(resolvePreviewKind("page.html", "text/html")).toBe("text");
-    expect(resolvePreviewKind("archive.zip", "application/zip")).toBe("unsupported");
     expect(resolvePreviewKind("legacy.doc", "application/msword")).toBe("unsupported");
     expect(resolvePreviewKind("installer.exe", "application/octet-stream")).toBe("unsupported");
   });

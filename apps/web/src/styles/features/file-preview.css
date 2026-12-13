@@ -4,6 +4,7 @@
 [data-vexel-preview-shell] {
   background-color: var(--color-background-body);
   overflow: hidden;
+  outline: none;
 }
 
 [data-vexel-preview-header] {
@@ -1079,5 +1080,150 @@
   [data-vexel-md-panel],
   [data-vexel-video-controls] {
     transition: none;
+  }
+}
+
+/* ==========================================================================
+   Archive Preview (Virtualized Folder Tree + Single-File Streaming)
+   ========================================================================== */
+[data-vexel-archive-shell] {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+[data-vexel-archive-card] {
+  max-width: 58rem;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+[data-vexel-archive-toolbar] {
+  flex-shrink: 0;
+  background-color: var(--color-background-card);
+}
+
+[data-vexel-archive-nav] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+[data-vexel-archive-breadcrumbs] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+[data-vexel-archive-breadcrumbs] nav,
+[data-vexel-archive-breadcrumbs] ol {
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+
+[data-vexel-archive-breadcrumbs] li {
+  min-width: 0;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-vexel-archive-breadcrumbs] li > button,
+[data-vexel-archive-breadcrumbs] li > span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+[data-vexel-archive-search-wrap] {
+  width: 14rem;
+  max-width: 100%;
+  flex-shrink: 0;
+}
+
+[data-vexel-archive-colhead] {
+  flex-shrink: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 60%, transparent);
+  background-color: color-mix(in srgb, var(--color-background-hover) 35%, transparent);
+}
+
+[data-vexel-archive-colhead-right] {
+  padding-inline-end: 2.5rem;
+}
+
+[data-vexel-archive-notice] {
+  color: var(--color-text-secondary);
+}
+
+[data-vexel-archive-list] {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+[data-vexel-archive-virtual-canvas] {
+  position: relative;
+}
+
+[data-vexel-archive-row] {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 3rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--color-border) 55%, transparent);
+  transition: background-color 120ms ease-out;
+}
+
+[data-vexel-archive-row="folder"] {
+  cursor: pointer;
+  background: transparent;
+  border-inline: 0;
+  border-top: 0;
+  text-align: start;
+  color: inherit;
+  font: inherit;
+}
+
+[data-vexel-archive-row="folder"]:hover,
+[data-vexel-archive-row="folder"]:focus-visible {
+  background-color: var(--color-background-hover);
+  outline: none;
+}
+
+[data-vexel-archive-row="file"]:hover {
+  background-color: color-mix(in srgb, var(--color-background-hover) 65%, transparent);
+}
+
+[data-vexel-archive-row-main] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+[data-vexel-archive-row-text] {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+@media (max-width: 639px) {
+  [data-vexel-archive-search-wrap] {
+    width: 100%;
+  }
+
+  [data-vexel-archive-breadcrumbs] li {
+    max-width: 9rem;
+  }
+
+  [data-vexel-archive-row] {
+    height: 3.5rem;
   }
 }

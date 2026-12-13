@@ -42,6 +42,23 @@ COPY apps/api/src ./apps/api/src
 RUN find /app/apps/api/src /app/packages/shared/src -type d -name '__tests__' -exec rm -rf {} + \
  && find /app/apps/api/src /app/packages/shared/src -type f -name '*.test.ts' -delete
 
+# Stage 3b: Fetch official standalone 7zz binary (RAR4 + RAR5) for target architecture (zero runtime apt bloat)
+FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS sevenzip
+ARG TARGETARCH
+ARG SEVENZIP_VERSION=2409
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+ && rm -rf /var/lib/apt/lists/* \
+ && case "${TARGETARCH}" in \
+      amd64) ARCH_SUFFIX="x64"; EXPECTED_SHA256="914c7e20ad5ef8e4d3cf08620ff8894b28fe11b7eb99809d6930870fbe48a281" ;; \
+      arm64) ARCH_SUFFIX="arm64"; EXPECTED_SHA256="" ;; \
+      *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL "https://www.7-zip.org/a/7z${SEVENZIP_VERSION}-linux-${ARCH_SUFFIX}.tar.xz" -o /tmp/7z.tar.xz \
+ && if [ -n "${EXPECTED_SHA256}" ]; then echo "${EXPECTED_SHA256}  /tmp/7z.tar.xz" | sha256sum -c -; fi \
+ && mkdir -p /tmp/7z \
+ && tar -xJf /tmp/7z.tar.xz -C /tmp/7z 7zz \
+ && chmod 0755 /tmp/7z/7zz
+
 # Stage 4: Minimal hardened single-container runtime (linux/amd64 & linux/arm64)
 FROM oven/bun:${BUN_VERSION}-slim AS runtime
 WORKDIR /app
@@ -73,6 +90,7 @@ COPY --link --from=prod-deps --chown=1001:1001 /app/packages/shared/src ./packag
 COPY --link --from=prod-deps --chown=1001:1001 /app/apps/api/package.json ./apps/api/package.json
 COPY --link --from=prod-deps --chown=1001:1001 /app/apps/api/node_modules ./apps/api/node_modules
 COPY --link --from=prod-deps --chown=1001:1001 /app/apps/api/src ./apps/api/src
+COPY --link --from=sevenzip /tmp/7z/7zz /usr/local/bin/7zz
 COPY --link --from=build-web --chown=1001:1001 /app/apps/web/dist ./public
 
 USER 1001:1001

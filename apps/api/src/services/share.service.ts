@@ -1,5 +1,6 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type {
+  ArchivePreviewResponse,
   BreadcrumbItem,
   CreateShareRequest,
   NodeDto,
@@ -19,6 +20,10 @@ import {
   computeThumbnailVersion,
   resolveThumbnailOutcome,
 } from "../storage/thumbnail-cache";
+import type {
+  ArchiveExtractStreamResult,
+  ArchiveInspectorService,
+} from "./archive-inspector.service";
 import type { StreamContentOutcome } from "./node.service";
 import { buildArchiveZipStream, parseHttpByteRange, toNodeDto } from "./node.service";
 
@@ -217,6 +222,7 @@ export class ShareService {
     private readonly storage: StorageAdapter,
     private readonly appSecret: string,
     private readonly thumbnailCache?: ThumbnailCache | undefined,
+    private readonly archiveInspector?: ArchiveInspectorService | undefined,
   ) {}
 
   // ---- Owner endpoints ------------------------------------------------
@@ -581,6 +587,77 @@ export class ShareService {
       storage: this.storage,
       selectedRoots,
       allSubtreeNodes,
+    });
+  }
+
+  async inspectShareArchive(
+    ctx: ShareAccessContext,
+    nodeId: string,
+    signal?: AbortSignal | undefined,
+  ): Promise<ArchivePreviewResponse> {
+    if (!this.archiveInspector) {
+      throw new AppError("ARCHIVE_FORMAT_DISABLED", 501, "Archive preview is not enabled.");
+    }
+    const node = await this.repos.nodes.findById(nodeId);
+    if (!node || node.deletedAt !== null) {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+    this.assertWithinScope({ targetNode: node, rootNode: ctx.rootNode, operation: "read" });
+    if (node.type !== "FILE" || !node.storageKey) {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+    const settings = await this.repos.settings.getAll();
+    return this.archiveInspector.inspectArchive({
+      nodeId: node.id,
+      fileName: node.name,
+      storageKey: node.storageKey,
+      fileSize: node.size,
+      maxExtractBytes: settings.archive_max_extract_bytes,
+      rarEnabled: settings.archive_rar_enabled,
+      maxRarBytes: settings.archive_rar_max_bytes,
+      signal,
+    });
+  }
+
+  async extractShareArchiveEntry(
+    ctx: ShareAccessContext,
+    nodeId: string,
+    entryPath: string,
+    signal?: AbortSignal | undefined,
+  ): Promise<ArchiveExtractStreamResult> {
+    if (!this.archiveInspector) {
+      throw new AppError("ARCHIVE_FORMAT_DISABLED", 501, "Archive preview is not enabled.");
+    }
+    if (!ctx.share.allowDownload) {
+      throw new AppError("FORBIDDEN", 403, "Downloading is not allowed for this share link.");
+    }
+    const node = await this.repos.nodes.findById(nodeId);
+    if (!node || node.deletedAt !== null) {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+    this.assertWithinScope({ targetNode: node, rootNode: ctx.rootNode, operation: "read" });
+    if (node.type !== "FILE" || !node.storageKey) {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+
+    const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
+    if (!allowed) {
+      throw new AppError(
+        "SHARE_DOWNLOAD_LIMIT_REACHED",
+        410,
+        "This share link has reached its download limit.",
+      );
+    }
+
+    const settings = await this.repos.settings.getAll();
+    return this.archiveInspector.extractArchiveEntry({
+      storageKey: node.storageKey,
+      fileSize: node.size,
+      entryPath,
+      maxExtractBytes: settings.archive_max_extract_bytes,
+      rarEnabled: settings.archive_rar_enabled,
+      maxRarBytes: settings.archive_rar_max_bytes,
+      signal,
     });
   }
 

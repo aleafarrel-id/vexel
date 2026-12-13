@@ -96,4 +96,39 @@ describe("LocalDiskAdapter (Sharded Blobs, Multipart & HTTP Range)", () => {
     await adapter.deleteMany([key]);
     expect(await adapter.stat(key)).toBeNull();
   });
+
+  it("reads exact inclusive byte ranges via readRange and rejects out-of-bounds or aborted reads", async () => {
+    const key = `blobs/${Bun.randomUUIDv7()}`;
+    const payload = new TextEncoder().encode("0123456789ABCDEF");
+    await adapter.putStream({
+      key,
+      stream: new Blob([payload]).stream(),
+      contentLength: payload.byteLength,
+    });
+
+    const head = await adapter.readRange({ key, range: { start: 0, end: 3 } });
+    expect(new TextDecoder().decode(head)).toBe("0123");
+
+    const mid = await adapter.readRange({
+      key,
+      range: { start: 6, end: 10 },
+      knownSize: payload.byteLength,
+    });
+    expect(new TextDecoder().decode(mid)).toBe("6789A");
+
+    const tail = await adapter.readRange({ key, range: { start: 12, end: 15 } });
+    expect(new TextDecoder().decode(tail)).toBe("CDEF");
+
+    await expect(adapter.readRange({ key, range: { start: 10, end: 20 } })).rejects.toThrow(
+      /out of bounds/i,
+    );
+
+    const ac = new AbortController();
+    ac.abort();
+    await expect(
+      adapter.readRange({ key, range: { start: 0, end: 2 }, signal: ac.signal }),
+    ).rejects.toThrow(/aborted/i);
+
+    await adapter.delete(key);
+  });
 });

@@ -20,6 +20,7 @@ import type { InviteRow, SystemSettingsMap, UserRow } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
 import type { StorageAdapter } from "../storage/adapter";
 import type { ThumbnailCache } from "../storage/thumbnail-cache";
+import type { ArchiveInspectorService } from "./archive-inspector.service";
 import { cleanupDeletedUserStorage, generateOpaqueToken } from "./auth.service";
 import type { ThumbnailService } from "./thumbnail.service";
 
@@ -77,6 +78,7 @@ export function toAdminUserDto(row: UserRow): AdminUserDto {
 export function toAdminSettingsDto(
   settings: SystemSettingsMap,
   storageDriver: "local" | "s3",
+  archiveRarBinaryAvailable = false,
 ): AdminSettingsDto {
   return {
     setupCompleted: settings.setup_completed,
@@ -85,6 +87,10 @@ export function toAdminSettingsDto(
     defaultQuotaBytes: settings.default_quota_bytes,
     maxFileSizeBytes: settings.max_file_size_bytes,
     storagePlanBytes: settings.storage_plan_bytes,
+    archiveMaxExtractBytes: settings.archive_max_extract_bytes,
+    archiveRarEnabled: settings.archive_rar_enabled,
+    archiveRarMaxBytes: settings.archive_rar_max_bytes,
+    archiveRarBinaryAvailable,
     storageDriver,
   };
 }
@@ -108,6 +114,7 @@ export interface AdminServiceDeps {
   readonly storage: StorageAdapter;
   readonly thumbnailService: ThumbnailService;
   readonly thumbnailCache?: ThumbnailCache | undefined;
+  readonly archiveInspector?: ArchiveInspectorService | undefined;
   readonly logger?: Logger | undefined;
 }
 
@@ -117,6 +124,7 @@ export class AdminService {
   private readonly storage: StorageAdapter;
   private readonly thumbnailService: ThumbnailService;
   private readonly thumbnailCache?: ThumbnailCache | undefined;
+  private readonly archiveInspector?: ArchiveInspectorService | undefined;
   private readonly logger?: Logger | undefined;
 
   constructor(deps: AdminServiceDeps) {
@@ -125,6 +133,7 @@ export class AdminService {
     this.storage = deps.storage;
     this.thumbnailService = deps.thumbnailService;
     this.thumbnailCache = deps.thumbnailCache;
+    this.archiveInspector = deps.archiveInspector;
     this.logger = deps.logger;
   }
 
@@ -299,7 +308,11 @@ export class AdminService {
 
   public async getSettings(): Promise<AdminSettingsDto> {
     const settings = await this.db.repos.settings.getAll();
-    return toAdminSettingsDto(settings, this.storage.driverName);
+    return toAdminSettingsDto(
+      settings,
+      this.storage.driverName,
+      this.archiveInspector?.hasRarBinary() ?? false,
+    );
   }
 
   public async updateSettings(input: UpdateAdminSettingsRequest): Promise<AdminSettingsDto> {
@@ -319,10 +332,25 @@ export class AdminService {
     if (input.storagePlanBytes !== undefined) {
       updates.push(this.db.repos.settings.set("storage_plan_bytes", input.storagePlanBytes));
     }
+    if (input.archiveMaxExtractBytes !== undefined) {
+      updates.push(
+        this.db.repos.settings.set("archive_max_extract_bytes", input.archiveMaxExtractBytes),
+      );
+    }
+    if (input.archiveRarEnabled !== undefined) {
+      updates.push(this.db.repos.settings.set("archive_rar_enabled", input.archiveRarEnabled));
+    }
+    if (input.archiveRarMaxBytes !== undefined) {
+      updates.push(this.db.repos.settings.set("archive_rar_max_bytes", input.archiveRarMaxBytes));
+    }
     await Promise.all(updates);
 
     const refreshed = await this.db.repos.settings.getAll();
-    return toAdminSettingsDto(refreshed, this.storage.driverName);
+    return toAdminSettingsDto(
+      refreshed,
+      this.storage.driverName,
+      this.archiveInspector?.hasRarBinary() ?? false,
+    );
   }
 
   public async listInvites(): Promise<AdminInviteDto[]> {

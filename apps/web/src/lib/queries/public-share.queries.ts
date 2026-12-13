@@ -42,6 +42,18 @@ export function getPublicShareThumbnailUrl(
   return version !== undefined ? `${base}?v=${encodeURIComponent(String(version))}` : base;
 }
 
+export function getPublicShareArchivePreviewUrl(token: string, nodeId: string): string {
+  return `/api/s/${encodeURIComponent(token)}/nodes/${encodeURIComponent(nodeId)}/archive-preview`;
+}
+
+export function getPublicShareArchiveExtractUrl(
+  token: string,
+  nodeId: string,
+  entryPath: string,
+): string {
+  return `/api/s/${encodeURIComponent(token)}/nodes/${encodeURIComponent(nodeId)}/archive-extract?entryPath=${encodeURIComponent(entryPath)}`;
+}
+
 export async function downloadPublicShareArchive(
   token: string,
   nodeIds?: readonly string[],

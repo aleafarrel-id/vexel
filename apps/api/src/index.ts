@@ -15,12 +15,13 @@ const logger = pino({
 
 const db = await initializeDatabase(env);
 const storage = createStorageAdapter(env);
-const { app, instanceId, markDraining, thumbnailService, housekeepingJob } = createApp({
-  env,
-  db,
-  storage,
-  logger,
-});
+const { app, instanceId, markDraining, thumbnailService, archiveInspector, housekeepingJob } =
+  createApp({
+    env,
+    db,
+    storage,
+    logger,
+  });
 
 // Single-container production static serving (supports STATIC_DIR, ./public, or ./apps/web/dist)
 const candidateStaticDirs = [
@@ -89,6 +90,18 @@ if (env.DB_DRIVER === "postgres" && (env.STORAGE_DRIVER === "local" || !env.S3_D
   );
 }
 
+// Startup orphan sweep for any container-local RAR staging files left after SIGKILL/OOMKill
+void archiveInspector.sweepOrphanTempFiles().catch((err: unknown) => {
+  logger.warn({ err }, "Failed to sweep orphaned archive temp files on startup");
+});
+
+if (!archiveInspector.hasRarBinary()) {
+  logger.info(
+    { rarBin: env.ARCHIVE_RAR_BIN ?? "7zz/7z" },
+    "Neither 7zz nor 7z binary found on host; ZIP preview is active, RAR preview will stay unavailable until 7zz is installed.",
+  );
+}
+
 if (env.ENABLE_WORKERS) {
   housekeepingJob.start({ initialDelayMs: 10_000 });
   void thumbnailService.recoverPendingJobs().catch((err: unknown) => {
@@ -137,8 +150,9 @@ async function shutdown(signal: string): Promise<void> {
     "Draining traffic and shutting down Vexel server gracefully",
   );
 
-  // 1. Mark draining immediately so GET /api/health/ready returns 503
+  // 1. Mark draining immediately so GET /api/health/ready returns 503 and abort active archive streams
   markDraining();
+  archiveInspector.abortAll();
 
   // 2. Stop housekeeping scheduler and drain in-flight housekeeping & thumbnail jobs
   const remainingWorkerTimeout = Math.max(

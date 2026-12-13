@@ -7,6 +7,7 @@ export type FilePreviewKind =
   | "video"
   | "audio"
   | "text"
+  | "archive"
   | "unsupported";
 
 const DOCX_MIMES = new Set([
@@ -38,6 +39,14 @@ const AUDIO_MIMES = new Set([
   "audio/aac",
   "audio/flac",
   "audio/webm",
+]);
+
+const ARCHIVE_EXTS = new Set(["zip", "rar"]);
+const ARCHIVE_MIMES = new Set([
+  "application/zip",
+  "application/x-zip-compressed",
+  "application/vnd.rar",
+  "application/x-rar-compressed",
 ]);
 
 /**
@@ -267,6 +276,10 @@ export function resolvePreviewKind(fileName: string, mimeType?: string | null): 
 
   if (AUDIO_MIMES.has(mime) || (ext !== null && AUDIO_EXTS.has(ext))) {
     return "audio";
+  }
+
+  if (ARCHIVE_MIMES.has(mime) || (ext !== null && ARCHIVE_EXTS.has(ext))) {
+    return "archive";
   }
 
   if (

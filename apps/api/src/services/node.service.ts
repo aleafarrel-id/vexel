@@ -1,4 +1,5 @@
 import {
+  type ArchivePreviewResponse,
   type BreadcrumbItem,
   type CopyNodesRequest,
   type CreateFolderRequest,
@@ -26,6 +27,10 @@ import {
   matchesIfNoneMatch,
   resolveThumbnailOutcome,
 } from "../storage/thumbnail-cache";
+import type {
+  ArchiveExtractStreamResult,
+  ArchiveInspectorService,
+} from "./archive-inspector.service";
 import {
   type ArchiveZipStreamResult,
   MAX_ARCHIVE_FILES,
@@ -77,6 +82,7 @@ export class NodeService {
     storage: StorageAdapter,
     thumbnailService?: ThumbnailService | undefined,
     private readonly thumbnailCache?: ThumbnailCache | undefined,
+    private readonly archiveInspector?: ArchiveInspectorService | undefined,
   ) {
     this.repos = repos;
     this.storage = storage;
@@ -749,6 +755,56 @@ export class NodeService {
       storage: this.storage,
       selectedRoots,
       allSubtreeNodes,
+    });
+  }
+
+  public async inspectArchiveForOwner(params: {
+    readonly ownerId: string;
+    readonly nodeId: string;
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<ArchivePreviewResponse> {
+    if (!this.archiveInspector) {
+      throw new AppError("ARCHIVE_FORMAT_DISABLED", 501, "Archive preview is not enabled.");
+    }
+    const node = await this.repos.nodes.findByIdForOwner(params.ownerId, params.nodeId);
+    if (!node || node.deletedAt !== null || node.type !== "FILE" || !node.storageKey) {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+    const settings = await this.repos.settings.getAll();
+    return this.archiveInspector.inspectArchive({
+      nodeId: node.id,
+      fileName: node.name,
+      storageKey: node.storageKey,
+      fileSize: node.size,
+      maxExtractBytes: settings.archive_max_extract_bytes,
+      rarEnabled: settings.archive_rar_enabled,
+      maxRarBytes: settings.archive_rar_max_bytes,
+      signal: params.signal,
+    });
+  }
+
+  public async extractArchiveEntryForOwner(params: {
+    readonly ownerId: string;
+    readonly nodeId: string;
+    readonly entryPath: string;
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<ArchiveExtractStreamResult> {
+    if (!this.archiveInspector) {
+      throw new AppError("ARCHIVE_FORMAT_DISABLED", 501, "Archive preview is not enabled.");
+    }
+    const node = await this.repos.nodes.findByIdForOwner(params.ownerId, params.nodeId);
+    if (!node || node.deletedAt !== null || node.type !== "FILE" || !node.storageKey) {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+    const settings = await this.repos.settings.getAll();
+    return this.archiveInspector.extractArchiveEntry({
+      storageKey: node.storageKey,
+      fileSize: node.size,
+      entryPath: params.entryPath,
+      maxExtractBytes: settings.archive_max_extract_bytes,
+      rarEnabled: settings.archive_rar_enabled,
+      maxRarBytes: settings.archive_rar_max_bytes,
+      signal: params.signal,
     });
   }
 }

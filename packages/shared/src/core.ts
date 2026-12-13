@@ -9,6 +9,7 @@ export * from "./sanitize";
 export type * from "./errors";
 export type * from "./ids";
 export type * from "./schemas/admin.schema";
+export type * from "./schemas/archive.schema";
 export type * from "./schemas/auth.schema";
 export type * from "./schemas/node.schema";
 export type * from "./schemas/share.schema";

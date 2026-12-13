@@ -140,6 +140,14 @@ export function getNodeDownloadUrl(nodeId: string): string {
   return `/api/nodes/${encodeURIComponent(nodeId)}/content?download=1`;
 }
 
+export function getNodeArchivePreviewUrl(nodeId: string): string {
+  return `/api/nodes/${encodeURIComponent(nodeId)}/archive-preview`;
+}
+
+export function getNodeArchiveExtractUrl(nodeId: string, entryPath: string): string {
+  return `/api/nodes/${encodeURIComponent(nodeId)}/archive-extract?entryPath=${encodeURIComponent(entryPath)}`;
+}
+
 export function getNodeThumbnailUrl(nodeId: string, version?: string | number): string {
   const base = `/api/nodes/${encodeURIComponent(nodeId)}/thumbnail`;
   return version !== undefined ? `${base}?v=${encodeURIComponent(String(version))}` : base;

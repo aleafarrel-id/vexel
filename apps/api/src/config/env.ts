@@ -49,6 +49,42 @@ export const EnvSchema = z
       .default(MIN_S3_PART_SIZE_BYTES),
     MAX_THUMBNAIL_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
     THUMBNAIL_CACHE_MAX_MB: z.coerce.number().int().min(1).max(1024).default(48),
+    ARCHIVE_MAX_CENTRAL_DIR_BYTES: z.coerce
+      .number()
+      .int()
+      .min(64 * 1024)
+      .max(64 * 1024 * 1024)
+      .default(8 * 1024 * 1024),
+    ARCHIVE_MAX_ENTRIES: z.coerce.number().int().min(100).max(50_000).default(5_000),
+    ARCHIVE_MAX_EXTRACT_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1024 * 1024)
+      .max(4 * 1024 * 1024 * 1024)
+      .default(256 * 1024 * 1024),
+    ARCHIVE_MAX_COMPRESSION_RATIO: z.coerce.number().int().min(10).max(1000).default(100),
+    ARCHIVE_ZIP_CONCURRENCY: z.coerce.number().int().min(1).max(32).default(6),
+    ARCHIVE_ZIP_MAX_QUEUE: z.coerce.number().int().min(0).max(128).default(12),
+    ARCHIVE_CACHE_MAX_MB: z.coerce.number().int().min(1).max(256).default(16),
+    ARCHIVE_RAR_ENABLED: BooleanStringSchema.default(true),
+    ARCHIVE_RAR_MAX_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1024 * 1024)
+      .max(1024 * 1024 * 1024)
+      .default(100 * 1024 * 1024),
+    ARCHIVE_RAR_CONCURRENCY: z.coerce.number().int().min(1).max(8).default(2),
+    ARCHIVE_RAR_MAX_QUEUE: z.coerce.number().int().min(0).max(32).default(4),
+    ARCHIVE_TEMP_TOTAL_MAX_BYTES: z.coerce
+      .number()
+      .int()
+      .min(16 * 1024 * 1024)
+      .max(2 * 1024 * 1024 * 1024)
+      .default(200 * 1024 * 1024),
+    ARCHIVE_TEMP_DIR: z.string().min(1).optional(),
+    ARCHIVE_RAR_BIN: z.string().min(1).optional(),
+    ARCHIVE_LIST_TIMEOUT_MS: z.coerce.number().int().min(2_000).max(60_000).default(15_000),
+    ARCHIVE_EXTRACT_TIMEOUT_MS: z.coerce.number().int().min(5_000).max(600_000).default(120_000),
     ENABLE_WORKERS: BooleanStringSchema.default(true),
     SHUTDOWN_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(15000),
     TRASH_RETENTION_DAYS: z.coerce.number().int().min(1).max(365).default(30),

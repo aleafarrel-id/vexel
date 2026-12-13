@@ -918,6 +918,7 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
       getDiskSpace: async () => null,
       putStream: (p) => s3Adapter.putStream(p),
       getStream: (p) => s3Adapter.getStream(p),
+      readRange: (p) => s3Adapter.readRange(p),
       stat: async () => ({ size: 999_999 }),
       delete: async (key) => {
         deletedKeys.push(key);

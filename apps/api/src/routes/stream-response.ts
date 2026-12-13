@@ -83,3 +83,31 @@ export function createZipArchiveResponse(
     headers,
   });
 }
+
+/**
+ * Wraps a single extracted archive entry in a strictly sandboxed attachment response.
+ * Always serves `application/octet-stream`, `nosniff`, `CSP: default-src 'none'; sandbox`,
+ * and `Content-Disposition: attachment` so active payloads (HTML/SVG/JS/XML) inside untrusted
+ * archives can never execute in the Vexel origin.
+ */
+export function createArchiveExtractResponse(
+  stream: ReadableStream<Uint8Array>,
+  fileName: string,
+): Response {
+  const disposition = resolveContentDisposition({
+    mimeType: "application/octet-stream",
+    fileName,
+    forceDownload: true,
+  });
+
+  return new Response(stream, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": disposition.contentDispositionHeader,
+      "X-Content-Type-Options": "nosniff",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+      "Cache-Control": "private, no-store",
+    },
+  });
+}
