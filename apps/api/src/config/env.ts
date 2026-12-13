@@ -26,7 +26,7 @@ export const EnvSchema = z
     /** Optional direct Session-mode PostgreSQL URL for migrations when DATABASE_URL uses Transaction Pooler (Supavisor/PgBouncer). */
     DIRECT_DATABASE_URL: z.string().optional(),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
-    DB_SSL: z.enum(["auto", "require", "disable"]).default("auto"),
+    DB_SSL: z.enum(["auto", "require", "verify-full", "disable"]).default("auto"),
 
     STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
     DATA_DIR: z.string().min(1).default("./data"),

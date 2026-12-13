@@ -500,26 +500,22 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           (p) => sql`${nodesPg.path} LIKE ${`${escapeLikePattern(p)}%`} ESCAPE '\\'`,
         );
 
-        const targetRows = await tx
-          .select({
+        const deletedRows = await tx
+          .delete(nodesPg)
+          .where(and(eq(nodesPg.ownerId, params.ownerId), or(...pathPredicates)))
+          .returning({
             id: nodesPg.id,
             type: nodesPg.type,
             size: nodesPg.size,
             storageKey: nodesPg.storageKey,
             thumbnailKey: nodesPg.thumbnailKey,
-          })
-          .from(nodesPg)
-          .where(and(eq(nodesPg.ownerId, params.ownerId), or(...pathPredicates)));
+          });
 
-        if (targetRows.length === 0) {
+        if (deletedRows.length === 0) {
           return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
         }
 
-        const summary = summarizePermanentDeletion(targetRows);
-
-        await tx
-          .delete(nodesPg)
-          .where(and(eq(nodesPg.ownerId, params.ownerId), or(...pathPredicates)));
+        const summary = summarizePermanentDeletion(deletedRows);
 
         if (summary.freedBytes > 0) {
           await tx
@@ -538,26 +534,22 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
     async permanentlyDeleteAllTrashed(ownerId, now = Date.now()) {
       const nowDate = toPgDate(now);
       return db.transaction(async (tx): Promise<PermanentDeleteOutcome> => {
-        const targetRows = await tx
-          .select({
+        const deletedRows = await tx
+          .delete(nodesPg)
+          .where(and(eq(nodesPg.ownerId, ownerId), isNotNull(nodesPg.deletedAt)))
+          .returning({
             id: nodesPg.id,
             type: nodesPg.type,
             size: nodesPg.size,
             storageKey: nodesPg.storageKey,
             thumbnailKey: nodesPg.thumbnailKey,
-          })
-          .from(nodesPg)
-          .where(and(eq(nodesPg.ownerId, ownerId), isNotNull(nodesPg.deletedAt)));
+          });
 
-        if (targetRows.length === 0) {
+        if (deletedRows.length === 0) {
           return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
         }
 
-        const summary = summarizePermanentDeletion(targetRows);
-
-        await tx
-          .delete(nodesPg)
-          .where(and(eq(nodesPg.ownerId, ownerId), isNotNull(nodesPg.deletedAt)));
+        const summary = summarizePermanentDeletion(deletedRows);
 
         if (summary.freedBytes > 0) {
           await tx

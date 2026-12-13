@@ -104,20 +104,18 @@ const CLOUD_TLS_HOST_SUFFIXES = [
 export function resolvePostgresSsl(
   sslMode: AppEnv["DB_SSL"],
   url: string,
-): "require" | false | undefined {
-  if (sslMode === "require") return "require";
+): "require" | { readonly rejectUnauthorized: true } | false | undefined {
   if (sslMode === "disable") return false;
-  if (
-    url.includes("sslmode=require") ||
-    url.includes("sslmode=verify-full") ||
-    url.includes("sslmode=verify-ca")
-  ) {
-    return "require";
+  if (sslMode === "verify-full") return { rejectUnauthorized: true };
+  if (url.includes("sslmode=verify-full") || url.includes("sslmode=verify-ca")) {
+    return { rejectUnauthorized: true };
   }
+  if (sslMode === "require") return "require";
+  if (url.includes("sslmode=require")) return "require";
   try {
     const hostname = new URL(url).hostname.toLowerCase();
     if (CLOUD_TLS_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))) {
-      return "require";
+      return { rejectUnauthorized: true };
     }
   } catch {
     // Ignore malformed URL here; postgres() will surface connection errors directly

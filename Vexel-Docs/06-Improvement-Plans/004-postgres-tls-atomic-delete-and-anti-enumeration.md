@@ -2,7 +2,7 @@
 title: "Plan 004: Enforce PostgreSQL TLS Verification, Atomic Delete Quota & Anti-Enumeration"
 description: Fix PostgreSQL TLS certificate verification downgrade, make PG permanent-delete quota subtraction atomic via DELETE RETURNING, and eliminate INVITE_ONLY email enumeration on PG.
 type: plan
-status: todo
+status: done
 priority: P1
 effort: S
 risk: MED

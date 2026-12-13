@@ -580,6 +580,41 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
       expect(await db.repos.nodes.findByIdForOwner(ownerId, activeId)).not.toBeNull();
       expect(await db.repos.nodes.findByIdForOwner(ownerId, trashId)).toBeNull();
       expect((await db.repos.users.findById(ownerId))?.storageUsed).toBe(300);
+
+      // Second empty-trash call is idempotent and never double-credits storageUsed
+      const emptyAgain = await db.repos.nodes.permanentlyDeleteAllTrashed(ownerId);
+      expect(emptyAgain.deletedCount).toBe(0);
+      expect(emptyAgain.freedBytes).toBe(0);
+      expect((await db.repos.users.findById(ownerId))?.storageUsed).toBe(300);
+    });
+
+    it("validates inviteTokenHash before checking email existence to prevent INVITE_ONLY enumeration (Plan 004)", async () => {
+      const setup = await db.repos.users.createFirstAdminWithSession({
+        user: {
+          email: "existing@vexel.local",
+          name: "Existing",
+          passwordHash: "hash",
+          role: "ADMIN",
+          storageQuota: -1,
+        },
+        session: { tokenHash: "s-enum-1", expiresAt: Date.now() + 60_000 },
+      });
+      expect(setup.ok).toBe(true);
+
+      // Registering with an existing email AND an invalid invite token must return INVALID_INVITE_TOKEN
+      // on BOTH SQLite and PostgreSQL (never leaking EMAIL_ALREADY_EXISTS).
+      const probe = await db.repos.users.registerUserWithSession({
+        user: {
+          email: "existing@vexel.local",
+          name: "Probe",
+          passwordHash: "hash",
+          role: "USER",
+          storageQuota: 1024,
+        },
+        session: { tokenHash: "s-enum-2", expiresAt: Date.now() + 60_000 },
+        inviteTokenHash: "nonexistent-invite-hash",
+      });
+      expect(probe).toEqual({ ok: false, reason: "INVALID_INVITE_TOKEN" });
     });
   },
 );
@@ -654,9 +689,21 @@ describe("PostgreSQL / Supabase Production Hardening", () => {
         "auto",
         "postgresql://postgres.myref:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres",
       ),
-    ).toBe("require");
+    ).toEqual({ rejectUnauthorized: true });
     expect(
       resolvePostgresSsl("auto", "postgresql://postgres:secret@db.myref.supabase.co:5432/postgres"),
+    ).toEqual({ rejectUnauthorized: true });
+    expect(
+      resolvePostgresSsl(
+        "auto",
+        "postgresql://postgres:secret@custom.pg.internal:5432/vexel?sslmode=verify-full",
+      ),
+    ).toEqual({ rejectUnauthorized: true });
+    expect(
+      resolvePostgresSsl("verify-full", "postgresql://postgres:secret@localhost:5432/vexel"),
+    ).toEqual({ rejectUnauthorized: true });
+    expect(
+      resolvePostgresSsl("require", "postgresql://postgres:secret@selfsigned.internal:5432/vexel"),
     ).toBe("require");
     expect(resolvePostgresSsl("auto", "postgresql://postgres:secret@localhost:5432/vexel")).toBe(
       undefined,

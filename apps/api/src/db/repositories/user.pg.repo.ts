@@ -18,6 +18,16 @@ import type {
   UserRepository,
 } from "./user.repo.types";
 
+function isPgUniqueViolation(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false;
+  const record = err as { code?: unknown; cause?: unknown };
+  if (record.code === "23505") return true;
+  if (typeof record.cause === "object" && record.cause !== null) {
+    return (record.cause as { code?: unknown }).code === "23505";
+  }
+  return false;
+}
+
 export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
   return {
     async countUsers() {
@@ -162,80 +172,95 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
       const nowDate = new Date();
       const normalizedEmail = params.user.email.trim().toLowerCase();
 
-      return db.transaction(async (tx): Promise<RegisterUserOutcome> => {
-        const [existingEmail] = await tx
-          .select({ id: usersPg.id })
-          .from(usersPg)
-          .where(eq(usersPg.email, normalizedEmail))
-          .limit(1);
+      try {
+        return await db.transaction(async (tx): Promise<RegisterUserOutcome> => {
+          // Validate and consume invite token BEFORE checking email existence so
+          // unauthenticated callers in INVITE_ONLY mode cannot enumerate registered emails.
+          if (params.inviteTokenHash) {
+            const updatedInvites = await tx
+              .update(invitesPg)
+              .set({ usedCount: sql`${invitesPg.usedCount} + 1` })
+              .where(
+                and(
+                  eq(invitesPg.tokenHash, params.inviteTokenHash),
+                  eq(invitesPg.type, "REGISTRATION_INVITE"),
+                  gt(invitesPg.expiresAt, nowDate),
+                  lt(invitesPg.usedCount, invitesPg.maxUses),
+                ),
+              )
+              .returning({ id: invitesPg.id });
 
-        if (existingEmail) {
+            if (updatedInvites.length === 0) {
+              return { ok: false, reason: "INVALID_INVITE_TOKEN" };
+            }
+          }
+
+          const [existingEmail] = await tx
+            .select({ id: usersPg.id })
+            .from(usersPg)
+            .where(eq(usersPg.email, normalizedEmail))
+            .limit(1);
+
+          if (existingEmail) {
+            if (params.inviteTokenHash) {
+              await tx
+                .update(invitesPg)
+                .set({ usedCount: sql`${invitesPg.usedCount} - 1` })
+                .where(eq(invitesPg.tokenHash, params.inviteTokenHash));
+            }
+            return { ok: false, reason: "EMAIL_ALREADY_EXISTS" };
+          }
+
+          const userId = params.user.id ?? Bun.randomUUIDv7();
+          const [createdUser] = await tx
+            .insert(usersPg)
+            .values({
+              id: userId,
+              email: normalizedEmail,
+              name: params.user.name,
+              passwordHash: params.user.passwordHash,
+              role: params.user.role,
+              isActive: params.user.isActive ?? true,
+              storageQuota: params.user.storageQuota,
+              storageUsed: 0,
+              createdAt: nowDate,
+              updatedAt: nowDate,
+            })
+            .returning();
+
+          if (!createdUser) {
+            throw new Error("Failed to create user record.");
+          }
+
+          const [createdSession] = await tx
+            .insert(sessionsPg)
+            .values({
+              id: params.session.id ?? Bun.randomUUIDv7(),
+              userId: createdUser.id,
+              tokenHash: params.session.tokenHash,
+              ipAddress: params.session.ipAddress ?? null,
+              userAgent: params.session.userAgent ?? null,
+              expiresAt: toPgDate(params.session.expiresAt),
+              createdAt: nowDate,
+            })
+            .returning();
+
+          if (!createdSession) {
+            throw new Error("Failed to create user session.");
+          }
+
+          return {
+            ok: true,
+            user: mapPgUserRow(createdUser),
+            session: mapPgSessionRow(createdSession),
+          };
+        });
+      } catch (err: unknown) {
+        if (isPgUniqueViolation(err)) {
           return { ok: false, reason: "EMAIL_ALREADY_EXISTS" };
         }
-
-        if (params.inviteTokenHash) {
-          const updatedInvites = await tx
-            .update(invitesPg)
-            .set({ usedCount: sql`${invitesPg.usedCount} + 1` })
-            .where(
-              and(
-                eq(invitesPg.tokenHash, params.inviteTokenHash),
-                eq(invitesPg.type, "REGISTRATION_INVITE"),
-                gt(invitesPg.expiresAt, nowDate),
-                lt(invitesPg.usedCount, invitesPg.maxUses),
-              ),
-            )
-            .returning({ id: invitesPg.id });
-
-          if (updatedInvites.length === 0) {
-            return { ok: false, reason: "INVALID_INVITE_TOKEN" };
-          }
-        }
-
-        const userId = params.user.id ?? Bun.randomUUIDv7();
-        const [createdUser] = await tx
-          .insert(usersPg)
-          .values({
-            id: userId,
-            email: normalizedEmail,
-            name: params.user.name,
-            passwordHash: params.user.passwordHash,
-            role: params.user.role,
-            isActive: params.user.isActive ?? true,
-            storageQuota: params.user.storageQuota,
-            storageUsed: 0,
-            createdAt: nowDate,
-            updatedAt: nowDate,
-          })
-          .returning();
-
-        if (!createdUser) {
-          throw new Error("Failed to create user record.");
-        }
-
-        const [createdSession] = await tx
-          .insert(sessionsPg)
-          .values({
-            id: params.session.id ?? Bun.randomUUIDv7(),
-            userId: createdUser.id,
-            tokenHash: params.session.tokenHash,
-            ipAddress: params.session.ipAddress ?? null,
-            userAgent: params.session.userAgent ?? null,
-            expiresAt: toPgDate(params.session.expiresAt),
-            createdAt: nowDate,
-          })
-          .returning();
-
-        if (!createdSession) {
-          throw new Error("Failed to create user session.");
-        }
-
-        return {
-          ok: true,
-          user: mapPgUserRow(createdUser),
-          session: mapPgSessionRow(createdSession),
-        };
-      });
+        throw err;
+      }
     },
 
     async updateUserAdmin(params) {
