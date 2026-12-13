@@ -150,11 +150,14 @@ async function shutdown(signal: string): Promise<void> {
     "Draining traffic and shutting down Vexel server gracefully",
   );
 
-  // 1. Mark draining immediately so GET /api/health/ready returns 503 and abort active archive streams
+  // 1. Mark draining immediately so GET /api/health/ready returns 503 and abort long-lived archive streams
   markDraining();
   archiveInspector.abortAll();
 
-  // 2. Stop housekeeping scheduler and drain in-flight housekeeping & thumbnail jobs
+  // 2. Stop accepting new HTTP connections and wait for active requests to finish before stopping workers
+  await server.stop();
+
+  // 3. Stop housekeeping scheduler and drain in-flight housekeeping & thumbnail jobs
   const remainingWorkerTimeout = Math.max(
     1000,
     env.SHUTDOWN_TIMEOUT_MS - (Date.now() - startedAt) - 3000,
@@ -163,9 +166,6 @@ async function shutdown(signal: string): Promise<void> {
     housekeepingJob.stop(remainingWorkerTimeout),
     thumbnailService.stop(remainingWorkerTimeout),
   ]);
-
-  // 3. Stop accepting new HTTP connections and wait for active requests
-  await server.stop();
 
   // 4. Release any job_locks leases still held by this instance
   await db.repos.jobLocks.releaseAllForInstance(instanceId).catch((err: unknown) => {

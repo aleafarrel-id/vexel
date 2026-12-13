@@ -148,11 +148,13 @@ export class HousekeepingJob {
       return emptySummary(true);
     }
 
+    this.running = true;
     const runPromise = this.executeRunOnce(now, emptySummary);
     this.activeRunPromise = runPromise;
     try {
       return await runPromise;
     } finally {
+      this.running = false;
       if (this.activeRunPromise === runPromise) {
         this.activeRunPromise = null;
       }
@@ -173,7 +175,16 @@ export class HousekeepingJob {
       return emptySummary(true);
     }
 
-    this.running = true;
+    const renewIntervalMs = Math.max(10_000, Math.floor(this.leaseTtlMs / 3));
+    const renewTimer = setInterval(() => {
+      void this.repos.jobLocks
+        .renewLease(HOUSEKEEPING_LOCK_NAME, this.instanceId, this.leaseTtlMs)
+        .catch(() => undefined);
+    }, renewIntervalMs);
+    if (typeof renewTimer.unref === "function") {
+      renewTimer.unref();
+    }
+
     try {
       const expiredSessionsDeleted = await this.repos.sessions.deleteExpired(now);
       const expiredInvitesDeleted = await this.repos.invites.deleteExpired(now);
@@ -338,7 +349,7 @@ export class HousekeepingJob {
 
       return summary;
     } finally {
-      this.running = false;
+      clearInterval(renewTimer);
       await this.repos.jobLocks.releaseLease(HOUSEKEEPING_LOCK_NAME, this.instanceId).catch(() => {
         // Best-effort release; lease TTL guarantees eventual expiry on DB hiccup
       });

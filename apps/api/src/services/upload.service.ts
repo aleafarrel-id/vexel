@@ -540,21 +540,15 @@ export class UploadService {
     }
 
     if (shouldGenerateThumb && this.thumbnailService) {
-      const enqueued = this.thumbnailService.enqueue({
+      // Best-effort local enqueue: if this replica has ENABLE_WORKERS=false, is shutting down,
+      // or its local queue is saturated, intentionally leave thumbnailStatus as "PENDING" so
+      // worker replicas and HousekeepingJob's recoverStuckThumbnails can process it.
+      this.thumbnailService.enqueue({
         nodeId: insertOutcome.node.id,
         ownerId: params.ownerId,
         storageKey: session.storageKey,
         mimeType: session.mimeType,
       });
-      if (!enqueued) {
-        await this.repos.nodes
-          .updateThumbnailState({
-            ownerId: params.ownerId,
-            nodeId: insertOutcome.node.id,
-            thumbnailStatus: "FAILED",
-          })
-          .catch(() => undefined);
-      }
     }
 
     return toNodeDto(insertOutcome.node);

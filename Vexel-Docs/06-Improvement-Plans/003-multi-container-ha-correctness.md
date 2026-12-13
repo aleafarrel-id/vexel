@@ -2,7 +2,7 @@
 title: "Plan 003: Fix Multi-Container HA Thumbnail Poisoning, Health 500, Shutdown & Leases"
 description: Prevent API-only replicas from marking uploaded thumbnails FAILED, catch db/storage ping errors in /api/health, drain HTTP before stopping workers, and fix housekeeping lease overlap/renewal.
 type: plan
-status: todo
+status: done
 priority: P1
 effort: S
 risk: LOW

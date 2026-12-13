@@ -597,4 +597,114 @@ describe("Multi-container HTTP readiness, immutable thumbnail caching, housekeep
     });
     expect(await spoofedRes.text()).toBe("direct-local");
   });
+
+  it("preserves PENDING thumbnail status when uploading to an ENABLE_WORKERS=false API-only replica (Plan 003)", async () => {
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      DATA_DIR: tempDir,
+      ENABLE_WORKERS: "false",
+    });
+    const { app, thumbnailService } = createApp({ env, db, storage });
+    // Mirror index.ts ENABLE_WORKERS=false behavior
+    await thumbnailService.stop();
+
+    const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        name: "ReplicaAdmin",
+        email: "replica@example.com",
+        password: "Password1234!",
+      }),
+    });
+    expect(setupRes.status).toBe(201);
+    const cookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+    const pngBytes = new Uint8Array(
+      await sharp({
+        create: { width: 64, height: 64, channels: 3, background: { r: 80, g: 140, b: 220 } },
+      })
+        .png()
+        .toBuffer(),
+    );
+
+    const initRes = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+      body: JSON.stringify({
+        parentId: null,
+        fileName: "api-only.png",
+        totalSize: pngBytes.byteLength,
+        mimeType: "image/png",
+      }),
+    });
+    const session = UploadSessionDtoSchema.parse(await initRes.json());
+    const partRes = await app.request(`${APP_ORIGIN}/api/uploads/${session.uploadId}/part/1`, {
+      method: "PUT",
+      headers: { Origin: APP_ORIGIN, Cookie: cookie },
+      body: pngBytes,
+    });
+    const part = UploadedPartDtoSchema.parse(await partRes.json());
+    const completeRes = await app.request(
+      `${APP_ORIGIN}/api/uploads/${session.uploadId}/complete`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ parts: [part] }),
+      },
+    );
+    expect(completeRes.status).toBe(201);
+    const { node } = NodeEnvelopeSchema.parse(await completeRes.json());
+    expect(node.thumbnailStatus).toBe("PENDING");
+
+    const storedRow = await db.repos.nodes.findById(node.id);
+    expect(storedRow?.thumbnailStatus).toBe("PENDING");
+  });
+
+  it("returns 503 degraded from GET /api/health when db.ping() rejects (Plan 003)", async () => {
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      DATA_DIR: tempDir,
+    });
+    const failingDb: DatabaseContext = {
+      ...db,
+      ping: async () => {
+        throw new Error("Simulated PostgreSQL connection refused");
+      },
+    };
+    const { app, thumbnailService } = createApp({ env, db: failingDb, storage });
+    try {
+      const res = await app.request(`${APP_ORIGIN}/api/health`);
+      expect(res.status).toBe(503);
+      const body = (await res.json()) as { status: string; db: string; storage: string };
+      expect(body.status).toBe("degraded");
+      expect(body.db).toBe("error");
+      expect(body.storage).toBe("ok");
+    } finally {
+      await thumbnailService.stop();
+    }
+  });
+
+  it("prevents overlapping same-instance HousekeepingJob.runOnce() calls before lease acquisition (Plan 003)", async () => {
+    const logger = pino({ level: "silent" });
+    const hk = new HousekeepingJob({
+      repos: db.repos,
+      storage,
+      logger,
+      trashRetentionDays: 30,
+      instanceId: "same-container-overlap",
+    });
+
+    const [r1, r2] = await Promise.all([hk.runOnce(), hk.runOnce()]);
+    const skippedCount = [r1, r2].filter((r) => r.skipped).length;
+    const ranCount = [r1, r2].filter((r) => !r.skipped).length;
+    expect(skippedCount).toBe(1);
+    expect(ranCount).toBe(1);
+  });
 });
