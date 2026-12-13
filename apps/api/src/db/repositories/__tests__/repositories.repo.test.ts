@@ -684,14 +684,28 @@ describe("PostgreSQL / Supabase Production Hardening", () => {
       await pglite.close();
     }
 
+    // Custom-CA cloud poolers (Supabase/Aiven) use encrypted TLS ("require") by default so
+    // live deployments do not crash with SELF_SIGNED_CERT_IN_CHAIN, and upgrade to strict
+    // verified TLS automatically when a CA bundle or verify-full is supplied.
     expect(
       resolvePostgresSsl(
         "auto",
         "postgresql://postgres.myref:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres",
       ),
-    ).toEqual({ rejectUnauthorized: true });
+    ).toBe("require");
     expect(
-      resolvePostgresSsl("auto", "postgresql://postgres:secret@db.myref.supabase.co:5432/postgres"),
+      resolvePostgresSsl(
+        "auto",
+        "postgresql://postgres:secret@db.myref.supabase.co:5432/postgres",
+        "-----BEGIN CERTIFICATE-----\nMOCK\n-----END CERTIFICATE-----",
+      ),
+    ).toEqual({
+      rejectUnauthorized: true,
+      ca: "-----BEGIN CERTIFICATE-----\nMOCK\n-----END CERTIFICATE-----",
+    });
+    // Public-CA cloud hosts (Neon/Railway/Render) enforce rejectUnauthorized: true automatically
+    expect(
+      resolvePostgresSsl("auto", "postgresql://user:secret@ep-cool.us-east-2.aws.neon.tech/vexel"),
     ).toEqual({ rejectUnauthorized: true });
     expect(
       resolvePostgresSsl(

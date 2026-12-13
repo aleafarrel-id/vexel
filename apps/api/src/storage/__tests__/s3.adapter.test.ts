@@ -424,19 +424,19 @@ describe("S3CompatibleAdapter (R2 / AWS S3 / Supabase / MinIO Protocol)", () => 
     const signedHeaders = parsedUrl.searchParams.get("X-Amz-SignedHeaders") ?? "";
     expect(signedHeaders.toLowerCase()).toContain("content-length");
 
-    // Uploading a part and completing verifies stored object ContentType was normalized
-    const partBytes = new Uint8Array(16).fill(65);
-    const uploaded = await adapter.uploadPart({
+    // Exercise the actual presigned PUT with exact 1024-byte body and complete multipart upload
+    const partBytes = new Uint8Array(1024).fill(65);
+    const putResp = await loopbackRequest(signedPartUrl, { method: "PUT", body: partBytes });
+    expect(putResp.status).toBe(200);
+    const etag = putResp.headers.etag ?? "";
+    expect(etag.length).toBeGreaterThan(0);
+
+    const completed = await adapter.completeMultipartUpload({
       key,
       providerUploadId,
-      partNumber: 1,
-      data: partBytes,
+      parts: [{ partNumber: 1, etag }],
     });
-    await adapter.completeMultipartUpload({
-      key,
-      providerUploadId,
-      parts: [{ partNumber: 1, etag: uploaded.etag }],
-    });
+    expect(completed.size).toBe(1024);
     const stored = s3Server.objects.get(`tenant-alpha/${key}`);
     expect(stored).toBeDefined();
     expect(stored?.contentType).toBe("application/octet-stream");

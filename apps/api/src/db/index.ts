@@ -1,5 +1,13 @@
 import { Database } from "bun:sqlite";
-import { chmodSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { drizzle as drizzleSqlite } from "drizzle-orm/bun-sqlite";
 import { migrate as migrateSqlite } from "drizzle-orm/bun-sqlite/migrator";
@@ -92,30 +100,44 @@ export function createPgRepositories(db: AnyPgDatabase): Repositories {
   };
 }
 
-const CLOUD_TLS_HOST_SUFFIXES = [
+/** Managed PostgreSQL providers whose TLS certificates chain to public system CAs. */
+const PUBLIC_CA_CLOUD_TLS_HOST_SUFFIXES = [".neon.tech", ".railway.app", ".render.com"] as const;
+
+/**
+ * Managed PostgreSQL poolers/hosts that use provider-specific Root CAs (not in default
+ * system CA stores). Without `DB_SSL_CA_PATH`, `rejectUnauthorized: true` fails with
+ * `SELF_SIGNED_CERT_IN_CHAIN`, so `auto` uses encrypted TLS (`"require"`) unless a CA
+ * bundle is supplied or the operator explicitly opts into `DB_SSL=verify-full` / `sslmode=verify-full`.
+ */
+const CUSTOM_CA_CLOUD_TLS_HOST_SUFFIXES = [
   ".supabase.co",
   ".supabase.com",
-  ".neon.tech",
-  ".railway.app",
-  ".render.com",
   ".aivencloud.com",
 ] as const;
 
 export function resolvePostgresSsl(
   sslMode: AppEnv["DB_SSL"],
   url: string,
-): "require" | { readonly rejectUnauthorized: true } | false | undefined {
+  caPem?: string,
+): "require" | { readonly rejectUnauthorized: true; readonly ca?: string } | false | undefined {
+  const verifiedTls = caPem
+    ? ({ rejectUnauthorized: true, ca: caPem } as const)
+    : ({ rejectUnauthorized: true } as const);
+
   if (sslMode === "disable") return false;
-  if (sslMode === "verify-full") return { rejectUnauthorized: true };
+  if (sslMode === "verify-full") return verifiedTls;
   if (url.includes("sslmode=verify-full") || url.includes("sslmode=verify-ca")) {
-    return { rejectUnauthorized: true };
+    return verifiedTls;
   }
-  if (sslMode === "require") return "require";
-  if (url.includes("sslmode=require")) return "require";
+  if (sslMode === "require") return caPem ? verifiedTls : "require";
+  if (url.includes("sslmode=require")) return caPem ? verifiedTls : "require";
   try {
     const hostname = new URL(url).hostname.toLowerCase();
-    if (CLOUD_TLS_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))) {
-      return { rejectUnauthorized: true };
+    if (PUBLIC_CA_CLOUD_TLS_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))) {
+      return verifiedTls;
+    }
+    if (CUSTOM_CA_CLOUD_TLS_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))) {
+      return caPem ? verifiedTls : "require";
     }
   } catch {
     // Ignore malformed URL here; postgres() will surface connection errors directly
@@ -264,8 +286,9 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
   }
 
   const maxAttempts = env.NODE_ENV === "test" ? 1 : 5;
+  const caPem = env.DB_SSL_CA_PATH ? readFileSync(env.DB_SSL_CA_PATH, "utf8") : undefined;
   const migrationUrl = env.DIRECT_DATABASE_URL ?? env.DATABASE_URL;
-  const migrationSsl = resolvePostgresSsl(env.DB_SSL, migrationUrl);
+  const migrationSsl = resolvePostgresSsl(env.DB_SSL, migrationUrl, caPem);
 
   // Run migrations over a dedicated single connection guarded by a PG advisory lock
   // so multi-replica cloud deployments (Fly/Railway/Coolify/K8s) never collide on startup.
@@ -297,7 +320,7 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
     }
   }, maxAttempts);
 
-  const runtimeSsl = resolvePostgresSsl(env.DB_SSL, env.DATABASE_URL);
+  const runtimeSsl = resolvePostgresSsl(env.DB_SSL, env.DATABASE_URL, caPem);
   const sqlClient = postgres(env.DATABASE_URL, {
     max: env.DB_POOL_MAX,
     idle_timeout: 20,

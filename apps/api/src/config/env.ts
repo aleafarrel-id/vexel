@@ -27,6 +27,8 @@ export const EnvSchema = z
     DIRECT_DATABASE_URL: z.string().optional(),
     DB_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
     DB_SSL: z.enum(["auto", "require", "verify-full", "disable"]).default("auto"),
+    /** Optional path to a PEM CA certificate bundle for strict PostgreSQL TLS verification (e.g. Supabase prod-ca-2021.crt). */
+    DB_SSL_CA_PATH: z.string().min(1).optional(),
 
     STORAGE_DRIVER: z.enum(["local", "s3"]).default("local"),
     DATA_DIR: z.string().min(1).default("./data"),
