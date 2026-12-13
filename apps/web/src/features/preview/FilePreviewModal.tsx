@@ -7,10 +7,20 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { type NodeDto, formatBytes } from "@vexel/shared/core";
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Suspense,
+  type TouchEvent,
+  lazy,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { FileTypeIcon } from "../../components/FileTypeIcon";
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, DownloadIcon } from "../../lib/icons";
 import { useNodeMediaSource } from "../../lib/media-source";
+import { useDesktopTooltip } from "../../lib/use-desktop-tooltip";
 import { formatNodeDate } from "../drive/layout/drive-destinations";
 import "../../styles/features/file-preview.css";
 import { PreviewLoadingBar } from "./PreviewLoadingBar";
@@ -59,9 +69,21 @@ export function FilePreviewModal({
   onClose,
 }: FilePreviewModalProps) {
   const mediaSource = useNodeMediaSource();
+  const dt = useDesktopTooltip();
   const isCompactHeader = useMediaQuery("(max-width: 639px)");
   const [latchedNode, setLatchedNode] = useState<NodeDto | null>(null);
   const shellRef = useRef<HTMLDivElement | null>(null);
+  const previewBodyRef = useRef<HTMLDivElement | null>(null);
+  const prevSwipeRef = useRef<HTMLDivElement | null>(null);
+  const nextSwipeRef = useRef<HTMLDivElement | null>(null);
+  const swipeStateRef = useRef<{
+    readonly x: number;
+    readonly y: number;
+    readonly blocked: boolean;
+    direction: "pending" | "horizontal" | "vertical";
+    lastDx: number;
+    lastDy: number;
+  } | null>(null);
 
   useEffect(() => {
     if (node) {
@@ -96,6 +118,137 @@ export function FilePreviewModal({
   const previewKind = activeNode
     ? resolvePreviewKind(activeNode.name, activeNode.mimeType)
     : "unsupported";
+  const showEdgeNav = previewKind === "image";
+
+  const imageSiblingFiles = useMemo(
+    () => siblingFiles.filter((item) => resolvePreviewKind(item.name, item.mimeType) === "image"),
+    [siblingFiles],
+  );
+  const currentImageIndex = useMemo(
+    () => (activeNode ? imageSiblingFiles.findIndex((item) => item.id === activeNode.id) : -1),
+    [activeNode, imageSiblingFiles],
+  );
+  const prevImage = currentImageIndex > 0 ? imageSiblingFiles[currentImageIndex - 1] : null;
+  const nextImage =
+    currentImageIndex >= 0 && currentImageIndex < imageSiblingFiles.length - 1
+      ? imageSiblingFiles[currentImageIndex + 1]
+      : null;
+
+  const resetSwipeVisuals = useCallback(() => {
+    if (previewBodyRef.current) {
+      delete previewBodyRef.current.dataset.swiping;
+    }
+    for (const edge of [prevSwipeRef.current, nextSwipeRef.current]) {
+      if (!edge) continue;
+      delete edge.dataset.swiping;
+      delete edge.dataset.ready;
+      edge.style.transform = "";
+      edge.style.opacity = "";
+    }
+  }, []);
+
+  const handleTouchStart = useCallback(
+    (event: TouchEvent<HTMLElement>) => {
+      if (event.touches.length !== 1 || !showEdgeNav || imageSiblingFiles.length <= 1) {
+        swipeStateRef.current = null;
+        return;
+      }
+      const touch = event.touches[0];
+      if (!touch) {
+        swipeStateRef.current = null;
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const isZoomedImage = Boolean(target?.closest('[data-zoomed="true"]'));
+      swipeStateRef.current = {
+        x: touch.clientX,
+        y: touch.clientY,
+        blocked: isZoomedImage,
+        direction: "pending",
+        lastDx: 0,
+        lastDy: 0,
+      };
+    },
+    [imageSiblingFiles.length, showEdgeNav],
+  );
+
+  const handleTouchMove = useCallback(
+    (event: TouchEvent<HTMLElement>) => {
+      const state = swipeStateRef.current;
+      if (!state || state.blocked || event.touches.length !== 1) return;
+      const touch = event.touches[0];
+      if (!touch) return;
+
+      const dx = touch.clientX - state.x;
+      const dy = touch.clientY - state.y;
+      state.lastDx = dx;
+      state.lastDy = dy;
+
+      if (state.direction === "pending") {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        if (Math.abs(dy) > Math.abs(dx) * 0.9) {
+          state.direction = "vertical";
+          resetSwipeVisuals();
+          return;
+        }
+        state.direction = "horizontal";
+      }
+
+      if (state.direction !== "horizontal") return;
+
+      const hasTarget = dx > 0 ? Boolean(prevImage) : Boolean(nextImage);
+      const activeEdge = dx > 0 ? prevSwipeRef.current : nextSwipeRef.current;
+      const inactiveEdge = dx > 0 ? nextSwipeRef.current : prevSwipeRef.current;
+      if (inactiveEdge) {
+        delete inactiveEdge.dataset.swiping;
+        delete inactiveEdge.dataset.ready;
+        inactiveEdge.style.transform = "";
+        inactiveEdge.style.opacity = "";
+      }
+      if (activeEdge && hasTarget) {
+        const absDx = Math.abs(dx);
+        const progress = Math.min(1, absDx / 56);
+        const scaleX = 0.35 + Math.min(0.85, (absDx / 56) * 0.65);
+        if (previewBodyRef.current) {
+          previewBodyRef.current.dataset.swiping = "true";
+        }
+        activeEdge.dataset.swiping = "true";
+        activeEdge.dataset.ready = absDx >= 56 ? "true" : "false";
+        activeEdge.style.transform = `translateY(-50%) scaleX(${scaleX.toFixed(2)})`;
+        activeEdge.style.opacity = (0.45 + progress * 0.55).toFixed(2);
+      } else if (activeEdge) {
+        if (previewBodyRef.current) {
+          delete previewBodyRef.current.dataset.swiping;
+        }
+        delete activeEdge.dataset.swiping;
+        delete activeEdge.dataset.ready;
+        activeEdge.style.transform = "";
+        activeEdge.style.opacity = "";
+      }
+    },
+    [nextImage, prevImage, resetSwipeVisuals],
+  );
+
+  const handleTouchEnd = useCallback(
+    (event: TouchEvent<HTMLElement>) => {
+      const state = swipeStateRef.current;
+      swipeStateRef.current = null;
+      resetSwipeVisuals();
+      if (!state || state.blocked || state.direction !== "horizontal") return;
+      const touch = event.changedTouches[0];
+      const dx = touch ? touch.clientX - state.x : state.lastDx;
+      const dy = touch ? touch.clientY - state.y : state.lastDy;
+      if (Math.abs(dx) < 56 || Math.abs(dy) > Math.abs(dx) * 0.75) {
+        return;
+      }
+      if (dx > 0 && prevImage) {
+        onSelectNode(prevImage);
+      } else if (dx < 0 && nextImage) {
+        onSelectNode(nextImage);
+      }
+    },
+    [nextImage, onSelectNode, prevImage, resetSwipeVisuals],
+  );
 
   useEffect(() => {
     if (!node) return;
@@ -175,7 +328,7 @@ export function FilePreviewModal({
                     size="sm"
                     isIconOnly
                     label="Previous file"
-                    tooltip="Previous file"
+                    tooltip={dt("Previous file")}
                     isDisabled={!prevFile}
                     icon={<Icon icon={ChevronLeftIcon} size="sm" />}
                     onClick={() => {
@@ -195,7 +348,7 @@ export function FilePreviewModal({
                     size="sm"
                     isIconOnly
                     label="Next file"
-                    tooltip="Next file"
+                    tooltip={dt("Next file")}
                     isDisabled={!nextFile}
                     icon={<Icon icon={ChevronRightIcon} size="sm" />}
                     onClick={() => {
@@ -211,7 +364,7 @@ export function FilePreviewModal({
                   size="sm"
                   isIconOnly={isCompactHeader}
                   label="Download"
-                  tooltip={isCompactHeader ? "Download" : undefined}
+                  tooltip={dt(isCompactHeader ? "Download" : undefined)}
                   icon={<Icon icon={DownloadIcon} size="sm" />}
                   href={mediaSource.getDownloadUrl(activeNode.id)}
                 />
@@ -221,14 +374,94 @@ export function FilePreviewModal({
                 size="sm"
                 isIconOnly
                 label="Close preview"
-                tooltip="Close"
+                tooltip={dt("Close")}
                 icon={<Icon icon={CloseIcon} size="md" />}
                 onClick={onClose}
               />
             </HStack>
           </HStack>
 
-          <VStack data-vexel-preview-body="" width="100%">
+          <VStack
+            ref={previewBodyRef}
+            data-vexel-preview-body=""
+            width="100%"
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            onTouchCancel={handleTouchEnd}
+          >
+            {showEdgeNav && prevImage && (
+              <VStack
+                ref={prevSwipeRef}
+                data-vexel-preview-swipe-edge="prev"
+                hAlign="center"
+                vAlign="center"
+                aria-hidden="true"
+              >
+                <svg data-vexel-swipe-notch="" viewBox="0 0 40 160" fill="none" aria-hidden="true">
+                  <path
+                    d="M0,0 C0,36 36,48 36,80 C36,112 0,124 0,160 Z"
+                    fill="currentColor"
+                    stroke="var(--color-border)"
+                    strokeWidth="1.25"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+                <VStack data-vexel-swipe-chevron="" hAlign="center" vAlign="center">
+                  <Icon icon={ChevronLeftIcon} size="md" />
+                </VStack>
+              </VStack>
+            )}
+            {showEdgeNav && nextImage && (
+              <VStack
+                ref={nextSwipeRef}
+                data-vexel-preview-swipe-edge="next"
+                hAlign="center"
+                vAlign="center"
+                aria-hidden="true"
+              >
+                <svg data-vexel-swipe-notch="" viewBox="0 0 40 160" fill="none" aria-hidden="true">
+                  <path
+                    d="M40,0 C40,36 4,48 4,80 C4,112 40,124 40,160 Z"
+                    fill="currentColor"
+                    stroke="var(--color-border)"
+                    strokeWidth="1.25"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+                <VStack data-vexel-swipe-chevron="" hAlign="center" vAlign="center">
+                  <Icon icon={ChevronRightIcon} size="md" />
+                </VStack>
+              </VStack>
+            )}
+            {showEdgeNav && prevImage && (
+              <VStack data-vexel-preview-edge="prev" hAlign="start" vAlign="center">
+                <Button
+                  data-vexel-preview-edge-btn=""
+                  variant="secondary"
+                  size="lg"
+                  isIconOnly
+                  label="Previous image"
+                  tooltip={dt("Previous image")}
+                  icon={<Icon icon={ChevronLeftIcon} size="md" />}
+                  onClick={() => onSelectNode(prevImage)}
+                />
+              </VStack>
+            )}
+            {showEdgeNav && nextImage && (
+              <VStack data-vexel-preview-edge="next" hAlign="end" vAlign="center">
+                <Button
+                  data-vexel-preview-edge-btn=""
+                  variant="secondary"
+                  size="lg"
+                  isIconOnly
+                  label="Next image"
+                  tooltip={dt("Next image")}
+                  icon={<Icon icon={ChevronRightIcon} size="md" />}
+                  onClick={() => onSelectNode(nextImage)}
+                />
+              </VStack>
+            )}
             {previewKind === "image" && (
               <Suspense fallback={<PreviewLoadingBar label="Loading image…" placement="center" />}>
                 <LazyImagePreview key={activeNode.id} node={activeNode} />
