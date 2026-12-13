@@ -118,6 +118,12 @@ if (args[0] === "l") {
     "Attributes = A",
     "Encrypted = -",
     "",
+    "Path = corrupt.bin",
+    "Size = 100",
+    "Packed Size = 50",
+    "Attributes = A",
+    "Encrypted = -",
+    "",
   ].join("\\n"));
   process.exit(0);
 }
@@ -126,6 +132,11 @@ if (args[0] === "e") {
   if (entryArg === "docs/readme.txt") {
     process.stdout.write("hello-from-rar5-ok");
     process.exit(0);
+  }
+  if (entryArg === "corrupt.bin") {
+    // Emit partial bytes then exit non-zero (must error stream, never silently truncate!)
+    process.stdout.write("partial-corrupt-data");
+    process.exit(2);
   }
   if (entryArg === "bomb.bin") {
     // Emit 256 KiB despite declared Size = 32 -> must be killed by live byte counter!
@@ -375,7 +386,21 @@ describe("Phase 2 Hardened RAR4/RAR5 Reader & Multi-Container Staging Security",
     }
     expect(encErr).toMatchObject({ status: 422, code: "ARCHIVE_ENCRYPTED_HEADER" });
 
-    // 5. Oversized RAR (> maxRarBytes) rejected immediately with 413 ARCHIVE_TOO_LARGE
+    // 5. Non-zero 7zz exit after partial stdout must error the stream (never silently return truncated 200)
+    const corrupt = await inspector.extractArchiveEntry({
+      storageKey: "blobs/rar-valid",
+      fileSize: validRar.byteLength,
+      entryPath: "corrupt.bin",
+    });
+    let corruptErrored = false;
+    try {
+      await new Response(corrupt.stream).arrayBuffer();
+    } catch {
+      corruptErrored = true;
+    }
+    expect(corruptErrored).toBe(true);
+
+    // 6. Oversized RAR (> maxRarBytes) rejected immediately with 413 ARCHIVE_TOO_LARGE
     let sizeErr: unknown = null;
     try {
       await inspector.inspectArchive({
@@ -389,9 +414,37 @@ describe("Phase 2 Hardened RAR4/RAR5 Reader & Multi-Container Staging Security",
     }
     expect(sizeErr).toMatchObject({ status: 413, code: "ARCHIVE_TOO_LARGE" });
 
-    // Allow async subprocess exit/unlink microtask to settle and confirm zero leftover temp files
-    await new Promise((r) => setTimeout(r, 150));
+    // Condition-based poll (no fixed sleep) to confirm zero leftover temp files
+    const deadline = Date.now() + 1500;
+    while (readdirSync(stageDir).length > 0 && Date.now() < deadline) {
+      await Bun.sleep(10);
+    }
     expect(readdirSync(stageDir)).toHaveLength(0);
+  });
+
+  it("blocks solid-RAR compression ratio bombs when Packed Size is blank while allowing legitimate solid entries (Plan 005)", () => {
+    const sltOutput = [
+      "7-Zip (z) 26.06",
+      "----------",
+      "Path = solid-bomb.txt",
+      "Size = 200000000",
+      "Packed Size = ",
+      "Attributes = A",
+      "Encrypted = -",
+      "",
+      "Path = solid-ok.txt",
+      "Size = 5000000",
+      "Packed Size = ",
+      "Attributes = A",
+      "Encrypted = -",
+      "",
+    ].join("\n");
+
+    const bombManifest = parse7zSltOutput(sltOutput, DEFAULT_ARCHIVE_SECURITY_LIMITS, 50_000);
+    expect(bombManifest.entriesByPath.get("solid-bomb.txt")?.dto.extractable).toBe(false);
+
+    const okManifest = parse7zSltOutput(sltOutput, DEFAULT_ARCHIVE_SECURITY_LIMITS, 2_000_000);
+    expect(okManifest.entriesByPath.get("solid-ok.txt")?.dto.extractable).toBe(true);
   });
 
   it("strips sensitive credentials from subprocess env and cleans up staged temp files if Bun.spawn fails", async () => {

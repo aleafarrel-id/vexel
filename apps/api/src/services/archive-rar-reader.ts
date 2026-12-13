@@ -193,7 +193,11 @@ function is7zEncryptedStderr(stderr: string): boolean {
 /**
  * Parses `7zz l -slt` technical listing output into a strictly validated `ParsedRarManifest`.
  */
-export function parse7zSltOutput(stdout: string, limits: ArchiveSecurityLimits): ParsedRarManifest {
+export function parse7zSltOutput(
+  stdout: string,
+  limits: ArchiveSecurityLimits,
+  archiveFileSize?: number,
+): ParsedRarManifest {
   const lines = stdout.split(/\r?\n/);
   // Skip archive header block up to the `----------` separator if present
   const separatorIdx = lines.findIndex((line) => line.trim() === "----------");
@@ -248,11 +252,12 @@ export function parse7zSltOutput(stdout: string, limits: ArchiveSecurityLimits):
     const compressedSize = Number.isFinite(rawPacked) && rawPacked >= 0 ? rawPacked : 0;
 
     // For solid RAR archives, 7z may leave Packed Size blank (0) on subsequent entries;
-    // only flag ratio when compressedSize > 0 or size is extreme.
+    // compare against the full archive size as a conservative upper bound on compressed size.
+    const effectiveCompressedSize = compressedSize > 0 ? compressedSize : (archiveFileSize ?? 0);
     const suspiciousRatio =
-      compressedSize > 0
-        ? isSuspiciousCompressionRatio(size, compressedSize, limits.maxCompressionRatio)
-        : false;
+      effectiveCompressedSize > 0
+        ? isSuspiciousCompressionRatio(size, effectiveCompressedSize, limits.maxCompressionRatio)
+        : size > limits.maxExtractBytes;
 
     const extractable =
       !isDirectory && !isSymlink && !isEncrypted && !suspiciousRatio && isSafe7zEntryArg(rawPath);
@@ -589,7 +594,7 @@ export class ArchiveRarReader {
         }
 
         const stdoutText = new TextDecoder("utf-8", { fatal: false }).decode(stdoutBytes);
-        return parse7zSltOutput(stdoutText, params.limits);
+        return parse7zSltOutput(stdoutText, params.limits, params.fileSize);
       } finally {
         clearTimeout(timeoutId);
         params.signal?.removeEventListener("abort", onAbort);
@@ -673,6 +678,8 @@ export class ArchiveRarReader {
     this.activeProcs.add(proc);
 
     let finalized = false;
+    let timedOut = false;
+    let aborted = false;
     const finalize = (kill = false) => {
       if (finalized) return;
       finalized = true;
@@ -693,8 +700,14 @@ export class ArchiveRarReader {
         });
     };
 
-    const timeoutId = setTimeout(() => finalize(true), this.extractTimeoutMs);
-    const onAbort = () => finalize(true);
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      finalize(true);
+    }, this.extractTimeoutMs);
+    const onAbort = () => {
+      aborted = true;
+      finalize(true);
+    };
     params.signal?.addEventListener("abort", onAbort, { once: true });
 
     // Drain stderr without buffering in RAM so a noisy/corrupt RAR can never stall pipes or cause OOM
@@ -707,7 +720,26 @@ export class ArchiveRarReader {
           const { done, value } = await stdoutReader.read();
           if (done) {
             stdoutReader.releaseLock();
+            const exitCode = await proc.exited.catch(() => -1);
             finalize(false);
+            if (timedOut) {
+              controller.error(
+                new AppError("ARCHIVE_BUSY", 503, "Archive extraction timed out.", {
+                  retryAfterSec: 5,
+                }),
+              );
+              return;
+            }
+            if (aborted) {
+              controller.error(new DOMException("Archive extraction aborted.", "AbortError"));
+              return;
+            }
+            if (exitCode !== 0) {
+              controller.error(
+                new AppError("INVALID_ARCHIVE", 422, "Failed to extract entry from archive."),
+              );
+              return;
+            }
             controller.close();
             return;
           }

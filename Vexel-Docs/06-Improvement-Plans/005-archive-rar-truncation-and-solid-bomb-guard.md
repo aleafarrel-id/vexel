@@ -2,7 +2,7 @@
 title: "Plan 005: Fix RAR Stream Silent Truncation & Solid-Archive Compression Ratio Bypass"
 description: Ensure RAR single-file streaming checks 7zz exit code/timeout/abort before closing the stream and enforces compression ratio limits on solid RAR entries with blank Packed Size.
 type: plan
-status: todo
+status: done
 priority: P1
 effort: S
 risk: LOW
