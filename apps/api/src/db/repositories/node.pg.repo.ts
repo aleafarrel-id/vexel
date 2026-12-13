@@ -735,25 +735,42 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         )
         .returning({ id: nodesPg.id });
 
-      const stuckRows = await db
+      // Split into two targeted partial-index queries matching SQLite parity.
+      const stuckProcessingRows = await db
         .select()
         .from(nodesPg)
         .where(
           and(
             eq(nodesPg.type, "FILE"),
             isNull(nodesPg.deletedAt),
+            eq(nodesPg.thumbnailStatus, "PROCESSING"),
             lt(nodesPg.thumbnailAttempts, maxAttempts),
-            or(
-              and(
-                eq(nodesPg.thumbnailStatus, "PROCESSING"),
-                or(isNull(nodesPg.thumbnailLockedUntil), lt(nodesPg.thumbnailLockedUntil, now)),
-              ),
-              and(eq(nodesPg.thumbnailStatus, "PENDING"), lt(nodesPg.createdAt, pendingBeforeDate)),
-            ),
+            or(isNull(nodesPg.thumbnailLockedUntil), lt(nodesPg.thumbnailLockedUntil, now)),
           ),
         )
         .orderBy(asc(nodesPg.createdAt), asc(nodesPg.id))
         .limit(limit);
+
+      const remainingLimit = Math.max(0, limit - stuckProcessingRows.length);
+      const stuckPendingRows =
+        remainingLimit > 0
+          ? await db
+              .select()
+              .from(nodesPg)
+              .where(
+                and(
+                  eq(nodesPg.type, "FILE"),
+                  isNull(nodesPg.deletedAt),
+                  eq(nodesPg.thumbnailStatus, "PENDING"),
+                  lt(nodesPg.thumbnailAttempts, maxAttempts),
+                  lt(nodesPg.createdAt, pendingBeforeDate),
+                ),
+              )
+              .orderBy(asc(nodesPg.createdAt), asc(nodesPg.id))
+              .limit(remainingLimit)
+          : [];
+
+      const stuckRows = [...stuckProcessingRows, ...stuckPendingRows];
 
       const processingIds = stuckRows
         .filter((row) => row.thumbnailStatus === "PROCESSING")

@@ -284,6 +284,18 @@ export interface NodeRepository {
   listPendingThumbnails(limit?: number): Promise<NodeRow[]>;
 }
 
+/**
+ * Computes an exact half-open `[start, end)` B-tree range for a Materialized Path
+ * ending with `/` (ASCII 47 -> `0` is ASCII 48). Enables `idx_nodes_owner_path`
+ * range seeks in SQLite even when `case_sensitive_like` is disabled.
+ */
+export function pathPrefixRange(rootPath: string): readonly [start: string, end: string] {
+  if (!rootPath.endsWith("/")) {
+    throw new Error(`Materialized path must end with '/': ${rootPath}`);
+  }
+  return [rootPath, `${rootPath.slice(0, -1)}0`];
+}
+
 export function buildNextCursor(
   lastRow: NodeRow | undefined,
   hasMore: boolean,

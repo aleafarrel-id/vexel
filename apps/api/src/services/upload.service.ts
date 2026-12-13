@@ -6,7 +6,7 @@ import type {
 } from "@vexel/shared";
 import { isThumbnailableMime, sanitizeNodeName } from "@vexel/shared";
 import type { Repositories } from "../db";
-import type { UploadSessionRow, UploadedPartRecord } from "../db/schema/types";
+import type { UploadSessionRow } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
 import type { StorageAdapter, UploadedPartInfo } from "../storage/adapter";
 import { toNodeDto } from "./node.service";
@@ -365,13 +365,6 @@ export class UploadService {
       partNumber: params.partNumber,
       data,
     });
-
-    const record: UploadedPartRecord = {
-      partNumber: info.partNumber,
-      etag: info.etag,
-      size: info.size ?? data.byteLength,
-    };
-    await this.repos.uploadSessions.appendPart(session.id, JSON.stringify(record));
 
     return { partNumber: info.partNumber, etag: info.etag };
   }

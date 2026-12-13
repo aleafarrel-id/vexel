@@ -2,7 +2,7 @@
 title: "Plan 008: Optimize Materialized-Path Scans, Chunk Write Amplification & Schema Parity"
 description: Replace LIKE prefix scans with B-tree range bounds on SQLite/PG, eliminate O(P^2) uploaded_parts write/read amplification on chunked uploads, and reconcile Drizzle schema/index parity.
 type: plan
-status: todo
+status: done
 priority: P2
 effort: M
 risk: LOW

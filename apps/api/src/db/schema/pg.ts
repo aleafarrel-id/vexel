@@ -125,9 +125,16 @@ export const nodesPg = pgTable(
       .on(t.ownerId)
       .where(sql`${t.isStarred} = true AND ${t.deletedAt} IS NULL`),
     index("idx_nodes_deleted_at").on(t.deletedAt).where(sql`${t.deletedAt} IS NOT NULL`),
+    index("idx_nodes_owner_deleted")
+      .on(t.ownerId, t.deletedAt)
+      .where(sql`${t.deletedAt} IS NOT NULL`),
+    index("idx_nodes_file_created_at").on(t.createdAt).where(sql`${t.type} = 'FILE'`),
     index("idx_nodes_pending_thumbnails")
       .on(t.updatedAt)
       .where(sql`${t.thumbnailStatus} = 'PENDING' AND ${t.deletedAt} IS NULL`),
+    index("idx_nodes_processing_thumbnails")
+      .on(t.thumbnailLockedUntil)
+      .where(sql`${t.thumbnailStatus} = 'PROCESSING' AND ${t.deletedAt} IS NULL`),
     check("chk_nodes_type", sql`${t.type} IN ('FILE', 'FOLDER')`),
     check("chk_nodes_size", sql`${t.size} >= 0`),
     check(

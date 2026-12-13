@@ -35,6 +35,7 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
   let db: DatabaseContext;
   let storage: LocalDiskAdapter;
   let app: ReturnType<typeof createApp>["app"];
+  let thumbnailService: ReturnType<typeof createApp>["thumbnailService"];
 
   beforeEach(async () => {
     tempDir = mkdtempSync(join(tmpdir(), "vexel-api-test-"));
@@ -50,12 +51,24 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
     });
     db = await initializeDatabase(env);
     storage = new LocalDiskAdapter(tempDir);
-    app = createApp({ env, db, storage }).app;
+    const created = createApp({ env, db, storage });
+    app = created.app;
+    thumbnailService = created.thumbnailService;
   });
 
   afterEach(async () => {
+    await thumbnailService.stop();
     await db.close();
-    rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    Bun.gc(true);
+    for (let i = 0; i < 10; i += 1) {
+      try {
+        rmSync(tempDir, { recursive: true, force: true });
+        return;
+      } catch {
+        if (i === 9) return;
+        await Bun.sleep(100);
+      }
+    }
   });
 
   it("reports healthy status via Hono RPC client, completes first-run setup once, and handles LAN vs HTTPS cookies", async () => {

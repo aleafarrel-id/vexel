@@ -117,11 +117,27 @@ export function createSqliteUploadSessionRepository(
         );
       }
       const rows = await db
-        .select()
+        .select({
+          id: uploadSessionsSqlite.id,
+          ownerId: uploadSessionsSqlite.ownerId,
+          parentId: uploadSessionsSqlite.parentId,
+          shareId: uploadSessionsSqlite.shareId,
+          fileName: uploadSessionsSqlite.fileName,
+          mimeType: uploadSessionsSqlite.mimeType,
+          totalSize: uploadSessionsSqlite.totalSize,
+          chunkSize: uploadSessionsSqlite.chunkSize,
+          totalParts: uploadSessionsSqlite.totalParts,
+          storageKey: uploadSessionsSqlite.storageKey,
+          providerUploadId: uploadSessionsSqlite.providerUploadId,
+          status: uploadSessionsSqlite.status,
+          expiresAt: uploadSessionsSqlite.expiresAt,
+          createdAt: uploadSessionsSqlite.createdAt,
+        })
         .from(uploadSessionsSqlite)
         .where(and(...conditions))
         .limit(1);
-      return rows[0] ?? null;
+      const row = rows[0];
+      return row ? { ...row, uploadedPartsJson: "[]" } : null;
     },
 
     async create(input) {
@@ -262,11 +278,27 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
         );
       }
       const rows = await db
-        .select()
+        .select({
+          id: uploadSessionsPg.id,
+          ownerId: uploadSessionsPg.ownerId,
+          parentId: uploadSessionsPg.parentId,
+          shareId: uploadSessionsPg.shareId,
+          fileName: uploadSessionsPg.fileName,
+          mimeType: uploadSessionsPg.mimeType,
+          totalSize: uploadSessionsPg.totalSize,
+          chunkSize: uploadSessionsPg.chunkSize,
+          totalParts: uploadSessionsPg.totalParts,
+          storageKey: uploadSessionsPg.storageKey,
+          providerUploadId: uploadSessionsPg.providerUploadId,
+          status: uploadSessionsPg.status,
+          expiresAt: uploadSessionsPg.expiresAt,
+          createdAt: uploadSessionsPg.createdAt,
+        })
         .from(uploadSessionsPg)
         .where(and(...conditions))
         .limit(1);
-      return rows[0] ? mapPgUploadSessionRow(rows[0]) : null;
+      const row = rows[0];
+      return row ? mapPgUploadSessionRow({ ...row, uploadedParts: [] }) : null;
     },
 
     async create(input) {

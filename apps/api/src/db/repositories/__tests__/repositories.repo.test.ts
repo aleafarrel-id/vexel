@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +14,7 @@ import {
   initializeDatabase,
   resolvePostgresSsl,
 } from "../../index";
+import { pathPrefixRange } from "../node.repo.types";
 
 /** Retry `rmSync` up to `attempts` times with an async sleep between tries (Windows EBUSY on WAL files). */
 async function removeWithRetry(path: string, attempts = 10, delayMs = 200): Promise<void> {
@@ -728,5 +730,55 @@ describe("PostgreSQL / Supabase Production Hardening", () => {
         "postgresql://postgres.myref:secret@aws-0-ap-southeast-1.pooler.supabase.com:6543/postgres",
       ),
     ).toBe(false);
+  });
+
+  it("computes exact pathPrefixRange bounds and uses SQLite B-tree/partial indexes via EXPLAIN QUERY PLAN (Plan 008)", async () => {
+    const [start, end] = pathPrefixRange("/abc/");
+    expect(start).toBe("/abc/");
+    expect(end).toBe("/abc0");
+    expect("/abc/" >= start && "/abc/" < end).toBe(true);
+    expect("/abc/def/" >= start && "/abc/def/" < end).toBe(true);
+    expect("/abcd/" >= start && "/abcd/" < end).toBe(false);
+    expect("/ab/" >= start && "/ab/" < end).toBe(false);
+    expect(() => pathPrefixRange("/abc")).toThrow();
+
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-explain-"));
+    const sqlitePath = join(tempDir, "db", "test.sqlite");
+    const env = parseEnv({
+      NODE_ENV: "test",
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: sqlitePath,
+      DATA_DIR: tempDir,
+    });
+    const ctx = await initializeDatabase(env);
+    try {
+      const rawDb = new Database(sqlitePath, { readonly: true });
+      try {
+        const pathPlan = rawDb
+          .query(
+            "EXPLAIN QUERY PLAN SELECT id FROM nodes WHERE owner_id = ? AND path >= ? AND path < ?",
+          )
+          .all("owner-1", start, end) as Array<{ detail: string }>;
+        expect(pathPlan.some((r) => r.detail.includes("idx_nodes_owner_path"))).toBe(true);
+
+        const trashPlan = rawDb
+          .query(
+            "EXPLAIN QUERY PLAN SELECT id FROM nodes WHERE owner_id = ? AND deleted_at IS NOT NULL",
+          )
+          .all("owner-1") as Array<{ detail: string }>;
+        expect(trashPlan.some((r) => r.detail.includes("idx_nodes_owner_deleted"))).toBe(true);
+
+        const activityPlan = rawDb
+          .query("EXPLAIN QUERY PLAN SELECT id FROM nodes WHERE type = 'FILE' AND created_at >= ?")
+          .all(1_700_000_000_000) as Array<{ detail: string }>;
+        expect(activityPlan.some((r) => r.detail.includes("idx_nodes_file_created_at"))).toBe(true);
+      } finally {
+        rawDb.close();
+      }
+    } finally {
+      await ctx.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
   });
 });

@@ -29,6 +29,13 @@
       "when": 1796537800000,
       "tag": "0003_multi_container_leases",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1797190000000,
+      "tag": "0004_hot_path_partial_indexes",
+      "breakpoints": true
     }
   ]
 }

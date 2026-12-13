@@ -12,9 +12,15 @@ import {
   decodeCursor,
   deduplicateRootPaths,
   escapeLikePattern,
+  pathPrefixRange,
   resolveRestoredName,
   summarizePermanentDeletion,
 } from "./node.repo.types";
+
+function sqlitePathPrefixCondition(rootPath: string) {
+  const [start, end] = pathPrefixRange(rootPath);
+  return and(gte(nodesSqlite.path, start), lt(nodesSqlite.path, end));
+}
 
 export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepository {
   return {
@@ -344,17 +350,13 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
             .run();
 
           const oldLenPlusOne = move.oldPath.length + 1;
-          const likePrefix = `${escapeLikePattern(move.oldPath)}%`;
           tx.update(nodesSqlite)
             .set({
               path: sql`${move.newPath} || SUBSTR(${nodesSqlite.path}, ${oldLenPlusOne})`,
               updatedAt: now,
             })
             .where(
-              and(
-                eq(nodesSqlite.ownerId, params.ownerId),
-                sql`${nodesSqlite.path} LIKE ${likePrefix} ESCAPE '\\'`,
-              ),
+              and(eq(nodesSqlite.ownerId, params.ownerId), sqlitePathPrefixCondition(move.oldPath)),
             )
             .run();
         }
@@ -365,9 +367,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
       const roots = deduplicateRootPaths(params.rootPaths);
       if (roots.length === 0) return 0;
       const now = params.now ?? Date.now();
-      const pathPredicates = roots.map(
-        (p) => sql`${nodesSqlite.path} LIKE ${`${escapeLikePattern(p)}%`} ESCAPE '\\'`,
-      );
+      const pathPredicates = roots.map((p) => sqlitePathPrefixCondition(p));
       const updated = await db
         .update(nodesSqlite)
         .set({ deletedAt: now, updatedAt: now })
@@ -439,8 +439,6 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
             node.type === "FOLDER",
           );
 
-          const likePrefix = `${escapeLikePattern(node.path)}%`;
-
           if (detachToRoot) {
             const newRootPath = `/${node.id}/`;
             const oldLenPlusOne = node.path.length + 1;
@@ -458,10 +456,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
                 updatedAt: now,
               })
               .where(
-                and(
-                  eq(nodesSqlite.ownerId, params.ownerId),
-                  sql`${nodesSqlite.path} LIKE ${likePrefix} ESCAPE '\\'`,
-                ),
+                and(eq(nodesSqlite.ownerId, params.ownerId), sqlitePathPrefixCondition(node.path)),
               )
               .returning({ id: nodesSqlite.id })
               .all();
@@ -478,10 +473,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
               .update(nodesSqlite)
               .set({ deletedAt: null, updatedAt: now })
               .where(
-                and(
-                  eq(nodesSqlite.ownerId, params.ownerId),
-                  sql`${nodesSqlite.path} LIKE ${likePrefix} ESCAPE '\\'`,
-                ),
+                and(eq(nodesSqlite.ownerId, params.ownerId), sqlitePathPrefixCondition(node.path)),
               )
               .returning({ id: nodesSqlite.id })
               .all();
@@ -500,9 +492,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
       const now = params.now ?? Date.now();
 
       return db.transaction((tx): PermanentDeleteOutcome => {
-        const pathPredicates = roots.map(
-          (p) => sql`${nodesSqlite.path} LIKE ${`${escapeLikePattern(p)}%`} ESCAPE '\\'`,
-        );
+        const pathPredicates = roots.map((p) => sqlitePathPrefixCondition(p));
 
         const targetRows = tx
           .select({
@@ -581,9 +571,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
     async listActiveSubtreeNodes(params) {
       const roots = deduplicateRootPaths(params.rootPaths);
       if (roots.length === 0) return [];
-      const pathPredicates = roots.map(
-        (p) => sql`${nodesSqlite.path} LIKE ${`${escapeLikePattern(p)}%`} ESCAPE '\\'`,
-      );
+      const pathPredicates = roots.map((p) => sqlitePathPrefixCondition(p));
       return db
         .select()
         .from(nodesSqlite)
@@ -755,31 +743,43 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
         )
         .returning({ id: nodesSqlite.id });
 
-      const stuckRows = await db
+      // Split into two targeted partial-index queries so SQLite uses
+      // idx_nodes_processing_thumbnails and idx_nodes_pending_thumbnails instead of SCAN nodes.
+      const stuckProcessingRows = await db
         .select()
         .from(nodesSqlite)
         .where(
           and(
             eq(nodesSqlite.type, "FILE"),
             isNull(nodesSqlite.deletedAt),
+            eq(nodesSqlite.thumbnailStatus, "PROCESSING"),
             lt(nodesSqlite.thumbnailAttempts, maxAttempts),
-            or(
-              and(
-                eq(nodesSqlite.thumbnailStatus, "PROCESSING"),
-                or(
-                  isNull(nodesSqlite.thumbnailLockedUntil),
-                  lt(nodesSqlite.thumbnailLockedUntil, now),
-                ),
-              ),
-              and(
-                eq(nodesSqlite.thumbnailStatus, "PENDING"),
-                lt(nodesSqlite.createdAt, params.pendingBeforeMs),
-              ),
-            ),
+            or(isNull(nodesSqlite.thumbnailLockedUntil), lt(nodesSqlite.thumbnailLockedUntil, now)),
           ),
         )
         .orderBy(asc(nodesSqlite.createdAt), asc(nodesSqlite.id))
         .limit(limit);
+
+      const remainingLimit = Math.max(0, limit - stuckProcessingRows.length);
+      const stuckPendingRows =
+        remainingLimit > 0
+          ? await db
+              .select()
+              .from(nodesSqlite)
+              .where(
+                and(
+                  eq(nodesSqlite.type, "FILE"),
+                  isNull(nodesSqlite.deletedAt),
+                  eq(nodesSqlite.thumbnailStatus, "PENDING"),
+                  lt(nodesSqlite.thumbnailAttempts, maxAttempts),
+                  lt(nodesSqlite.createdAt, params.pendingBeforeMs),
+                ),
+              )
+              .orderBy(asc(nodesSqlite.createdAt), asc(nodesSqlite.id))
+              .limit(remainingLimit)
+          : [];
+
+      const stuckRows = [...stuckProcessingRows, ...stuckPendingRows];
 
       const processingIds = stuckRows
         .filter((row) => row.thumbnailStatus === "PROCESSING")
