@@ -16,7 +16,8 @@
     "lint": "biome check apps packages",
     "lint:fix": "biome check --write apps packages",
     "format": "biome format --write apps packages",
-    "test": "bun test packages/shared apps/api apps/web"
+    "test": "bun test packages/shared apps/api apps/web",
+    "verify": "bun run lint && bun run typecheck && bun test && bun run build && bunx --cwd apps/web astryx doctor --built ."
   },
   "devDependencies": {
     "@biomejs/biome": "1.9.4",

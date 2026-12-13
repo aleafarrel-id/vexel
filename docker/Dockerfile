@@ -45,16 +45,18 @@ RUN find /app/apps/api/src /app/packages/shared/src -type d -name '__tests__' -e
 # Stage 3b: Fetch official standalone 7zz binary (RAR4 + RAR5) for target architecture (zero runtime apt bloat)
 FROM --platform=$BUILDPLATFORM debian:bookworm-slim AS sevenzip
 ARG TARGETARCH
-ARG SEVENZIP_VERSION=2409
+ARG SEVENZIP_TAG=26.06
+ARG SEVENZIP_VERSION=2606
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
  && rm -rf /var/lib/apt/lists/* \
  && case "${TARGETARCH}" in \
-      amd64) ARCH_SUFFIX="x64"; EXPECTED_SHA256="914c7e20ad5ef8e4d3cf08620ff8894b28fe11b7eb99809d6930870fbe48a281" ;; \
-      arm64) ARCH_SUFFIX="arm64"; EXPECTED_SHA256="" ;; \
+      amd64) ARCH_SUFFIX="x64"; EXPECTED_SHA256="2b539cf067b2ad48e1baa5093dbaa8818b73542d1222a0ffde9dc5f2922ea62e" ;; \
+      arm64) ARCH_SUFFIX="arm64"; EXPECTED_SHA256="edcc408aacce77da5223728f2eceb5e9f6dc713b8a9df934ad21e2a7f7560627" ;; \
       *) echo "Unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
- && curl -fsSL "https://www.7-zip.org/a/7z${SEVENZIP_VERSION}-linux-${ARCH_SUFFIX}.tar.xz" -o /tmp/7z.tar.xz \
- && if [ -n "${EXPECTED_SHA256}" ]; then echo "${EXPECTED_SHA256}  /tmp/7z.tar.xz" | sha256sum -c -; fi \
+ && test -n "${EXPECTED_SHA256}" \
+ && curl -fsSL "https://github.com/ip7z/7zip/releases/download/${SEVENZIP_TAG}/7z${SEVENZIP_VERSION}-linux-${ARCH_SUFFIX}.tar.xz" -o /tmp/7z.tar.xz \
+ && echo "${EXPECTED_SHA256}  /tmp/7z.tar.xz" | sha256sum -c - \
  && mkdir -p /tmp/7z \
  && tar -xJf /tmp/7z.tar.xz -C /tmp/7z 7zz \
  && chmod 0755 /tmp/7z/7zz

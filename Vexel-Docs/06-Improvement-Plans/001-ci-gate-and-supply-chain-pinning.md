@@ -2,7 +2,7 @@
 title: "Plan 001: Add PR/Push CI Gate & Pin Docker/Actions Supply Chain"
 description: Add automated GitHub Actions CI verification, pin SHA-256 verification for arm64 7zz in Dockerfile, and pin release workflow actions to commit SHAs.
 type: plan
-status: todo
+status: done
 priority: P1
 effort: S
 risk: LOW
