@@ -22,6 +22,7 @@ import {
   VolumeMuteIcon,
 } from "../../../lib/icons";
 import { useNodeMediaSource } from "../../../lib/media-source";
+import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 import { type AudioTrackMetadata, extractAudioMetadata, formatAudioTime } from "./audio-metadata";
 
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
@@ -29,6 +30,7 @@ const SKIP_SECONDS = 10;
 
 export function AudioPreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
+  const dt = useDesktopTooltip();
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [metadata, setMetadata] = useState<AudioTrackMetadata>({
     title: null,
@@ -273,7 +275,7 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
               size="sm"
               isIconOnly
               label={isMuted ? "Unmute" : "Mute"}
-              tooltip={isMuted ? "Unmute" : "Mute"}
+              tooltip={dt(isMuted ? "Unmute" : "Mute")}
               icon={<Icon icon={isMuted || volume === 0 ? VolumeMuteIcon : VolumeIcon} size="sm" />}
               onClick={toggleMute}
             />
@@ -331,7 +333,7 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
             size="sm"
             isIconOnly
             label={isLooping ? "Disable repeat" : "Repeat track"}
-            tooltip={isLooping ? "Repeat on" : "Repeat off"}
+            tooltip={dt(isLooping ? "Repeat on" : "Repeat off")}
             icon={<Icon icon={RepeatIcon} size="sm" color={isLooping ? "accent" : "secondary"} />}
             onClick={() => setIsLooping((prev) => !prev)}
           />
@@ -340,7 +342,7 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
             size="md"
             isIconOnly
             label={`Back ${SKIP_SECONDS} seconds`}
-            tooltip={`Back ${SKIP_SECONDS}s`}
+            tooltip={dt(`Back ${SKIP_SECONDS}s`)}
             isDisabled={duration <= 0}
             icon={<Icon icon={RewindIcon} size="md" />}
             onClick={() => skipBy(-SKIP_SECONDS)}
@@ -351,7 +353,7 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
             size="lg"
             isIconOnly
             label={isPlaying ? "Pause" : "Play"}
-            tooltip={isPlaying ? "Pause" : "Play"}
+            tooltip={dt(isPlaying ? "Pause" : "Play")}
             icon={<Icon icon={isPlaying ? PauseIcon : PlayIcon} size="lg" />}
             onClick={togglePlay}
           />
@@ -360,7 +362,7 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
             size="md"
             isIconOnly
             label={`Forward ${SKIP_SECONDS} seconds`}
-            tooltip={`Forward ${SKIP_SECONDS}s`}
+            tooltip={dt(`Forward ${SKIP_SECONDS}s`)}
             isDisabled={duration <= 0}
             icon={<Icon icon={FastForwardIcon} size="md" />}
             onClick={() => skipBy(SKIP_SECONDS)}
@@ -373,7 +375,7 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
                 size="sm"
                 label={`${playbackRate}×`}
                 aria-label={`Playback speed ${playbackRate}x`}
-                tooltip="Playback speed"
+                tooltip={dt("Playback speed")}
               />
             )}
             placement="above"

@@ -4,6 +4,7 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { HStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { DetailsPaneIcon, ListIcon, RetryIcon, TilesIcon } from "../../../lib/icons";
+import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 import type { DriveViewMode } from "../../../stores/view.store";
 
 export interface DriveViewBarProps {
@@ -31,6 +32,7 @@ export function DriveViewBar({
   isDetailsOpen = false,
   onToggleDetails,
 }: DriveViewBarProps) {
+  const dt = useDesktopTooltip();
   const countLabel =
     itemCount === null
       ? ""
@@ -82,7 +84,7 @@ export function DriveViewBar({
           size="sm"
           isIconOnly
           label="Refresh"
-          tooltip="Refresh"
+          tooltip={dt("Refresh")}
           isLoading={isRefreshing}
           icon={<Icon icon={RetryIcon} size="sm" color="secondary" />}
           onClick={onRefresh}
@@ -94,7 +96,7 @@ export function DriveViewBar({
             size="sm"
             isIconOnly
             label={isDetailsOpen ? "Hide details pane" : "Show details pane"}
-            tooltip={isDetailsOpen ? "Hide details pane" : "Details"}
+            tooltip={dt(isDetailsOpen ? "Hide details pane" : "Details")}
             aria-pressed={isDetailsOpen}
             icon={
               <Icon

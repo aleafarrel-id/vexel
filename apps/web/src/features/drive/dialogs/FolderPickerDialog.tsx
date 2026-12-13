@@ -29,6 +29,7 @@ import {
   FolderSolidIcon,
 } from "../../../lib/icons";
 import { useInfiniteNodesList } from "../../../lib/queries/nodes.queries";
+import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 import { flattenUniqueNodes, shouldPrefetchNextPage } from "../browser/virtual-layout";
 import { formatNodeDate } from "../layout/drive-destinations";
 import { FolderPickerNewFolderBar } from "./FolderPickerNewFolderBar";
@@ -56,6 +57,7 @@ export function FolderPickerDialog({
   onConfirm,
 }: FolderPickerDialogProps) {
   const isOpen = mode !== null;
+  const dt = useDesktopTooltip();
   const isPhone = useMediaQuery("(max-width: 640px)");
   const [latchedMode, setLatchedMode] = useState<FolderPickerMode>("move");
   const [latchedNodes, setLatchedNodes] = useState<readonly NodeDto[]>([]);
@@ -315,7 +317,7 @@ export function FolderPickerDialog({
                 size="sm"
                 isIconOnly
                 label="Sort options"
-                tooltip="Sort options"
+                tooltip={dt("Sort options")}
                 icon={<Icon icon={FilterIcon} size="sm" />}
                 isDisabled={isPending}
               />

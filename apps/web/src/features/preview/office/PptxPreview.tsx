@@ -26,6 +26,7 @@ import {
   ZoomOutIcon,
 } from "../../../lib/icons";
 import { useNodeMediaSource } from "../../../lib/media-source";
+import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
 import { OfficeThumbSlot, paintImageBitmapToCanvas } from "./OfficeThumbSlot";
 import {
@@ -49,6 +50,7 @@ const THUMB_TARGET_WIDTH = 96;
  */
 export function PptxPreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
+  const dt = useDesktopTooltip();
   const isCompactToolbar = useMediaQuery("(max-width: 639px)");
   const isMobilePreview = useMediaQuery("(max-width: 767px)");
   const [isLandscape, setIsLandscape] = useState(false);
@@ -398,7 +400,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
               size="sm"
               isIconOnly
               label={showThumbnails ? "Hide slide thumbnails" : "Show slide thumbnails"}
-              tooltip={showThumbnails ? "Hide slides" : "Show slides"}
+              tooltip={dt(showThumbnails ? "Hide slides" : "Show slides")}
               icon={
                 <Icon icon={showThumbnails ? CollapseSidebarIcon : ExpandSidebarIcon} size="sm" />
               }
@@ -412,7 +414,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
               size="sm"
               isIconOnly
               label="Previous slide"
-              tooltip="Previous slide"
+              tooltip={dt("Previous slide")}
               isDisabled={currentSlide <= 1}
               icon={<Icon icon={ChevronLeftIcon} size="sm" />}
               onClick={() => scrollToSlide(currentSlide - 1)}
@@ -438,7 +440,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
               size="sm"
               isIconOnly
               label="Next slide"
-              tooltip="Next slide"
+              tooltip={dt("Next slide")}
               isDisabled={currentSlide >= numSlides}
               icon={<Icon icon={ChevronRightIcon} size="sm" />}
               onClick={() => scrollToSlide(currentSlide + 1)}
@@ -455,7 +457,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
                   variant="ghost"
                   size="sm"
                   label={`${zoomPercent}%`}
-                  tooltip="Zoom presets"
+                  tooltip={dt("Zoom presets")}
                   icon={<Icon icon={ChevronDownIcon} size="sm" />}
                 />
               )}
@@ -471,7 +473,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
                 size="sm"
                 isIconOnly
                 label="Zoom out"
-                tooltip="Zoom out"
+                tooltip={dt("Zoom out")}
                 isDisabled={zoomPercent <= MIN_ZOOM_PERCENT}
                 icon={<Icon icon={ZoomOutIcon} size="sm" />}
                 onClick={() => applyZoomPercent(zoomPercent - ZOOM_STEP_PERCENT)}
@@ -496,7 +498,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
                     size="sm"
                     isIconOnly
                     label="Zoom presets"
-                    tooltip="Zoom presets"
+                    tooltip={dt("Zoom presets")}
                     icon={<Icon icon={ChevronDownIcon} size="sm" />}
                   />
                 )}
@@ -510,7 +512,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
                 size="sm"
                 isIconOnly
                 label="Zoom in"
-                tooltip="Zoom in"
+                tooltip={dt("Zoom in")}
                 isDisabled={zoomPercent >= MAX_ZOOM_PERCENT}
                 icon={<Icon icon={ZoomInIcon} size="sm" />}
                 onClick={() => applyZoomPercent(zoomPercent + ZOOM_STEP_PERCENT)}
@@ -523,7 +525,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
               size="sm"
               isIconOnly
               label={isLandscape ? "Exit horizontal view" : "Horizontal slide view"}
-              tooltip={isLandscape ? "Exit horizontal view" : "Horizontal view"}
+              tooltip={dt(isLandscape ? "Exit horizontal view" : "Horizontal view")}
               icon={<Icon icon={RotateRightIcon} size="sm" />}
               onClick={() => {
                 void handleToggleLandscape();
@@ -535,7 +537,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
             size="sm"
             isIconOnly
             label="Fit to screen"
-            tooltip="Fit to screen"
+            tooltip={dt("Fit to screen")}
             icon={<Icon icon={FitPageIcon} size="sm" />}
             onClick={handleFitToScreen}
           />
@@ -544,7 +546,7 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
             size="sm"
             isIconOnly
             label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-            tooltip={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            tooltip={dt(isFullscreen ? "Exit fullscreen" : "Fullscreen")}
             icon={<Icon icon={isFullscreen ? ExitFullscreenIcon : FullscreenIcon} size="sm" />}
             onClick={handleToggleFullscreen}
           />

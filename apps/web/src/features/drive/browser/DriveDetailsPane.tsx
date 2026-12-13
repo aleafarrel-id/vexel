@@ -39,6 +39,7 @@ import {
 } from "../../../lib/icons";
 import { useNodeShares } from "../../../lib/queries/shares.queries";
 import { useAppToast } from "../../../lib/toast";
+import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 import { type DriveDestination, formatNodeDateTime } from "../layout/drive-destinations";
 import { formatNodePathLabel, formatNodeTypeLabel, formatShareAccessSummary } from "./details-meta";
 
@@ -88,6 +89,7 @@ function DetailsPaneBody({
   showHeaderClose,
 }: Omit<DriveDetailsPaneProps, "isOpen"> & { readonly showHeaderClose: boolean }) {
   const showToast = useAppToast();
+  const dt = useDesktopTooltip();
   const singleNode = selectedNodes.length === 1 ? (selectedNodes[0] ?? null) : null;
   const sharesQuery = useNodeShares(
     singleNode?.id ?? null,
@@ -435,7 +437,7 @@ function DetailsPaneBody({
             <IconButton
               icon={<Icon icon={CopyIcon} size="sm" color="secondary" />}
               label="Copy path"
-              tooltip="Copy path"
+              tooltip={dt("Copy path")}
               variant="ghost"
               size="sm"
               onClick={() => void handleCopyPath()}
@@ -518,7 +520,7 @@ export function DriveDetailsDockedPanel({ isOpen, ...props }: DriveDetailsPanePr
       aria-hidden={!isOpen || undefined}
       {...(!isOpen ? { inert: true } : {})}
     >
-      <VStack data-vexel-details-pane="" width="100%">
+      <VStack data-vexel-details-pane="">
         <DetailsPaneBody {...props} showHeaderClose />
       </VStack>
     </LayoutPanel>

@@ -1,6 +1,15 @@
 /* ==========================================================================
-   Toasts & Standard Dialog Motion
+   Toasts, Tooltips & Standard Dialog Motion
    ========================================================================== */
+.astryx-tooltip[role="tooltip"] {
+  box-sizing: border-box;
+  width: fit-content;
+  min-width: 0;
+  max-width: min(22rem, calc(100vw - var(--spacing-8)));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Keep grid-template-rows fast on enter so the toast enters at full height
    (pure horizontal slide, never diagonal) while still firing transitionend.
    Once settled, delay exit collapse by 180ms so the horizontal slide-out
@@ -131,10 +140,22 @@
     padding-block: var(--spacing-2);
     padding-inline: var(--spacing-3);
   }
+
+  [data-vexel-toast-close] {
+    display: none;
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  [data-vexel-toast-close] {
+    display: none;
+  }
 }
 
 .astryx-dialog[data-variant="standard"] {
   animation: none;
+  max-height: calc(var(--vexel-visual-vh, 100dvh) - var(--spacing-6));
+  overflow: hidden;
   opacity: 0;
   transform: scale(0.97);
   transform-origin: center;
@@ -142,11 +163,28 @@
     display 140ms allow-discrete, overlay 140ms allow-discrete;
 }
 
+/* Tall dialogs (account deletion, share, settings) keep their header/footer reachable:
+   the single content surface is the flex child that scrolls inside the clamped dialog box. */
 .astryx-dialog[data-variant="standard"][open] {
+  display: flex;
+  flex-direction: column;
   opacity: 1;
   transform: scale(1);
   transition-duration: var(--duration-fast-max);
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.astryx-dialog[data-variant="standard"] > :first-child {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+html[data-keyboard-open="true"] .astryx-dialog[data-variant="standard"][open] {
+  margin-block-start: auto;
+  margin-block-end: calc(var(--vexel-keyboard-inset, 0px) + var(--spacing-3));
 }
 
 .astryx-dialog[data-variant="standard"]::backdrop {

@@ -21,6 +21,7 @@ import {
   ZoomOutIcon,
 } from "../../../lib/icons";
 import { useNodeMediaSource } from "../../../lib/media-source";
+import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
 import {
   OFFICE_ZOOM_PRESETS,
@@ -47,6 +48,7 @@ interface VisibleSheetEntry {
  */
 export function XlsxPreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
+  const dt = useDesktopTooltip();
   const contentUrl = mediaSource.getContentUrl(node.id, { proxy: true });
   const [workbook, setWorkbook] = useState<XlsxWorkbook | null>(null);
   const [visibleSheets, setVisibleSheets] = useState<readonly VisibleSheetEntry[]>([]);
@@ -325,7 +327,7 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
                   variant="ghost"
                   size="sm"
                   label={`${zoomPercent}%`}
-                  tooltip="Zoom presets"
+                  tooltip={dt("Zoom presets")}
                   icon={<Icon icon={ChevronDownIcon} size="sm" />}
                 />
               )}
@@ -341,7 +343,7 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
                 size="sm"
                 isIconOnly
                 label="Zoom out"
-                tooltip="Zoom out"
+                tooltip={dt("Zoom out")}
                 isDisabled={zoomPercent <= MIN_ZOOM_PERCENT}
                 icon={<Icon icon={ZoomOutIcon} size="sm" />}
                 onClick={() => applyZoomPercent(zoomPercent - ZOOM_STEP_PERCENT)}
@@ -366,7 +368,7 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
                     size="sm"
                     isIconOnly
                     label="Zoom presets"
-                    tooltip="Zoom presets"
+                    tooltip={dt("Zoom presets")}
                     icon={<Icon icon={ChevronDownIcon} size="sm" />}
                   />
                 )}
@@ -380,7 +382,7 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
                 size="sm"
                 isIconOnly
                 label="Zoom in"
-                tooltip="Zoom in"
+                tooltip={dt("Zoom in")}
                 isDisabled={zoomPercent >= MAX_ZOOM_PERCENT}
                 icon={<Icon icon={ZoomInIcon} size="sm" />}
                 onClick={() => applyZoomPercent(zoomPercent + ZOOM_STEP_PERCENT)}
@@ -392,7 +394,7 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
             size="sm"
             isIconOnly
             label="Fit to width"
-            tooltip="Fit to width"
+            tooltip={dt("Fit to width")}
             icon={<Icon icon={FitPageIcon} size="sm" />}
             onClick={handleFitToWidth}
           />
@@ -401,7 +403,7 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
             size="sm"
             isIconOnly
             label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-            tooltip={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            tooltip={dt(isFullscreen ? "Exit fullscreen" : "Fullscreen")}
             icon={<Icon icon={isFullscreen ? ExitFullscreenIcon : FullscreenIcon} size="sm" />}
             onClick={handleToggleFullscreen}
           />

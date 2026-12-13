@@ -19,6 +19,7 @@ import {
   ZoomOutIcon,
 } from "../../../lib/icons";
 import { useNodeMediaSource } from "../../../lib/media-source";
+import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
 
 const MIN_ZOOM_PERCENT = 25;
@@ -28,6 +29,7 @@ const ZOOM_PRESETS = [50, 75, 100, 125, 150, 200, 300] as const;
 
 export function ImagePreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
+  const dt = useDesktopTooltip();
   const rootRef = useRef<HTMLDivElement>(null);
   const [viewportEl, setViewportEl] = useState<HTMLElement | null>(null);
   const [naturalSize, setNaturalSize] = useState<{ width: number; height: number } | null>(null);
@@ -218,7 +220,7 @@ export function ImagePreview({ node }: { readonly node: NodeDto }) {
               size="sm"
               isIconOnly
               label="Zoom out"
-              tooltip="Zoom out"
+              tooltip={dt("Zoom out")}
               isDisabled={zoomPercent <= MIN_ZOOM_PERCENT}
               icon={<Icon icon={ZoomOutIcon} size="sm" />}
               onClick={() => applyZoomPercent(zoomPercent - ZOOM_STEP_PERCENT)}
@@ -243,7 +245,7 @@ export function ImagePreview({ node }: { readonly node: NodeDto }) {
                   size="sm"
                   isIconOnly
                   label="Zoom presets"
-                  tooltip="Zoom presets"
+                  tooltip={dt("Zoom presets")}
                   icon={<Icon icon={ChevronDownIcon} size="sm" />}
                 />
               )}
@@ -257,7 +259,7 @@ export function ImagePreview({ node }: { readonly node: NodeDto }) {
               size="sm"
               isIconOnly
               label="Zoom in"
-              tooltip="Zoom in"
+              tooltip={dt("Zoom in")}
               isDisabled={zoomPercent >= MAX_ZOOM_PERCENT}
               icon={<Icon icon={ZoomInIcon} size="sm" />}
               onClick={() => applyZoomPercent(zoomPercent + ZOOM_STEP_PERCENT)}
@@ -272,7 +274,7 @@ export function ImagePreview({ node }: { readonly node: NodeDto }) {
               size="sm"
               isIconOnly
               label="Fit to screen"
-              tooltip="Fit to screen"
+              tooltip={dt("Fit to screen")}
               icon={<Icon icon={FitPageIcon} size="sm" />}
               onClick={handleFitToScreen}
             />
@@ -281,7 +283,7 @@ export function ImagePreview({ node }: { readonly node: NodeDto }) {
               size="sm"
               isIconOnly
               label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-              tooltip={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+              tooltip={dt(isFullscreen ? "Exit fullscreen" : "Fullscreen")}
               icon={<Icon icon={isFullscreen ? ExitFullscreenIcon : FullscreenIcon} size="sm" />}
               onClick={handleToggleFullscreen}
             />

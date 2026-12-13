@@ -10,6 +10,7 @@ import { type NodeDto, formatBytes } from "@vexel/shared/core";
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { CloseIcon, DetailsPaneIcon, DownloadIcon, ErrorCircleIcon } from "../../../lib/icons";
 import { useNodeMediaSource } from "../../../lib/media-source";
+import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
 import { isMarkdownFile } from "./markdown-safety";
 import { highlightCode, resolvePrismLanguage } from "./prism-highlighter";
@@ -48,6 +49,7 @@ async function fetchBoundedText(
  */
 export function TextPreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
+  const dt = useDesktopTooltip();
   const isCompact = useMediaQuery("(max-width: 639px)");
   const [content, setContent] = useState<string>("");
   const [highlightedHtml, setHighlightedHtml] = useState<string | null>(null);
@@ -222,7 +224,7 @@ export function TextPreview({ node }: { readonly node: NodeDto }) {
                     size="sm"
                     isIconOnly
                     label="Close rendered preview"
-                    tooltip="Close preview"
+                    tooltip={dt("Close preview")}
                     icon={<Icon icon={CloseIcon} size="sm" />}
                     onClick={() => setShowMarkdownPreview(false)}
                   />

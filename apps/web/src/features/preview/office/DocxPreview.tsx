@@ -25,6 +25,7 @@ import {
   ZoomOutIcon,
 } from "../../../lib/icons";
 import { useNodeMediaSource } from "../../../lib/media-source";
+import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
 import { OfficeThumbSlot, paintImageBitmapToCanvas } from "./OfficeThumbSlot";
 import {
@@ -48,6 +49,7 @@ const THUMB_TARGET_WIDTH = 92;
  */
 export function DocxPreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
+  const dt = useDesktopTooltip();
   const isCompactToolbar = useMediaQuery("(max-width: 639px)");
   const isMobilePreview = useMediaQuery("(max-width: 767px)");
   const contentUrl = mediaSource.getContentUrl(node.id, { proxy: true });
@@ -370,7 +372,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
               size="sm"
               isIconOnly
               label={showThumbnails ? "Hide page thumbnails" : "Show page thumbnails"}
-              tooltip={showThumbnails ? "Hide pages" : "Show pages"}
+              tooltip={dt(showThumbnails ? "Hide pages" : "Show pages")}
               icon={
                 <Icon icon={showThumbnails ? CollapseSidebarIcon : ExpandSidebarIcon} size="sm" />
               }
@@ -384,7 +386,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
               size="sm"
               isIconOnly
               label="Previous page"
-              tooltip="Previous page"
+              tooltip={dt("Previous page")}
               isDisabled={currentPage <= 1}
               icon={<Icon icon={ChevronLeftIcon} size="sm" />}
               onClick={() => scrollToPage(currentPage - 1)}
@@ -410,7 +412,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
               size="sm"
               isIconOnly
               label="Next page"
-              tooltip="Next page"
+              tooltip={dt("Next page")}
               isDisabled={currentPage >= numPages}
               icon={<Icon icon={ChevronRightIcon} size="sm" />}
               onClick={() => scrollToPage(currentPage + 1)}
@@ -427,7 +429,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
                   variant="ghost"
                   size="sm"
                   label={`${zoomPercent}%`}
-                  tooltip="Zoom presets"
+                  tooltip={dt("Zoom presets")}
                   icon={<Icon icon={ChevronDownIcon} size="sm" />}
                 />
               )}
@@ -443,7 +445,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
                 size="sm"
                 isIconOnly
                 label="Zoom out"
-                tooltip="Zoom out"
+                tooltip={dt("Zoom out")}
                 isDisabled={zoomPercent <= MIN_ZOOM_PERCENT}
                 icon={<Icon icon={ZoomOutIcon} size="sm" />}
                 onClick={() => applyZoomPercent(zoomPercent - ZOOM_STEP_PERCENT)}
@@ -468,7 +470,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
                     size="sm"
                     isIconOnly
                     label="Zoom presets"
-                    tooltip="Zoom presets"
+                    tooltip={dt("Zoom presets")}
                     icon={<Icon icon={ChevronDownIcon} size="sm" />}
                   />
                 )}
@@ -482,7 +484,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
                 size="sm"
                 isIconOnly
                 label="Zoom in"
-                tooltip="Zoom in"
+                tooltip={dt("Zoom in")}
                 isDisabled={zoomPercent >= MAX_ZOOM_PERCENT}
                 icon={<Icon icon={ZoomInIcon} size="sm" />}
                 onClick={() => applyZoomPercent(zoomPercent + ZOOM_STEP_PERCENT)}
@@ -494,7 +496,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
             size="sm"
             isIconOnly
             label="Fit to page"
-            tooltip="Fit to page"
+            tooltip={dt("Fit to page")}
             icon={<Icon icon={FitPageIcon} size="sm" />}
             onClick={handleFitToPage}
           />
@@ -503,7 +505,7 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
             size="sm"
             isIconOnly
             label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-            tooltip={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            tooltip={dt(isFullscreen ? "Exit fullscreen" : "Fullscreen")}
             icon={<Icon icon={isFullscreen ? ExitFullscreenIcon : FullscreenIcon} size="sm" />}
             onClick={handleToggleFullscreen}
           />

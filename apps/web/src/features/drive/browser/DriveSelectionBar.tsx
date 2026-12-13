@@ -19,6 +19,7 @@ import {
   StarSolidIcon,
   TrashIcon,
 } from "../../../lib/icons";
+import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 
 export interface DriveSelectionBarProps {
   readonly selectedNodes: readonly NodeDto[];
@@ -80,6 +81,7 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
   onPermanentDelete,
   onClearSelection,
 }: DriveSelectionBarProps) {
+  const dt = useDesktopTooltip();
   const barRef = useRef<HTMLDivElement | null>(null);
   const [barWidth, setBarWidth] = useState<number>(() =>
     typeof window !== "undefined" && window.innerWidth < 640 ? 360 : 960,
@@ -318,7 +320,7 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
             variant="secondary"
             size="sm"
             label={isCompactBar ? `${count}` : `${count} selected`}
-            tooltip={`${count} selected (clear)`}
+            tooltip={dt(`${count} selected (clear)`)}
             icon={<Icon icon={CloseIcon} size="sm" />}
             onClick={onClearSelection}
           />
@@ -328,7 +330,7 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
               size="sm"
               isIconOnly={isCompactBar}
               label="Details"
-              tooltip={isDetailsOpen ? "Hide details pane" : "Show details pane"}
+              tooltip={dt(isDetailsOpen ? "Hide details pane" : "Show details pane")}
               aria-pressed={isDetailsOpen}
               icon={
                 <Icon

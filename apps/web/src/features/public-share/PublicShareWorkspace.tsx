@@ -58,6 +58,7 @@ import {
   usePublicShareNodes,
 } from "../../lib/queries/public-share.queries";
 import { useAppToast } from "../../lib/toast";
+import { useDesktopTooltip } from "../../lib/use-desktop-tooltip";
 import { useDownloadStore } from "../../stores/download.store";
 import { useUploadStore } from "../../stores/upload.store";
 import { useViewStore } from "../../stores/view.store";
@@ -130,6 +131,7 @@ function GuestSelectionBar({
   onDelete,
   onClearSelection,
 }: GuestSelectionBarProps) {
+  const dt = useDesktopTooltip();
   const barRef = useRef<HTMLDivElement | null>(null);
   const [barWidth, setBarWidth] = useState<number>(() =>
     typeof window !== "undefined" && window.innerWidth < 640 ? 340 : 720,
@@ -289,7 +291,7 @@ function GuestSelectionBar({
           variant="secondary"
           size="sm"
           label={isCompactBar ? `${count}` : `${count} selected`}
-          tooltip={`${count} selected (clear)`}
+          tooltip={dt(`${count} selected (clear)`)}
           icon={<Icon icon={CloseIcon} size="sm" />}
           onClick={onClearSelection}
         />

@@ -21,6 +21,7 @@ import {
   useState,
 } from "react";
 import { CloseIcon, SearchIcon } from "../../lib/icons";
+import { useDesktopTooltip } from "../../lib/use-desktop-tooltip";
 import "../../styles/features/settings-dialog.css";
 import type { StorageMeterState } from "../drive/layout/storage-meter";
 import {
@@ -155,6 +156,7 @@ function DesktopSettingsView({
   ) => ReactNode;
 }) {
   const isAdmin = user?.role === "ADMIN";
+  const dt = useDesktopTooltip();
   const titleId = useId();
   const [activePanelId, setActivePanelId] = useState<SettingsPanelId>("profile");
   const [searchQuery, setSearchQuery] = useState("");
@@ -286,7 +288,7 @@ function DesktopSettingsView({
                     variant="ghost"
                     size="sm"
                     label="Close settings"
-                    tooltip="Close"
+                    tooltip={dt("Close")}
                     isDisabled={isLoggingOut}
                     icon={<Icon icon={CloseIcon} size="md" />}
                     onClick={handleClose}

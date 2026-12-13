@@ -212,16 +212,18 @@ function SlidingToastContent({
         </VStack>
       </HStack>
 
-      <VStack data-vexel-toast-close="" gap={0}>
-        <Button
-          variant="ghost"
-          size="sm"
-          isIconOnly
-          label="Dismiss notification"
-          icon={<Icon icon={CloseIcon} size="sm" color="secondary" />}
-          onClick={handleDismissClick}
-        />
-      </VStack>
+      {!isPhoneViewport && (
+        <VStack data-vexel-toast-close="" gap={0}>
+          <Button
+            variant="ghost"
+            size="sm"
+            isIconOnly
+            label="Dismiss notification"
+            icon={<Icon icon={CloseIcon} size="sm" color="secondary" />}
+            onClick={handleDismissClick}
+          />
+        </VStack>
+      )}
     </HStack>
   );
 }

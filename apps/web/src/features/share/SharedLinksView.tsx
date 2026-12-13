@@ -39,6 +39,7 @@ import { copyTextToClipboard } from "../../lib/clipboard";
 import { ErrorCircleIcon, FileIcon, LockIcon, RetryIcon } from "../../lib/icons";
 import { useOwnerShares, useRevokeShares } from "../../lib/queries/shares.queries";
 import { useAppToast } from "../../lib/toast";
+import { useDesktopTooltip } from "../../lib/use-desktop-tooltip";
 import { blurFocusedRowControl, useDriveSelection } from "../drive/browser/use-drive-selection";
 import { ConfirmDeleteDialog } from "../drive/dialogs/DriveDialogs";
 import type { DriveDestination } from "../drive/layout/drive-destinations";
@@ -165,6 +166,7 @@ export function SharedLinksView({
   onNavigateFolder,
 }: SharedLinksViewProps) {
   const showToast = useAppToast();
+  const dt = useDesktopTooltip();
   const sharesQuery = useOwnerShares(true);
   const { mutate: revokeShares } = useRevokeShares();
 
@@ -559,7 +561,7 @@ export function SharedLinksView({
               size="sm"
               isIconOnly
               label="Refresh"
-              tooltip="Refresh"
+              tooltip={dt("Refresh")}
               isDisabled={sharesQuery.isFetching}
               icon={<Icon icon={RetryIcon} size="sm" />}
               onClick={() => void sharesQuery.refetch()}

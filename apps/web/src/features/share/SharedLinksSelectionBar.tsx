@@ -14,6 +14,7 @@ import {
   SettingsIcon,
   TrashIcon,
 } from "../../lib/icons";
+import { useDesktopTooltip } from "../../lib/use-desktop-tooltip";
 import { getShareStateLabel } from "./share-form";
 
 export interface SharedLinksSelectionBarProps {
@@ -57,6 +58,7 @@ export function SharedLinksSelectionBar({
   onStopSharing,
   onClearSelection,
 }: SharedLinksSelectionBarProps) {
+  const dt = useDesktopTooltip();
   const barRef = useRef<HTMLDivElement | null>(null);
   const [barWidth, setBarWidth] = useState<number>(() =>
     typeof window !== "undefined" && window.innerWidth < 640 ? 360 : 960,
@@ -236,7 +238,7 @@ export function SharedLinksSelectionBar({
           variant="secondary"
           size="sm"
           label={isCompactBar ? `${count}` : `${count} selected`}
-          tooltip={`${count} selected (clear)`}
+          tooltip={dt(`${count} selected (clear)`)}
           icon={<Icon icon={CloseIcon} size="sm" />}
           onClick={onClearSelection}
         />

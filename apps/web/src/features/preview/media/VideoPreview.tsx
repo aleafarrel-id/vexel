@@ -25,6 +25,7 @@ import {
   VolumeMuteIcon,
 } from "../../../lib/icons";
 import { useNodeMediaSource } from "../../../lib/media-source";
+import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 import { formatMediaTime } from "./media-time";
 
 const PLAYBACK_RATES = [0.5, 0.75, 1, 1.25, 1.5, 2] as const;
@@ -40,7 +41,9 @@ const CONTROLS_IDLE_MS = 2800;
  */
 export function VideoPreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
+  const dt = useDesktopTooltip();
   const stageRef = useRef<HTMLElement | null>(null);
+  const controlsRef = useRef<HTMLDivElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hideTimerRef = useRef<number | null>(null);
   const pendingRecoveryRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
@@ -299,6 +302,20 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
   const shouldHideControls =
     isPlaying && !controlsVisible && !isPointerInControls && scrubTime === null;
 
+  // A pointer-focused control (e.g. the scrubber thumb after a drag) keeps its tooltip open
+  // while the dock fades out. Release pointer focus once the dock hides; keyboard focus stays.
+  useEffect(() => {
+    if (!shouldHideControls) return;
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      controlsRef.current?.contains(active) &&
+      !active.matches(":focus-visible")
+    ) {
+      active.blur();
+    }
+  }, [shouldHideControls]);
+
   if (hasError) {
     return (
       <Center axis="both" height="100%" width="100%" padding={6}>
@@ -446,6 +463,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
 
         {/* Bottom Auto-Hiding Control Dock */}
         <VStack
+          ref={controlsRef}
           data-vexel-video-controls=""
           data-vexel-media-scrubber=""
           width="100%"
@@ -500,7 +518,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
                 size="sm"
                 isIconOnly
                 label={isPlaying ? "Pause" : "Play"}
-                tooltip={isPlaying ? "Pause (Space)" : "Play (Space)"}
+                tooltip={dt(isPlaying ? "Pause (Space)" : "Play (Space)")}
                 icon={<Icon icon={isPlaying ? PauseIcon : PlayIcon} size="md" />}
                 onClick={togglePlay}
               />
@@ -509,7 +527,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
                 size="sm"
                 isIconOnly
                 label={`Back ${SKIP_SECONDS} seconds`}
-                tooltip={`Back ${SKIP_SECONDS}s (J)`}
+                tooltip={dt(`Back ${SKIP_SECONDS}s (J)`)}
                 isDisabled={duration <= 0}
                 icon={<Icon icon={RewindIcon} size="sm" />}
                 onClick={() => skipBy(-SKIP_SECONDS)}
@@ -519,7 +537,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
                 size="sm"
                 isIconOnly
                 label={`Forward ${SKIP_SECONDS} seconds`}
-                tooltip={`Forward ${SKIP_SECONDS}s (L)`}
+                tooltip={dt(`Forward ${SKIP_SECONDS}s (L)`)}
                 isDisabled={duration <= 0}
                 icon={<Icon icon={FastForwardIcon} size="sm" />}
                 onClick={() => skipBy(SKIP_SECONDS)}
@@ -531,7 +549,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
                   size="sm"
                   isIconOnly
                   label={isMuted ? "Unmute" : "Mute"}
-                  tooltip={isMuted ? "Unmute (M)" : "Mute (M)"}
+                  tooltip={dt(isMuted ? "Unmute (M)" : "Mute (M)")}
                   icon={
                     <Icon icon={isMuted || volume === 0 ? VolumeMuteIcon : VolumeIcon} size="sm" />
                   }
@@ -565,7 +583,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
                 size="sm"
                 isIconOnly
                 label={isLooping ? "Disable repeat" : "Repeat video"}
-                tooltip={isLooping ? "Repeat on" : "Repeat off"}
+                tooltip={dt(isLooping ? "Repeat on" : "Repeat off")}
                 icon={
                   <Icon icon={RepeatIcon} size="sm" color={isLooping ? "accent" : "secondary"} />
                 }
@@ -578,7 +596,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
                     variant="ghost"
                     size="sm"
                     label={`${playbackRate}×`}
-                    tooltip="Playback speed"
+                    tooltip={dt("Playback speed")}
                   />
                 )}
                 placement="above"
@@ -592,7 +610,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
                   size="sm"
                   isIconOnly
                   label={isPiPActive ? "Exit picture-in-picture" : "Picture-in-picture"}
-                  tooltip={isPiPActive ? "Exit picture-in-picture" : "Picture-in-picture"}
+                  tooltip={dt(isPiPActive ? "Exit picture-in-picture" : "Picture-in-picture")}
                   icon={
                     <Icon
                       icon={PictureInPictureIcon}
@@ -608,7 +626,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
                 size="sm"
                 isIconOnly
                 label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-                tooltip={isFullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)"}
+                tooltip={dt(isFullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)")}
                 icon={<Icon icon={isFullscreen ? ExitFullscreenIcon : FullscreenIcon} size="sm" />}
                 onClick={toggleFullscreen}
               />
