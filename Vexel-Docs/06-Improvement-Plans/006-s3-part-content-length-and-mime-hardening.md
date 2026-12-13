@@ -2,7 +2,7 @@
 title: "Plan 006: Enforce Presigned S3 Part ContentLength & Inline PDF/MIME Hardening"
 description: Sign exact ContentLength on presigned S3 UploadPartCommand URLs to close uncompleted-part storage abuse, add sandbox CSP to inline PDF/text responses, and replace the attachment MIME denylist with allowlist normalization.
 type: plan
-status: todo
+status: done
 priority: P1
 effort: M
 risk: MED

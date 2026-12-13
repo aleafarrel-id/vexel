@@ -246,8 +246,10 @@ export function resolveContentDisposition(params: {
   const encodedUtf8 = encodeURIComponent(params.fileName);
   const contentDispositionHeader = `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`;
 
+  // Allowlist normalization: all non-inline attachments are served as `application/octet-stream`
+  // so unlisted active XML/HTML/script types can never execute in browsers or S3 previews.
   const safeContentType =
-    dispositionType === "attachment" && DANGEROUS_ATTACHMENT_MIME_TYPES.has(effectiveMime)
+    dispositionType === "attachment"
       ? "application/octet-stream"
       : effectiveMime === "text/plain"
         ? "text/plain; charset=utf-8"
@@ -257,7 +259,11 @@ export function resolveContentDisposition(params: {
     "X-Content-Type-Options": "nosniff",
   };
 
-  if (dispositionType === "attachment") {
+  if (
+    dispositionType === "attachment" ||
+    effectiveMime === "application/pdf" ||
+    effectiveMime === "text/plain"
+  ) {
     securityHeaders["Content-Security-Policy"] = "default-src 'none'; sandbox";
   }
 

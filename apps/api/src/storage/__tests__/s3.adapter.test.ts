@@ -405,4 +405,40 @@ describe("S3CompatibleAdapter (R2 / AWS S3 / Supabase / MinIO Protocol)", () => 
     expect(url.startsWith("https://storage.vexel.example/")).toBe(true);
     expect(url).toContain("X-Amz-Signature=");
   });
+
+  it("binds ContentLength into presigned UploadPart URLs and normalizes unsafe multipart ContentType (Plan 006)", async () => {
+    const key = `blobs/${Bun.randomUUIDv7()}`;
+    const { providerUploadId } = await adapter.initMultipartUpload({
+      key,
+      mimeType: "application/xslt+xml",
+    });
+
+    const signedPartUrl = await adapter.getPresignedPartUploadUrl({
+      key,
+      providerUploadId,
+      partNumber: 1,
+      expiresInSec: 300,
+      contentLength: 1024,
+    });
+    const parsedUrl = new URL(signedPartUrl);
+    const signedHeaders = parsedUrl.searchParams.get("X-Amz-SignedHeaders") ?? "";
+    expect(signedHeaders.toLowerCase()).toContain("content-length");
+
+    // Uploading a part and completing verifies stored object ContentType was normalized
+    const partBytes = new Uint8Array(16).fill(65);
+    const uploaded = await adapter.uploadPart({
+      key,
+      providerUploadId,
+      partNumber: 1,
+      data: partBytes,
+    });
+    await adapter.completeMultipartUpload({
+      key,
+      providerUploadId,
+      parts: [{ partNumber: 1, etag: uploaded.etag }],
+    });
+    const stored = s3Server.objects.get(`tenant-alpha/${key}`);
+    expect(stored).toBeDefined();
+    expect(stored?.contentType).toBe("application/octet-stream");
+  });
 });

@@ -40,6 +40,32 @@ describe("@vexel/shared security & domain helpers", () => {
       forceDownload: true,
     });
     expect(forced.dispositionType).toBe("attachment");
+    expect(forced.safeContentType).toBe("application/octet-stream");
+  });
+
+  it("attaches sandbox CSP to inline PDF/text and allowlist-normalizes unlisted active XML attachments (Plan 006)", () => {
+    const pdf = resolveContentDisposition({
+      mimeType: "application/pdf",
+      fileName: "report.pdf",
+    });
+    expect(pdf.dispositionType).toBe("inline");
+    expect(pdf.safeContentType).toBe("application/pdf");
+    expect(pdf.securityHeaders["Content-Security-Policy"]).toBe("default-src 'none'; sandbox");
+
+    const plain = resolveContentDisposition({
+      mimeType: "text/plain",
+      fileName: "notes.txt",
+    });
+    expect(plain.dispositionType).toBe("inline");
+    expect(plain.safeContentType).toBe("text/plain; charset=utf-8");
+    expect(plain.securityHeaders["Content-Security-Policy"]).toBe("default-src 'none'; sandbox");
+
+    for (const mime of ["application/xslt+xml", "application/mathml+xml", "multipart/related"]) {
+      const res = resolveContentDisposition({ mimeType: mime, fileName: "payload.bin" });
+      expect(res.dispositionType).toBe("attachment");
+      expect(res.safeContentType).toBe("application/octet-stream");
+      expect(res.securityHeaders["Content-Security-Policy"]).toBe("default-src 'none'; sandbox");
+    }
   });
 
   it("normalizes filenames to NFC and rejects traversal or slash characters", () => {

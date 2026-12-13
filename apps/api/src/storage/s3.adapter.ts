@@ -15,7 +15,13 @@ import {
   UploadPartCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { type DiskSpace, StorageKeySchema, resolveContentDisposition } from "@vexel/shared";
+import {
+  type DiskSpace,
+  SAFE_INLINE_MIME_TYPES,
+  StorageKeySchema,
+  normalizeMimeType,
+  resolveContentDisposition,
+} from "@vexel/shared";
 import { AppError } from "../errors/app-error";
 import type {
   ByteRange,
@@ -531,11 +537,16 @@ export class S3CompatibleAdapter implements StorageAdapter {
     mimeType: string;
   }): Promise<{ providerUploadId: string }> {
     const objectKey = this.resolveObjectKey(params.key);
+    const normalizedMime = normalizeMimeType(params.mimeType);
+    const safeStoredContentType =
+      normalizedMime && SAFE_INLINE_MIME_TYPES.has(normalizedMime)
+        ? normalizedMime
+        : "application/octet-stream";
     const created = await this.client.send(
       new CreateMultipartUploadCommand({
         Bucket: this.bucket,
         Key: objectKey,
-        ContentType: params.mimeType || "application/octet-stream",
+        ContentType: safeStoredContentType,
       }),
     );
     if (!created.UploadId) {
@@ -714,6 +725,7 @@ export class S3CompatibleAdapter implements StorageAdapter {
     providerUploadId: string;
     partNumber: number;
     expiresInSec: number;
+    contentLength?: number | undefined;
   }): Promise<string> {
     const objectKey = this.resolveObjectKey(params.key);
     const command = new UploadPartCommand({
@@ -721,6 +733,7 @@ export class S3CompatibleAdapter implements StorageAdapter {
       Key: objectKey,
       UploadId: params.providerUploadId,
       PartNumber: params.partNumber,
+      ...(params.contentLength !== undefined ? { ContentLength: params.contentLength } : {}),
     });
 
     return getSignedUrl(this.presignClient, command, {

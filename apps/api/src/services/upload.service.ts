@@ -251,11 +251,18 @@ export class UploadService {
       throw new AppError("INTERNAL_ERROR", 500, "Upload session is missing providerUploadId.");
     }
 
+    const expectedPartBytes =
+      params.partNumber === session.totalParts
+        ? session.totalSize - (session.totalParts - 1) * session.chunkSize
+        : session.chunkSize;
+    const contentLength = Math.max(1, Math.min(session.chunkSize, expectedPartBytes));
+
     const url = await this.storage.getPresignedPartUploadUrl({
       key: session.storageKey,
       providerUploadId: session.providerUploadId,
       partNumber: params.partNumber,
       expiresInSec: PART_URL_TTL_SEC,
+      contentLength,
     });
 
     return { url, expiresInSec: PART_URL_TTL_SEC };

@@ -112,5 +112,6 @@ export interface StorageAdapter {
     providerUploadId: string;
     partNumber: number;
     expiresInSec: number;
+    contentLength?: number | undefined;
   }): Promise<string>;
 }
