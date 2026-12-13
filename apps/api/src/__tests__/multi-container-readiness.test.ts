@@ -560,7 +560,8 @@ describe("Multi-container HTTP readiness, immutable thumbnail caching, housekeep
     });
     expect(await cfRes.text()).toBe("203.0.113.10");
 
-    // TRUST_PROXY=true (non-Cloudflare): ignores spoofed CF-Connecting-IP and prefers X-Real-IP
+    // TRUST_PROXY=true (non-Cloudflare): ignores spoofed CF-Connecting-IP and X-Real-IP,
+    // preferring the rightmost proxy-appended IP in X-Forwarded-For
     const nonCfRes = await trustedApp.request("http://localhost/ip", {
       headers: {
         "CF-Connecting-IP": "203.0.113.10",
@@ -568,7 +569,15 @@ describe("Multi-container HTTP readiness, immutable thumbnail caching, housekeep
         "X-Real-IP": "192.0.2.5",
       },
     });
-    expect(await nonCfRes.text()).toBe("192.0.2.5");
+    expect(await nonCfRes.text()).toBe("10.0.0.1");
+
+    // TRUST_PROXY=true without X-Forwarded-For: falls back to X-Real-IP
+    const realIpFallbackRes = await trustedApp.request("http://localhost/ip", {
+      headers: {
+        "X-Real-IP": "192.0.2.5",
+      },
+    });
+    expect(await realIpFallbackRes.text()).toBe("192.0.2.5");
 
     // TRUST_PROXY=true without X-Real-IP: uses rightmost proxy-appended IP in X-Forwarded-For
     const xffRes = await trustedApp.request("http://localhost/ip", {

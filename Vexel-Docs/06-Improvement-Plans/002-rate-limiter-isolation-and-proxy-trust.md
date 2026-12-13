@@ -2,7 +2,7 @@
 title: "Plan 002: Isolate Rate Limiters, Fix O(N) Prune & Harden Proxy Header Trust"
 description: Isolate SlidingWindowRateLimiter per route family, cap O(N) prune thrashing, stop trusting X-Real-IP ahead of X-Forwarded-For, and use rightmost X-Forwarded-Host/Proto.
 type: plan
-status: todo
+status: done
 priority: P1
 effort: S
 risk: LOW

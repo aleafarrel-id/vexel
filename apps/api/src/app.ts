@@ -57,7 +57,11 @@ export function createApp(deps: AppDependencies) {
   // Ensure persistent HMAC secret is initialized in <DATA_DIR>/config/secret.key
   const appSecret = resolveAppSecret(deps.env);
 
-  const rateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
+  // Isolate rate-limiter bucket maps by route family so unauthenticated public-share
+  // token spraying can never evict auth/setup/API brute-force counters.
+  const authRateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
+  const shareRateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
+  const apiRateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
   const thumbnailCache = new ThumbnailCache({
     maxBytes: deps.env.THUMBNAIL_CACHE_MAX_MB * 1024 * 1024,
   });
@@ -174,7 +178,7 @@ export function createApp(deps: AppDependencies) {
     env: deps.env,
     repos: deps.db.repos,
     shareService,
-    rateLimiter,
+    rateLimiter: shareRateLimiter,
   });
 
   const app = baseApp
@@ -186,7 +190,7 @@ export function createApp(deps: AppDependencies) {
         storage: deps.storage,
         authService,
         archiveInspector,
-        rateLimiter,
+        rateLimiter: authRateLimiter,
         isDraining,
       }),
     )
@@ -196,7 +200,7 @@ export function createApp(deps: AppDependencies) {
         env: deps.env,
         repos: deps.db.repos,
         authService,
-        rateLimiter,
+        rateLimiter: authRateLimiter,
       }),
     )
     .route(
@@ -205,7 +209,7 @@ export function createApp(deps: AppDependencies) {
         env: deps.env,
         repos: deps.db.repos,
         nodeService,
-        rateLimiter,
+        rateLimiter: apiRateLimiter,
       }),
     )
     .route("/api/shares", shareRoutes.ownerRoutes)
@@ -217,7 +221,7 @@ export function createApp(deps: AppDependencies) {
         repos: deps.db.repos,
         uploadService,
         shareService,
-        rateLimiter,
+        rateLimiter: apiRateLimiter,
       }),
     )
     .route(
@@ -242,7 +246,7 @@ export function createApp(deps: AppDependencies) {
     archiveInspector,
     housekeepingJob,
     thumbnailCache,
-    rateLimiter,
+    rateLimiter: authRateLimiter,
     logger,
   };
 }

@@ -1,5 +1,5 @@
 import type { Context, MiddlewareHandler } from "hono";
-import type { AppEnv } from "../config/env";
+import { type AppEnv, extractRightmostHeaderValue } from "../config/env";
 import { AppError } from "../errors/app-error";
 
 const SAFE_METHODS: ReadonlySet<string> = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -20,13 +20,13 @@ function tryParseOrigin(urlLike: string): string | null {
 function resolveRequestTargetOrigin(c: Context, env: AppEnv): string | null {
   const url = tryParseOrigin(c.req.url);
   const rawHost =
-    (env.TRUST_PROXY ? c.req.header("x-forwarded-host")?.split(",")[0]?.trim() : undefined) ??
+    (env.TRUST_PROXY ? extractRightmostHeaderValue(c.req.header("x-forwarded-host")) : undefined) ??
     c.req.header("host")?.trim();
 
-  if (!rawHost) return url;
+  if (!rawHost || /[\s/\\@]/.test(rawHost)) return url;
 
   const forwardedProto = env.TRUST_PROXY
-    ? c.req.header("x-forwarded-proto")?.split(",")[0]?.trim()
+    ? extractRightmostHeaderValue(c.req.header("x-forwarded-proto"))?.toLowerCase()
     : undefined;
   const scheme =
     forwardedProto === "https" || forwardedProto === "http"

@@ -1,9 +1,17 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { getConnInfo } from "hono/bun";
-import type { AppEnv } from "../config/env";
+import { type AppEnv, extractRightmostHeaderValue } from "../config/env";
 import { AppError } from "../errors/app-error";
 
 const MAX_RATE_LIMIT_BUCKETS = 10_000;
+const MIN_PRUNE_INTERVAL_MS = 5_000;
+const SAFE_IP_LITERAL_REGEX = /^[0-9a-fA-F.:]{2,64}$/;
+
+function sanitizeIpCandidate(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  const trimmed = value.trim();
+  return SAFE_IP_LITERAL_REGEX.test(trimmed) ? trimmed : undefined;
+}
 
 interface RateLimitBucket {
   timestamps: number[];
@@ -13,23 +21,21 @@ interface RateLimitBucket {
 export function resolveClientIp(c: Context, env: AppEnv): string {
   if (env.TRUST_PROXY) {
     if (env.TRUST_CLOUDFLARE) {
-      const cfIp = c.req.header("cf-connecting-ip")?.trim();
+      const cfIp = sanitizeIpCandidate(c.req.header("cf-connecting-ip"));
       if (cfIp) return cfIp;
     }
 
-    const realIp = c.req.header("x-real-ip")?.trim();
-    if (realIp) return realIp;
-
+    // Prefer the rightmost X-Forwarded-For entry appended by the trusted edge proxy
+    // over X-Real-IP, because Caddy/Traefik/Cloudflare/ALB append X-Forwarded-For
+    // without stripping a client-spoofed X-Real-IP header.
     const forwardedFor = c.req.header("x-forwarded-for");
-    if (forwardedFor) {
-      // Use the rightmost entry appended by the trusted edge proxy rather than the
-      // client-spoofable leftmost entry.
-      const entries = forwardedFor
-        .split(",")
-        .map((part) => part.trim())
-        .filter((part) => part.length > 0);
-      const rightmostIp = entries[entries.length - 1];
-      if (rightmostIp) return rightmostIp;
+    const rightmostIp = sanitizeIpCandidate(extractRightmostHeaderValue(forwardedFor));
+    if (rightmostIp) return rightmostIp;
+
+    // Fallback to X-Real-IP only when X-Forwarded-For is absent (e.g. custom Nginx).
+    if (!forwardedFor) {
+      const realIp = sanitizeIpCandidate(c.req.header("x-real-ip"));
+      if (realIp) return realIp;
     }
   }
   try {
@@ -45,6 +51,7 @@ export class SlidingWindowRateLimiter {
   private readonly buckets = new Map<string, RateLimitBucket>();
   private readonly maxBuckets: number;
   private opsSinceCleanup = 0;
+  private lastPruneAt = 0;
 
   constructor(maxBuckets = MAX_RATE_LIMIT_BUCKETS) {
     this.maxBuckets = Math.max(16, maxBuckets);
@@ -81,7 +88,9 @@ export class SlidingWindowRateLimiter {
     }
 
     if (!existing && this.buckets.size >= this.maxBuckets) {
-      this.prune(now);
+      if (now - this.lastPruneAt >= MIN_PRUNE_INTERVAL_MS) {
+        this.prune(now);
+      }
       while (this.buckets.size >= this.maxBuckets) {
         const oldestKey = this.buckets.keys().next().value;
         if (oldestKey === undefined) break;
@@ -96,6 +105,7 @@ export class SlidingWindowRateLimiter {
   }
 
   private prune(now: number): void {
+    this.lastPruneAt = now;
     for (const [key, bucket] of this.buckets.entries()) {
       const cutoff = now - bucket.windowMs;
       const filtered = bucket.timestamps.filter((ts) => ts > cutoff);

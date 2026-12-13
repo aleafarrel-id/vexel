@@ -102,7 +102,16 @@ describe("Backend Hardening: Rate Limiter & Chained Proxy Cookies", () => {
     expect(limiter.size).toBeLessThanOrEqual(32);
   });
 
-  it("parses chained X-Forwarded-Proto headers accurately when TRUST_PROXY=true", () => {
+  it("parses chained X-Forwarded-Proto headers using the rightmost proxy entry when TRUST_PROXY=true", () => {
+    expect(
+      resolveCookieSecure({
+        cookieSecureEnv: "auto",
+        appUrl: "http://localhost:8080",
+        trustProxy: true,
+        forwardedProtoHeader: "http, https",
+      }),
+    ).toBe(true);
+
     expect(
       resolveCookieSecure({
         cookieSecureEnv: "auto",
@@ -110,7 +119,7 @@ describe("Backend Hardening: Rate Limiter & Chained Proxy Cookies", () => {
         trustProxy: true,
         forwardedProtoHeader: "https, http",
       }),
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       resolveCookieSecure({
@@ -126,7 +135,7 @@ describe("Backend Hardening: Rate Limiter & Chained Proxy Cookies", () => {
         cookieSecureEnv: "auto",
         appUrl: "http://localhost:8080",
         trustProxy: false,
-        forwardedProtoHeader: "https, http",
+        forwardedProtoHeader: "http, https",
       }),
     ).toBe(false);
   });

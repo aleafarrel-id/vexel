@@ -136,6 +136,20 @@ export function parseEnv(rawEnv: Record<string, string | undefined> = process.en
 }
 
 /**
+ * Extracts the rightmost non-empty value from a comma-separated proxy header
+ * (`X-Forwarded-For`, `X-Forwarded-Host`, `X-Forwarded-Proto`) appended by
+ * the trusted edge reverse proxy, preventing client-spoofed leftmost entries.
+ */
+export function extractRightmostHeaderValue(header: string | undefined): string | undefined {
+  if (!header) return undefined;
+  const entries = header
+    .split(",")
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  return entries[entries.length - 1];
+}
+
+/**
  * Dynamically determines Cookie Secure flag so plain HTTP LAN (CasaOS/ZimaOS) works
  * without infinite login loops while HTTPS deployments stay hardened.
  */
@@ -149,8 +163,8 @@ export function resolveCookieSecure(params: {
   if (params.cookieSecureEnv === "false") return false;
   if (params.appUrl.startsWith("https://")) return true;
   if (params.trustProxy) {
-    const primaryProto = params.forwardedProtoHeader?.split(",")[0]?.trim().toLowerCase();
-    if (primaryProto === "https") return true;
+    const rightmostProto = extractRightmostHeaderValue(params.forwardedProtoHeader)?.toLowerCase();
+    if (rightmostProto === "https") return true;
   }
   return false;
 }

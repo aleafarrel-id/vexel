@@ -57,6 +57,16 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
   const requireAuth = createRequireAuth(deps.repos);
   const { env, shareService, rateLimiter } = deps;
 
+  // Coarse per-IP cap across all share tokens prevents single-IP token spraying
+  // from filling the share limiter's bucket map.
+  const unlockIpRateLimit = createRateLimitMiddleware({
+    limiter: rateLimiter,
+    env,
+    keyPrefix: "share-unlock-ip",
+    maxRequests: 30,
+    windowMs: 5 * 60 * 1000,
+  });
+
   const unlockRateLimit = createRateLimitMiddleware({
     limiter: rateLimiter,
     env,
@@ -141,9 +151,10 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
       );
       return c.json({ info }, 200);
     })
-    // POST /api/s/:token/unlock - rate-limited (5 / 5m / IP+token) password verification
+    // POST /api/s/:token/unlock - rate-limited (30 / 5m / IP + 5 / 5m / IP+token) password verification
     .post(
       "/:token/unlock",
+      unlockIpRateLimit,
       unlockRateLimit,
       zValidator("param", TokenParamSchema, zodHook),
       zValidator("json", UnlockShareSchema, zodHook),

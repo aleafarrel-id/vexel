@@ -24,7 +24,12 @@ import {
   createPgRepositories,
   initializeDatabase,
 } from "../db";
-import { createSecurityHeadersMiddleware } from "../middleware/error.middleware";
+import { createCsrfMiddleware } from "../middleware/csrf.middleware";
+import {
+  createErrorHandler,
+  createSecurityHeadersMiddleware,
+} from "../middleware/error.middleware";
+import { SlidingWindowRateLimiter, resolveClientIp } from "../middleware/rate-limit.middleware";
 import { LocalDiskAdapter } from "../storage/local.adapter";
 import { S3CompatibleAdapter } from "../storage/s3.adapter";
 
@@ -1020,6 +1025,143 @@ describe("Security Audit Remediations (VEX-SEC-014..020)", () => {
         headers: { Cookie: cookie },
       });
       expect(missingRes.status).toBe(404);
+    } finally {
+      await thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
+});
+
+describe("Security Remediations: Rate Limiter Isolation & Proxy Header Hardening (Plan 002)", () => {
+  it("resolves rightmost X-Forwarded-For ahead of forged X-Real-IP under TRUST_PROXY=true", async () => {
+    const env = parseEnv({
+      NODE_ENV: "test",
+      TRUST_PROXY: "true",
+      TRUST_CLOUDFLARE: "false",
+    });
+    const probeApp = new Hono();
+    probeApp.get("/ip", (c) => c.text(resolveClientIp(c, env)));
+
+    const res = await probeApp.request("http://localhost:8080/ip", {
+      headers: {
+        "X-Forwarded-For": "198.51.100.9, 203.0.113.5",
+        "X-Real-IP": "192.0.2.77",
+      },
+    });
+    expect(await res.text()).toBe("203.0.113.5");
+
+    // Falls back to X-Real-IP only when X-Forwarded-For is absent
+    const fallbackRes = await probeApp.request("http://localhost:8080/ip", {
+      headers: { "X-Real-IP": "192.0.2.77" },
+    });
+    expect(await fallbackRes.text()).toBe("192.0.2.77");
+  });
+
+  it("reads rightmost X-Forwarded-Host and X-Forwarded-Proto in CSRF target origin", async () => {
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: "http://localhost:8080",
+      TRUST_PROXY: "true",
+    });
+    const probeApp = new Hono();
+    probeApp.onError(
+      createErrorHandler({
+        error: () => undefined,
+        warn: () => undefined,
+        info: () => undefined,
+        debug: () => undefined,
+      } as unknown as Parameters<typeof createErrorHandler>[0]),
+    );
+    probeApp.use("*", createCsrfMiddleware(env));
+    probeApp.post("/mutate", (c) => c.json({ ok: true }));
+
+    // Client spoofs leftmost X-Forwarded-Host: evil.example while proxy appends drive.example
+    const spoofed = await probeApp.request("http://localhost:8080/mutate", {
+      method: "POST",
+      headers: {
+        Origin: "https://evil.example",
+        "X-Forwarded-Host": "evil.example, drive.example",
+        "X-Forwarded-Proto": "http, https",
+      },
+    });
+    expect(spoofed.status).toBe(403);
+
+    // Legitimate origin matching rightmost proxy-appended host+proto succeeds
+    const valid = await probeApp.request("http://localhost:8080/mutate", {
+      method: "POST",
+      headers: {
+        Origin: "https://drive.example",
+        "X-Forwarded-Host": "evil.example, drive.example",
+        "X-Forwarded-Proto": "http, https",
+      },
+    });
+    expect(valid.status).toBe(200);
+  });
+
+  it("caps SlidingWindowRateLimiter capacity cleanly without O(N) prune thrashing", () => {
+    const limiter = new SlidingWindowRateLimiter(16);
+    const now = 1_700_000_000_000;
+    for (let i = 0; i < 200; i += 1) {
+      const res = limiter.consume({
+        key: `spray:${i}`,
+        maxRequests: 5,
+        windowMs: 60_000,
+        now: now + i,
+      });
+      expect(res.allowed).toBe(true);
+    }
+    expect(limiter.size).toBeLessThanOrEqual(16);
+  });
+
+  it("isolates public-share unlock spraying from auth limiter and enforces coarse IP cap", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-rl-iso-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      DATA_DIR: tempDir,
+      STORAGE_DRIVER: "local",
+      TRUST_PROXY: "true",
+    });
+    const db = await initializeDatabase(env);
+    const storage = new LocalDiskAdapter(join(tempDir, "blobs"));
+    const { app, thumbnailService } = createApp({ env, db, storage });
+
+    try {
+      // Exhaust coarse IP unlock limit (30 / 5m) with distinct random tokens from one IP
+      const attackerIp = "203.0.113.42";
+      let hit429 = false;
+      for (let i = 0; i < 35; i += 1) {
+        const res = await app.request(`${APP_ORIGIN}/api/s/random-token-${i}/unlock`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: APP_ORIGIN,
+            "X-Forwarded-For": attackerIp,
+          },
+          body: JSON.stringify({ password: "wrong" }),
+        });
+        if (res.status === 429) {
+          hit429 = true;
+          break;
+        }
+      }
+      expect(hit429).toBe(true);
+
+      // Auth limiter must remain isolated (not evicted or affected by share-unlock spraying)
+      const loginRes = await app.request(`${APP_ORIGIN}/api/auth/login`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: APP_ORIGIN,
+          "X-Forwarded-For": attackerIp,
+        },
+        body: JSON.stringify({ email: "nobody@vexel.local", password: "wrong-password-123" }),
+      });
+      expect(loginRes.status).toBe(401);
     } finally {
       await thumbnailService.stop();
       await db.close();
