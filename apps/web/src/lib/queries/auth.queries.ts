@@ -20,8 +20,8 @@ function cleanupSessionCaches(): void {
   void import("../../features/drive/downloads/download-engine")
     .then((mod) => mod.resetAllDownloadTasks())
     .catch(() => undefined);
-  void import("../../features/preview/media/video-thumbnail")
-    .then((mod) => mod.clearVideoThumbnailCache())
+  void import("../../features/preview/client-thumbnail")
+    .then((mod) => mod.clearClientThumbnailCache())
     .catch(() => undefined);
 }
 

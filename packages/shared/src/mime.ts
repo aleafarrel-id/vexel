@@ -136,8 +136,11 @@ export const THUMBNAIL_VIDEO_MIME_TYPES: ReadonlySet<string> = new Set([
 
 const THUMBNAIL_VIDEO_EXTENSIONS: ReadonlySet<string> = new Set(["mp4", "webm", "m4v", "mov"]);
 
-/** Maximum byte size accepted for a client-extracted video poster upload (512 KiB). */
+/** Maximum byte size accepted for a client-extracted poster upload (512 KiB). */
 export const MAX_CLIENT_THUMBNAIL_BYTES = 512 * 1024;
+
+/** Maximum document source size eligible for automatic background thumbnail extraction (16 MiB). */
+export const MAX_CLIENT_THUMBNAIL_SOURCE_BYTES = 16 * 1024 * 1024;
 
 export function isVideoThumbnailable(
   fileName: string | null | undefined,
@@ -151,6 +154,55 @@ export function isVideoThumbnailable(
   const dot = lowerName.lastIndexOf(".");
   if (dot <= 0 || dot === lowerName.length - 1) return false;
   return THUMBNAIL_VIDEO_EXTENSIONS.has(lowerName.slice(dot + 1));
+}
+
+export type DocumentThumbnailKind = "pdf" | "docx" | "pptx" | "xlsx";
+
+const DOCUMENT_THUMBNAIL_MIME_KINDS: ReadonlyMap<string, DocumentThumbnailKind> = new Map([
+  ["application/pdf", "pdf"],
+  ["application/vnd.openxmlformats-officedocument.wordprocessingml.document", "docx"],
+  ["application/vnd.openxmlformats-officedocument.presentationml.presentation", "pptx"],
+  ["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "xlsx"],
+]);
+
+const DOCUMENT_THUMBNAIL_EXTENSION_KINDS: ReadonlyMap<string, DocumentThumbnailKind> = new Map([
+  ["pdf", "pdf"],
+  ["docx", "docx"],
+  ["pptx", "pptx"],
+  ["xlsx", "xlsx"],
+]);
+
+/**
+ * Resolves which browser-rendered document engine (PDF.js or OOXML/WASM) can produce a
+ * first-page thumbnail. Plain text, code, and legacy binary Office formats return `null`
+ * and intentionally keep their file-type icon.
+ */
+export function resolveDocumentThumbnailKind(
+  fileName: string | null | undefined,
+  mimeType: string | null | undefined,
+): DocumentThumbnailKind | null {
+  const normalizedMime = mimeType?.split(";")[0]?.trim().toLowerCase() ?? "";
+  const byMime = DOCUMENT_THUMBNAIL_MIME_KINDS.get(normalizedMime);
+  if (byMime) return byMime;
+
+  const lowerName = fileName?.trim().toLowerCase() ?? "";
+  const dot = lowerName.lastIndexOf(".");
+  if (dot <= 0 || dot === lowerName.length - 1) return null;
+  return DOCUMENT_THUMBNAIL_EXTENSION_KINDS.get(lowerName.slice(dot + 1)) ?? null;
+}
+
+/**
+ * True when the browser may extract a thumbnail frame client-side (video poster or
+ * first document page) and upload it for server-side sanitization.
+ */
+export function isClientThumbnailable(
+  fileName: string | null | undefined,
+  mimeType: string | null | undefined,
+): boolean {
+  return (
+    isVideoThumbnailable(fileName, mimeType) ||
+    resolveDocumentThumbnailKind(fileName, mimeType) !== null
+  );
 }
 
 /**

@@ -52,11 +52,13 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
     extraKey: (c) => c.get("user")?.id ?? "",
   });
 
+  // Folders of documents/videos generate one bounded (<= 512 KiB) upload per file the first time
+  // they are viewed, so the window is sized for a few hundred files while still capping `sharp` work.
   const thumbnailUploadRateLimit = createRateLimitMiddleware({
     limiter: deps.rateLimiter,
     env: deps.env,
     keyPrefix: "nodes-thumb-put",
-    maxRequests: 60,
+    maxRequests: 300,
     windowMs: 5 * 60 * 1000,
     extraKey: (c) => c.get("user")?.id ?? "",
   });
@@ -195,11 +197,25 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
         }
         const rawLength = c.req.header("content-length");
         const parsedLength = rawLength ? Number.parseInt(rawLength, 10) : undefined;
-        const result = await deps.nodeService.saveVideoThumbnail({
+        const result = await deps.nodeService.saveClientThumbnail({
           ownerId: user.id,
           nodeId: id,
           stream: body,
           contentLength: Number.isFinite(parsedLength) ? parsedLength : undefined,
+        });
+        return c.json(result, 200);
+      },
+    )
+    .post(
+      "/:id/thumbnail/unavailable",
+      thumbnailUploadRateLimit,
+      zValidator("param", NodeIdParamSchema, zodHook),
+      async (c) => {
+        const user = c.get("user");
+        const { id } = c.req.valid("param");
+        const result = await deps.nodeService.markClientThumbnailUnavailable({
+          ownerId: user.id,
+          nodeId: id,
         });
         return c.json(result, 200);
       },

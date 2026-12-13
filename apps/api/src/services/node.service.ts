@@ -7,7 +7,7 @@ import {
   type MoveNodesRequest,
   type NodeDto,
   type SearchNodesQuery,
-  isVideoThumbnailable,
+  isClientThumbnailable,
   isWithinMaterializedPath,
   preserveFileExtension,
   resolveContentDisposition,
@@ -571,16 +571,16 @@ export class NodeService {
   }
 
   /**
-   * Accepts a bounded client-extracted poster frame for an active video node,
-   * sanitizes it through `ThumbnailService` (`sharp` -> 400x400 WebP), and marks
-   * the node's thumbnail `READY`.
+   * Accepts a bounded client-extracted raster thumbnail (video poster frame or the first
+   * page of a PDF/Office document) for an active file node, sanitizes it through
+   * `ThumbnailService` (`sharp` -> WebP), and marks the node's thumbnail `READY`.
    */
-  public async saveVideoThumbnail(params: {
+  public async saveClientThumbnail(params: {
     readonly ownerId: string;
     readonly nodeId: string;
     readonly stream: ReadableStream<Uint8Array>;
     readonly contentLength?: number | undefined;
-  }): Promise<{ readonly thumbnailStatus: "READY" }> {
+  }): Promise<{ readonly thumbnailStatus: "READY"; readonly thumbnailVersion: string | null }> {
     if (!this.thumbnailService) {
       throw new AppError("INTERNAL_ERROR", 500, "Thumbnail service is unavailable.");
     }
@@ -590,11 +590,11 @@ export class NodeService {
       throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
     }
 
-    if (!isVideoThumbnailable(node.name, node.mimeType)) {
+    if (!isClientThumbnailable(node.name, node.mimeType)) {
       throw new AppError(
         "VALIDATION_ERROR",
         400,
-        "Client thumbnails are only supported for video files.",
+        "Client thumbnails are only supported for video and document files.",
       );
     }
 
@@ -649,7 +649,45 @@ export class NodeService {
       nodeId: params.nodeId,
       sourceBytes,
     });
-    return { thumbnailStatus: saved.thumbnailStatus };
+    return {
+      thumbnailStatus: saved.thumbnailStatus,
+      thumbnailVersion: computeThumbnailVersion(saved.thumbnailKey),
+    };
+  }
+
+  /**
+   * Records that the browser deterministically cannot render a thumbnail for this file
+   * (corrupt, encrypted, or unsupported content). Persisting `FAILED` stops every device and
+   * future session from repeating the same expensive extraction. Only a `NONE` thumbnail is
+   * transitioned: `READY`, `FAILED`, and in-flight server states are returned unchanged.
+   */
+  public async markClientThumbnailUnavailable(params: {
+    readonly ownerId: string;
+    readonly nodeId: string;
+  }): Promise<{ readonly thumbnailStatus: NodeRow["thumbnailStatus"] }> {
+    const node = await this.repos.nodes.findByIdForOwner(params.ownerId, params.nodeId);
+    if (!node || node.deletedAt !== null || node.type !== "FILE") {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+
+    if (!isClientThumbnailable(node.name, node.mimeType)) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        "Client thumbnails are only supported for video and document files.",
+      );
+    }
+
+    if (node.thumbnailStatus !== "NONE") {
+      return { thumbnailStatus: node.thumbnailStatus };
+    }
+
+    await this.repos.nodes.updateThumbnailState({
+      ownerId: params.ownerId,
+      nodeId: params.nodeId,
+      thumbnailStatus: "FAILED",
+    });
+    return { thumbnailStatus: "FAILED" };
   }
 
   public async streamFileThumbnail(

@@ -15,6 +15,8 @@ import {
   applyShareStatusToSearch,
   applyStarToInfiniteList,
   applyStarToSearch,
+  applyThumbnailStateToInfiniteList,
+  applyThumbnailStateToSearch,
   applyTrashToInfiniteList,
   collectCachedNodesByIds,
   patchAllNodeCaches,
@@ -247,5 +249,35 @@ describe("nodes-cache optimistic transformers", () => {
     expect(queryClient.getQueryData<SearchNodesResponse>(searchKey)?.items[0]?.isShared).toBe(
       false,
     );
+  });
+
+  test("patches thumbnailStatus and thumbnailVersion immutably across lists and searches", () => {
+    const updatedList = applyThumbnailStateToInfiniteList(
+      makeInfinite([FOLDER_A, FILE_B, FILE_C]),
+      {
+        nodeId: FILE_B.id,
+        thumbnailStatus: "READY",
+        thumbnailVersion: "abcd1234",
+      },
+    );
+    expect(updatedList.pages[0]?.items[1]?.thumbnailStatus).toBe("READY");
+    expect(updatedList.pages[0]?.items[1]?.thumbnailVersion).toBe("abcd1234");
+    expect(updatedList.pages[0]?.items[2]?.thumbnailStatus).toBe("NONE");
+
+    // Re-applying identical state preserves object identity (zero wasted re-renders)
+    expect(
+      applyThumbnailStateToInfiniteList(updatedList, {
+        nodeId: FILE_B.id,
+        thumbnailStatus: "READY",
+        thumbnailVersion: "abcd1234",
+      }),
+    ).toBe(updatedList);
+
+    const updatedSearch = applyThumbnailStateToSearch(
+      { items: [FILE_B, FILE_C] },
+      { nodeId: FILE_C.id, thumbnailStatus: "FAILED" },
+    );
+    expect(updatedSearch.items[1]?.thumbnailStatus).toBe("FAILED");
+    expect(updatedSearch.items[0]?.thumbnailStatus).toBe("NONE");
   });
 });

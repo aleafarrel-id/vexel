@@ -1,9 +1,11 @@
 import { describe, expect, it } from "bun:test";
 import {
   StorageKeySchema,
+  isClientThumbnailable,
   isWithinMaterializedPath,
   preserveFileExtension,
   resolveContentDisposition,
+  resolveDocumentThumbnailKind,
   sanitizeNodeName,
   splitFileNameExtension,
 } from "../index";
@@ -103,5 +105,27 @@ describe("@vexel/shared security & domain helpers", () => {
       true,
     );
     expect(StorageKeySchema.safeParse("blobs/../secret.key").success).toBe(false);
+  });
+
+  it("classifies PDF/Office document thumbnail eligibility while excluding plain text and legacy Office", () => {
+    expect(resolveDocumentThumbnailKind("Report.pdf", "application/pdf")).toBe("pdf");
+    expect(
+      resolveDocumentThumbnailKind(
+        "Deck.pptx",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      ),
+    ).toBe("pptx");
+    expect(resolveDocumentThumbnailKind("Letter.DOCX", null)).toBe("docx");
+    expect(resolveDocumentThumbnailKind("Budget.xlsx", undefined)).toBe("xlsx");
+
+    expect(resolveDocumentThumbnailKind("Notes.txt", "text/plain")).toBeNull();
+    expect(resolveDocumentThumbnailKind("README.md", "text/markdown")).toBeNull();
+    expect(resolveDocumentThumbnailKind("legacy.doc", "application/msword")).toBeNull();
+    expect(resolveDocumentThumbnailKind("vector.svg", "image/svg+xml")).toBeNull();
+
+    expect(isClientThumbnailable("movie.mp4", "video/mp4")).toBe(true);
+    expect(isClientThumbnailable("Letter.docx", null)).toBe(true);
+    expect(isClientThumbnailable("notes.txt", "text/plain")).toBe(false);
+    expect(isClientThumbnailable("song.mp3", "audio/mpeg")).toBe(false);
   });
 });

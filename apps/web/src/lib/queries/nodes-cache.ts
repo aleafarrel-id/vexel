@@ -404,3 +404,62 @@ export function applyShareStatusToSearch(
   });
   return changed ? { ...data, items: nextItems } : data;
 }
+
+export interface NodeThumbnailStatePatch {
+  readonly nodeId: string;
+  readonly thumbnailStatus: NodeDto["thumbnailStatus"];
+  readonly thumbnailVersion?: string | null | undefined;
+}
+
+export function applyThumbnailStateToInfiniteList(
+  data: InfiniteNodesData,
+  params: NodeThumbnailStatePatch,
+): InfiniteNodesData {
+  return mapInfinitePages(data, (page) => {
+    let changed = false;
+    const nextItems = page.items.map((item) => {
+      if (item.id !== params.nodeId) return item;
+      const nextVersion =
+        params.thumbnailVersion !== undefined ? params.thumbnailVersion : item.thumbnailVersion;
+      if (
+        item.thumbnailStatus === params.thumbnailStatus &&
+        item.thumbnailVersion === nextVersion
+      ) {
+        return item;
+      }
+      changed = true;
+      return {
+        ...item,
+        thumbnailStatus: params.thumbnailStatus,
+        ...(params.thumbnailVersion !== undefined
+          ? { thumbnailVersion: params.thumbnailVersion }
+          : {}),
+      };
+    });
+    return changed ? { ...page, items: nextItems } : page;
+  });
+}
+
+export function applyThumbnailStateToSearch(
+  data: SearchNodesResponse,
+  params: NodeThumbnailStatePatch,
+): SearchNodesResponse {
+  let changed = false;
+  const nextItems = data.items.map((item) => {
+    if (item.id !== params.nodeId) return item;
+    const nextVersion =
+      params.thumbnailVersion !== undefined ? params.thumbnailVersion : item.thumbnailVersion;
+    if (item.thumbnailStatus === params.thumbnailStatus && item.thumbnailVersion === nextVersion) {
+      return item;
+    }
+    changed = true;
+    return {
+      ...item,
+      thumbnailStatus: params.thumbnailStatus,
+      ...(params.thumbnailVersion !== undefined
+        ? { thumbnailVersion: params.thumbnailVersion }
+        : {}),
+    };
+  });
+  return changed ? { ...data, items: nextItems } : data;
+}

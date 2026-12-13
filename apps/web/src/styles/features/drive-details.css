@@ -48,6 +48,16 @@
   transition: opacity 180ms ease-out;
 }
 
+/* Keep the docked inspector body at its full target width while the outer panel
+   transitions from 0 to 340px so thumbnails and text never stretch or reflow per frame. */
+[data-vexel-details-panel] > [data-vexel-details-pane] {
+  width: calc(21.25rem - var(--spacing-8));
+  min-width: calc(21.25rem - var(--spacing-8));
+  max-width: none;
+  flex-shrink: 0;
+  contain: layout style;
+}
+
 [data-vexel-details-header] {
   width: 100%;
   min-width: 0;
@@ -86,10 +96,6 @@
   border-radius: var(--radius-inner);
   background-color: var(--color-background-body);
   overflow: hidden;
-}
-
-[data-vexel-details-preview] [data-vexel-node-thumb="lg"] {
-  object-fit: contain;
 }
 
 [data-vexel-details-access-badge] {

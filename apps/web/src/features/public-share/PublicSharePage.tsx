@@ -25,7 +25,7 @@ export function PublicSharePage() {
       getDownloadUrl: (nodeId) => getPublicShareDownloadUrl(token, nodeId),
       getThumbnailUrl: (nodeId) => getPublicShareThumbnailUrl(token, nodeId),
       allowDownload,
-      allowVideoThumbnailUpload: false,
+      allowClientThumbnailUpload: false,
     }),
     [allowDownload, token],
   );

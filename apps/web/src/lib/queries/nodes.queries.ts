@@ -13,8 +13,10 @@ import type {
   SortDirection,
 } from "@vexel/shared/core";
 import { apiClient, parseApiError } from "../api-client";
+import { queryClient } from "../query-client";
 import { authKeys } from "./auth.queries";
 import {
+  type NodeThumbnailStatePatch,
   applyEmptyTrashToInfiniteList,
   applyInsertNodesToFolderList,
   applyMoveToInfiniteList,
@@ -25,6 +27,8 @@ import {
   applyRenameToSearch,
   applyStarToInfiniteList,
   applyStarToSearch,
+  applyThumbnailStateToInfiniteList,
+  applyThumbnailStateToSearch,
   applyTrashToInfiniteList,
   collectCachedNodesByIds,
   patchAllNodeCaches,
@@ -139,6 +143,13 @@ export function getNodeDownloadUrl(nodeId: string): string {
 export function getNodeThumbnailUrl(nodeId: string, version?: string | number): string {
   const base = `/api/nodes/${encodeURIComponent(nodeId)}/thumbnail`;
   return version !== undefined ? `${base}?v=${encodeURIComponent(String(version))}` : base;
+}
+
+export function patchNodeThumbnailCache(patch: NodeThumbnailStatePatch): void {
+  patchAllNodeCaches(queryClient, {
+    updateList: (data) => applyThumbnailStateToInfiniteList(data, patch),
+    updateSearch: (data) => applyThumbnailStateToSearch(data, patch),
+  });
 }
 
 export async function downloadNodesArchive(

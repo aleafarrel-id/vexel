@@ -10,7 +10,7 @@ export interface NodeMediaSource {
   readonly getDownloadUrl: (nodeId: string) => string;
   readonly getThumbnailUrl: (nodeId: string, version?: string | number) => string;
   readonly allowDownload: boolean;
-  readonly allowVideoThumbnailUpload: boolean;
+  readonly allowClientThumbnailUpload: boolean;
 }
 
 const DEFAULT_MEDIA_SOURCE: NodeMediaSource = {
@@ -18,7 +18,7 @@ const DEFAULT_MEDIA_SOURCE: NodeMediaSource = {
   getDownloadUrl: getNodeDownloadUrl,
   getThumbnailUrl: getNodeThumbnailUrl,
   allowDownload: true,
-  allowVideoThumbnailUpload: true,
+  allowClientThumbnailUpload: true,
 };
 
 const NodeMediaSourceContext = createContext<NodeMediaSource>(DEFAULT_MEDIA_SOURCE);

@@ -1,5 +1,5 @@
 import { VStack } from "@astryxdesign/core/Stack";
-import { type PDFDocumentProxy, TextLayer } from "pdfjs-dist";
+import { type PDFDocumentProxy, TextLayer } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { useEffect, useRef, useState } from "react";
 
 export interface PdfPageSlotProps {

@@ -68,6 +68,11 @@
   object-fit: cover;
 }
 
+[data-vexel-node-thumb="lg"][data-vexel-thumb-kind="document"] {
+  object-position: top center;
+  background-color: #ffffff;
+}
+
 /* Tiles grid view (skeleton + virtualized responsive rows) */
 [data-vexel-drive-tiles] {
   display: grid !important;
@@ -174,6 +179,16 @@
   inset-block-start: var(--spacing-1);
   inset-inline-end: var(--spacing-1);
   z-index: 2;
+}
+
+[data-vexel-tile-caption] [data-vexel-file-icon="sm"] {
+  width: 1.125rem;
+  height: 1.25rem;
+}
+
+[data-vexel-tile-caption] [data-vexel-truncate-wrap] {
+  flex: 1;
+  min-width: 0;
 }
 
 [data-vexel-drive-tile] [data-vexel-node-open] {

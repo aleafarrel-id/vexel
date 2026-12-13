@@ -541,6 +541,68 @@ describe("Admin Console, Bounded Sharp ThumbnailService & HousekeepingJob Integr
     ).metadata();
     expect(savedVideoThumbMeta.format).toBe("webp");
     expect(savedVideoThumbMeta.width).toBe(400);
+
+    // 5. Client-extracted document thumbnails (PDF, DOCX, PPTX, XLSX) sanitize & persist READY,
+    //    while plain text files are rejected and unavailable endpoint marks NONE -> FAILED.
+    const pdfNode = await uploadSinglePart(
+      "report.pdf",
+      "application/pdf",
+      new TextEncoder().encode("%PDF-1.4\n"),
+    );
+    const pdfPosterRes = await app.request(`${APP_ORIGIN}/api/nodes/${pdfNode.id}/thumbnail`, {
+      method: "PUT",
+      headers: { Cookie: adminCookie, Origin: APP_ORIGIN, "Content-Type": "image/webp" },
+      body: pngBuf,
+    });
+    expect(pdfPosterRes.status).toBe(200);
+    const pdfPosterJson = (await pdfPosterRes.json()) as {
+      thumbnailStatus: string;
+      thumbnailVersion: string | null;
+    };
+    expect(pdfPosterJson.thumbnailStatus).toBe("READY");
+    expect(typeof pdfPosterJson.thumbnailVersion).toBe("string");
+
+    const txtNode = await uploadSinglePart(
+      "notes.txt",
+      "text/plain",
+      new TextEncoder().encode("plain text should keep icon"),
+    );
+    const txtPosterRes = await app.request(`${APP_ORIGIN}/api/nodes/${txtNode.id}/thumbnail`, {
+      method: "PUT",
+      headers: { Cookie: adminCookie, Origin: APP_ORIGIN, "Content-Type": "image/webp" },
+      body: pngBuf,
+    });
+    expect(txtPosterRes.status).toBe(400);
+
+    const encryptedDocx = await uploadSinglePart(
+      "locked.docx",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      new TextEncoder().encode("encrypted-placeholder"),
+    );
+    const unavailableRes = await app.request(
+      `${APP_ORIGIN}/api/nodes/${encryptedDocx.id}/thumbnail/unavailable`,
+      {
+        method: "POST",
+        headers: { Cookie: adminCookie, Origin: APP_ORIGIN },
+      },
+    );
+    expect(unavailableRes.status).toBe(200);
+    expect((await unavailableRes.json()) as { thumbnailStatus: string }).toEqual({
+      thumbnailStatus: "FAILED",
+    });
+
+    // Calling unavailable on an already READY document must never downgrade it to FAILED
+    const readyUnavailableRes = await app.request(
+      `${APP_ORIGIN}/api/nodes/${pdfNode.id}/thumbnail/unavailable`,
+      {
+        method: "POST",
+        headers: { Cookie: adminCookie, Origin: APP_ORIGIN },
+      },
+    );
+    expect(readyUnavailableRes.status).toBe(200);
+    expect((await readyUnavailableRes.json()) as { thumbnailStatus: string }).toEqual({
+      thumbnailStatus: "READY",
+    });
   });
 
   it("HousekeepingJob purges expired sessions, invites, stale uploads, and expired Trash with blob cleanup & quota refund", async () => {
