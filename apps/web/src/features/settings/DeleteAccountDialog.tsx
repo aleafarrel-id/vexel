@@ -9,7 +9,7 @@ import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { useEffect, useId, useState } from "react";
 import { LockIcon, MailIcon, TrashIcon, UserRemoveIcon } from "../../lib/icons";
-import { useDialogAutoFocus } from "../../lib/use-dialog-auto-focus";
+import { handleDialogActionsKeyDown, useDialogAutoFocus } from "../../lib/use-dialog-auto-focus";
 
 export interface DeleteAccountDialogProps {
   readonly isOpen: boolean;
@@ -180,7 +180,14 @@ export function DeleteAccountDialog({
 
         <Divider variant="subtle" />
 
-        <HStack hAlign="end" vAlign="center" gap={2} width="100%" wrap="wrap">
+        <HStack
+          hAlign="end"
+          vAlign="center"
+          gap={2}
+          width="100%"
+          wrap="wrap"
+          onKeyDown={handleDialogActionsKeyDown}
+        >
           <Button variant="secondary" label="Cancel" isDisabled={isPending} onClick={onCancel} />
           <Button
             variant="destructive"

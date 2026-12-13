@@ -9,7 +9,7 @@ import {
   useRenamePublicShareNode,
 } from "../../lib/queries/public-share.queries";
 import { useAppToast } from "../../lib/toast";
-import { useDialogAutoFocus } from "../../lib/use-dialog-auto-focus";
+import { handleDialogActionsKeyDown, useDialogAutoFocus } from "../../lib/use-dialog-auto-focus";
 
 export function GuestCreateFolderDialog({
   token,
@@ -77,7 +77,7 @@ export function GuestCreateFolderDialog({
           isDisabled={isPending}
           width="100%"
         />
-        <HStack hAlign="end" gap={2}>
+        <HStack hAlign="end" gap={2} onKeyDown={handleDialogActionsKeyDown}>
           <Button variant="primary" label="Create" isLoading={isPending} onClick={handleSubmit} />
           <Button
             variant="secondary"
@@ -189,7 +189,7 @@ export function GuestRenameDialog({
           hasAutoFocus
           width="100%"
         />
-        <HStack hAlign="end" gap={2}>
+        <HStack hAlign="end" gap={2} onKeyDown={handleDialogActionsKeyDown}>
           <Button variant="primary" label="Save" onClick={handleSubmit} />
           <Button variant="secondary" label="Cancel" onClick={onClose} />
         </HStack>

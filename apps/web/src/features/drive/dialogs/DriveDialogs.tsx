@@ -7,7 +7,7 @@ import { type NodeDto, preserveFileExtension, splitFileNameExtension } from "@ve
 import { useEffect, useState } from "react";
 import { useCreateFolder, useRenameNode } from "../../../lib/queries/nodes.queries";
 import { useAppToast } from "../../../lib/toast";
-import { useDialogAutoFocus } from "../../../lib/use-dialog-auto-focus";
+import { handleDialogActionsKeyDown, useDialogAutoFocus } from "../../../lib/use-dialog-auto-focus";
 
 interface CreateFolderDialogProps {
   readonly isOpen: boolean;
@@ -71,7 +71,7 @@ export function CreateFolderDialog({ isOpen, onOpenChange, parentId }: CreateFol
           isDisabled={isPending}
           width="100%"
         />
-        <HStack hAlign="end" gap={2}>
+        <HStack hAlign="end" gap={2} onKeyDown={handleDialogActionsKeyDown}>
           <Button variant="primary" label="Create" isLoading={isPending} onClick={handleSubmit} />
           <Button
             variant="secondary"
@@ -185,7 +185,7 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
           isDisabled={isPending}
           width="100%"
         />
-        <HStack hAlign="end" gap={2}>
+        <HStack hAlign="end" gap={2} onKeyDown={handleDialogActionsKeyDown}>
           <Button variant="primary" label="Save" isLoading={isPending} onClick={handleSubmit} />
           <Button variant="secondary" label="Cancel" onClick={onClose} isDisabled={isPending} />
         </HStack>
@@ -218,9 +218,8 @@ export function ConfirmDeleteDialog({
   onConfirm,
 }: ConfirmDeleteDialogProps) {
   const [latchedCopy, setLatchedCopy] = useState({ title, description, confirmLabel });
-  const cancelButtonRef = useDialogAutoFocus<HTMLButtonElement>(
-    isOpen && confirmVariant === "destructive",
-  );
+  // Always focus Cancel by default on confirmation dialogs so accidental Enter never triggers trash/delete
+  const cancelButtonRef = useDialogAutoFocus<HTMLButtonElement>(isOpen);
 
   useEffect(() => {
     if (isOpen) {
@@ -251,7 +250,7 @@ export function ConfirmDeleteDialog({
       </VStack>
       <VStack gap={4} padding={4}>
         <Text type="body">{copy.description}</Text>
-        <HStack hAlign="end" gap={2}>
+        <HStack hAlign="end" gap={2} onKeyDown={handleDialogActionsKeyDown}>
           <Button
             variant={confirmVariant}
             label={copy.confirmLabel}

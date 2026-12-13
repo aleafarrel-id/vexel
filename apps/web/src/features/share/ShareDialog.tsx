@@ -26,6 +26,7 @@ import {
   useUpdateShare,
 } from "../../lib/queries/shares.queries";
 import { useAppToast } from "../../lib/toast";
+import { handleDialogActionsKeyDown, useDialogAutoFocus } from "../../lib/use-dialog-auto-focus";
 import { ShareLinkSettingsForm } from "./ShareLinkSettingsForm";
 import {
   type ShareFormDraft,
@@ -98,6 +99,7 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
   const { mutate: updateShare, isPending: isUpdating } = useUpdateShare();
   const { mutate: revokeShare, isPending: isRevoking } = useRevokeShare();
   const isMutating = isCreating || isUpdating || isRevoking;
+  const primaryActionRef = useDialogAutoFocus<HTMLButtonElement>(isOpen && !sharesQuery.isPending);
 
   const shareUrl = useMemo(
     () => (activeShare ? buildShareLinkUrl(activeShare.token) : ""),
@@ -374,6 +376,7 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
         wrap="wrap"
         paddingInline={padX}
         paddingBlock={4}
+        onKeyDown={handleDialogActionsKeyDown}
       >
         {activeShare && (
           <Button
@@ -398,6 +401,7 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
                 />
               )}
               <Button
+                ref={primaryActionRef}
                 variant={hasUnsavedChanges ? "secondary" : "primary"}
                 label="Done"
                 isDisabled={isMutating}
@@ -407,6 +411,7 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
           ) : (
             <>
               <Button
+                ref={primaryActionRef}
                 variant="primary"
                 label="Create link"
                 icon={<Icon icon={LinkIcon} size="sm" />}

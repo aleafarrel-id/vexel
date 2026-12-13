@@ -30,6 +30,7 @@ import {
 } from "../../../lib/icons";
 import { useInfiniteNodesList } from "../../../lib/queries/nodes.queries";
 import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
+import { handleDialogActionsKeyDown, useDialogAutoFocus } from "../../../lib/use-dialog-auto-focus";
 import { flattenUniqueNodes, shouldPrefetchNextPage } from "../browser/virtual-layout";
 import { formatNodeDate } from "../layout/drive-destinations";
 import { FolderPickerNewFolderBar } from "./FolderPickerNewFolderBar";
@@ -66,6 +67,7 @@ export function FolderPickerDialog({
   const [sortDir, setSortDir] = useState<SortDirection>("asc");
   const [isCreatingFolder, setIsCreatingFolder] = useState(false);
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null);
+  const cancelButtonRef = useDialogAutoFocus<HTMLButtonElement>(isOpen && !isCreatingFolder);
 
   useEffect(() => {
     if (mode !== null) {
@@ -524,7 +526,7 @@ export function FolderPickerDialog({
             </Text>
           </VStack>
 
-          <HStack vAlign="center" gap={2}>
+          <HStack vAlign="center" gap={2} onKeyDown={handleDialogActionsKeyDown}>
             <Button
               variant="primary"
               label={activeMode === "copy" ? "Copy here" : "Move here"}
@@ -532,7 +534,13 @@ export function FolderPickerDialog({
               isDisabled={isSameFolderForMove || listQuery.isPending || isCreatingFolder}
               onClick={() => onConfirm(browseFolderId)}
             />
-            <Button variant="secondary" label="Cancel" onClick={onClose} isDisabled={isPending} />
+            <Button
+              ref={cancelButtonRef}
+              variant="secondary"
+              label="Cancel"
+              onClick={onClose}
+              isDisabled={isPending}
+            />
           </HStack>
         </HStack>
       </VStack>
