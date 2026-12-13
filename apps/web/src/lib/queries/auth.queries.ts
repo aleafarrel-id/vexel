@@ -61,6 +61,12 @@ export function useMe() {
   return useQuery(meQueryOptions);
 }
 
+function clearPrivateQueries(queryClient: ReturnType<typeof useQueryClient>): void {
+  queryClient.removeQueries({
+    predicate: (query) => query.queryKey[0] !== "system" || query.queryKey[1] !== "status",
+  });
+}
+
 export function useLogin() {
   const queryClient = useQueryClient();
   const setUser = useAuthStore((s) => s.setUser);
@@ -75,6 +81,7 @@ export function useLogin() {
       return data.user;
     },
     onSuccess: (user) => {
+      clearPrivateQueries(queryClient);
       setUser(user);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), user);
     },
@@ -96,6 +103,7 @@ export function useLogout() {
     onSettled: () => {
       cleanupSessionCaches();
       void queryClient.cancelQueries();
+      clearPrivateQueries(queryClient);
       setUser(null);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), null);
     },
@@ -116,6 +124,7 @@ export function useRegister() {
       return data.user;
     },
     onSuccess: (user) => {
+      clearPrivateQueries(queryClient);
       setUser(user);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), user);
     },
@@ -236,6 +245,7 @@ export function useDeleteOwnAccount() {
     onSuccess: () => {
       cleanupSessionCaches();
       void queryClient.cancelQueries();
+      clearPrivateQueries(queryClient);
       setUser(null);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), null);
     },

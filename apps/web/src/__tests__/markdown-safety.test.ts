@@ -1,6 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import {
   MARKDOWN_SANITIZE_SCHEMA,
+  isExternalMarkdownUrl,
   isMarkdownFile,
   safeMarkdownUrlTransform,
 } from "../features/preview/text/markdown-safety";
@@ -26,6 +27,16 @@ describe("markdown-safety", () => {
     expect(safeMarkdownUrlTransform("vbscript:msgbox(1)")).toBe("");
     expect(safeMarkdownUrlTransform("data:text/html,<script>alert(1)</script>")).toBe("");
     expect(safeMarkdownUrlTransform("//evil.example.com/payload")).toBe("");
+    expect(safeMarkdownUrlTransform("/\\evil.example.com/payload")).toBe("");
+    expect(safeMarkdownUrlTransform("\\\\evil.example.com\\payload")).toBe("");
+  });
+
+  it("identifies external HTTP(S) URLs case-insensitively (Plan 007)", () => {
+    expect(safeMarkdownUrlTransform("HTTPS://example.com/docs")).toBe("HTTPS://example.com/docs");
+    expect(isExternalMarkdownUrl("HTTPS://example.com/docs")).toBe(true);
+    expect(isExternalMarkdownUrl("Http://example.com")).toBe(true);
+    expect(isExternalMarkdownUrl("/internal/path")).toBe(false);
+    expect(isExternalMarkdownUrl("#section-1")).toBe(false);
   });
 
   it("allows align on GitHub layout tags while excluding dangerous tags and event handlers", () => {

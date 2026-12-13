@@ -89,9 +89,16 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
     null;
 
   const [draft, setDraft] = useState<ShareFormDraft>(() => createInitialShareDraft(null, false));
+  const lastDraftSyncKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!isOpen || !activeNode) return;
+    if (!isOpen || !activeNode) {
+      lastDraftSyncKeyRef.current = null;
+      return;
+    }
+    const syncKey = `${activeNode.id}:${activeShare?.id ?? "none"}`;
+    if (lastDraftSyncKeyRef.current === syncKey) return;
+    lastDraftSyncKeyRef.current = syncKey;
     setDraft(createInitialShareDraft(activeShare, activeNode.type === "FOLDER"));
   }, [activeNode, activeShare, isOpen]);
 
@@ -181,8 +188,8 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
     updateShare(
       { id: activeShare.id, input: pendingUpdatePayload },
       {
-        onSuccess: () => {
-          setDraft((prev) => ({ ...prev, passwordInput: "" }));
+        onSuccess: (updatedShare) => {
+          setDraft(createInitialShareDraft(updatedShare, Boolean(isFolder)));
           showToast({
             title: "Share settings updated",
             uniqueID: "share-updated",

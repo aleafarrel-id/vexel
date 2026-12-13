@@ -6,7 +6,11 @@ import Markdown, { type Components } from "react-markdown";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
 import remarkGfm from "remark-gfm";
-import { MARKDOWN_SANITIZE_SCHEMA, safeMarkdownUrlTransform } from "./markdown-safety";
+import {
+  MARKDOWN_SANITIZE_SCHEMA,
+  isExternalMarkdownUrl,
+  safeMarkdownUrlTransform,
+} from "./markdown-safety";
 
 const MermaidDiagramBlock = lazy(() => import("./MermaidDiagramBlock"));
 
@@ -21,7 +25,7 @@ const MARKDOWN_COMPONENTS: Components = {
     if (!safeHref) {
       return <Text as="span">{children}</Text>;
     }
-    const isExternal = safeHref.startsWith("http://") || safeHref.startsWith("https://");
+    const isExternal = isExternalMarkdownUrl(safeHref);
     return (
       <a
         href={safeHref}

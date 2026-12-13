@@ -50,7 +50,7 @@ export function safeMarkdownUrlTransform(rawUrl: string): string {
       return "";
     }
   }
-  if (trimmed.startsWith("//")) {
+  if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.startsWith("\\")) {
     return "";
   }
   if (
@@ -68,4 +68,12 @@ export function safeMarkdownUrlTransform(rawUrl: string): string {
     // Relative path without leading `./` or `/` (e.g. `docs/guide.md`) — safe if it has no scheme colon.
     return trimmed.includes(":") ? "" : trimmed;
   }
+}
+
+/**
+ * Case-insensitive check for external HTTP(S) Markdown links so uppercase schemes
+ * like `HTTPS://example.com` still receive `target="_blank"` and `noopener noreferrer nofollow`.
+ */
+export function isExternalMarkdownUrl(safeUrl: string): boolean {
+  return /^https?:\/\//i.test(safeUrl);
 }

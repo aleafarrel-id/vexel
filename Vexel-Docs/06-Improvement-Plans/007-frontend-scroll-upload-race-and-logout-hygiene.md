@@ -2,7 +2,7 @@
 title: "Plan 007: Fix List Scroll-Snap, Upload Pause/Resume Race, Logout Cache Leak & UI Bugs"
 description: Fix DriveFileList scroll reset on infinite-scroll/mutations, fix upload-engine pause/resume race and stale uploadId retry, clear TanStack Query cache on logout, and fix ShareDialog/PdfPageSlot/Admin optimistic/Markdown safety bugs.
 type: plan
-status: todo
+status: done
 priority: P1
 effort: S-M
 risk: LOW

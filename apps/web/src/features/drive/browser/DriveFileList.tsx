@@ -197,6 +197,8 @@ export const DriveFileList = memo(function DriveFileList({
     },
     [isListActive, items.length, listVirtualizeThreshold, tableScrollEl],
   );
+  const syncListWindowRef = useRef(syncListWindow);
+  syncListWindowRef.current = syncListWindow;
 
   // Recompute window when list items, active state, or scroll container changes.
   useLayoutEffect(() => {
@@ -241,13 +243,14 @@ export const DriveFileList = memo(function DriveFileList({
     }
   }, [isListActive, syncListWindow, tableScrollEl]);
 
-  // Reset scroll offset when navigating folders, tabs, or changing sort order.
+  // Reset scroll offset ONLY when navigating folders, tabs, or changing sort order
+  // (never when items.length changes on infinite-scroll page load or mutations).
   useEffect(() => {
     if (tableScrollEl && scrollResetKey !== undefined) {
       tableScrollEl.scrollTop = 0;
-      syncListWindow(true);
+      syncListWindowRef.current(true);
     }
-  }, [scrollResetKey, syncListWindow, tableScrollEl]);
+  }, [scrollResetKey, tableScrollEl]);
 
   const firstVisibleIndex = isListActive ? Math.min(windowRange.start, items.length - 1) : 0;
   const lastVisibleIndex = isListActive ? Math.min(windowRange.end, items.length - 1) : -1;

@@ -105,6 +105,15 @@ export function useUpdateAdminSettings() {
           ...(input.storagePlanBytes !== undefined
             ? { storagePlanBytes: input.storagePlanBytes }
             : {}),
+          ...(input.archiveMaxExtractBytes !== undefined
+            ? { archiveMaxExtractBytes: input.archiveMaxExtractBytes }
+            : {}),
+          ...(input.archiveRarEnabled !== undefined
+            ? { archiveRarEnabled: input.archiveRarEnabled }
+            : {}),
+          ...(input.archiveRarMaxBytes !== undefined
+            ? { archiveRarMaxBytes: input.archiveRarMaxBytes }
+            : {}),
         });
       }
 

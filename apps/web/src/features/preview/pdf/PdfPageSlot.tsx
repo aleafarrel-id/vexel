@@ -34,7 +34,12 @@ export function PdfPageSlot({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const textLayerRef = useRef<HTMLDivElement | null>(null);
   const [isNearViewport, setIsNearViewport] = useState(pageNumber <= 2);
-  const [renderedSize, setRenderedSize] = useState<{ width: number; height: number } | null>(null);
+  const [renderedSize, setRenderedSize] = useState<{
+    width: number;
+    height: number;
+    scale: number;
+    doc: PDFDocumentProxy;
+  } | null>(null);
 
   useEffect(() => {
     if (!isEnabled) return;
@@ -84,9 +89,13 @@ export function PdfPageSlot({
         canvas.style.width = `${cssWidth}px`;
         canvas.style.height = `${cssHeight}px`;
         setRenderedSize((prev) =>
-          prev && prev.width === cssWidth && prev.height === cssHeight
+          prev &&
+          prev.width === cssWidth &&
+          prev.height === cssHeight &&
+          prev.scale === scale &&
+          prev.doc === pdfDoc
             ? prev
-            : { width: cssWidth, height: cssHeight },
+            : { width: cssWidth, height: cssHeight, scale, doc: pdfDoc },
         );
 
         const task = page.render({
@@ -125,14 +134,18 @@ export function PdfPageSlot({
     };
   }, [isEnabled, isNearViewport, pageNumber, pdfDoc, scale, variant]);
 
-  const width = renderedSize?.width ?? Math.round(placeholderWidth);
-  const height = renderedSize?.height ?? Math.round(placeholderHeight);
+  const validRenderedSize =
+    renderedSize && renderedSize.scale === scale && renderedSize.doc === pdfDoc
+      ? renderedSize
+      : null;
+  const width = validRenderedSize?.width ?? Math.round(placeholderWidth);
+  const height = validRenderedSize?.height ?? Math.round(placeholderHeight);
 
   return (
     <VStack
       ref={slotRef}
       data-vexel-pdf-slot={variant}
-      data-rendered={renderedSize ? "true" : undefined}
+      data-rendered={validRenderedSize ? "true" : undefined}
       data-page-number={pageNumber}
       gap={0}
       width={width}

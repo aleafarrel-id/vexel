@@ -19,6 +19,7 @@ const MAX_AUTO_RETRY_WAIT_MS = 15_000;
 const BASE_RETRY_DELAY_MS = 1000;
 
 const activeControllers = new Map<string, AbortController>();
+const runningTaskIds = new Set<string>();
 let activeFileCount = 0;
 
 function isAbortError(err: unknown): boolean {
@@ -258,7 +259,11 @@ async function abortServerUpload(uploadId: string, shareToken: string | null): P
 async function runUploadTask(taskId: string): Promise<void> {
   const store = useUploadStore.getState();
   const initialTask = store.tasks.find((t) => t.id === taskId);
-  if (!initialTask || initialTask.status !== "queued") return;
+  if (!initialTask || initialTask.status !== "queued") {
+    runningTaskIds.delete(taskId);
+    activeFileCount = Math.max(0, activeFileCount - 1);
+    return;
+  }
 
   const controller = new AbortController();
   activeControllers.set(taskId, controller);
@@ -415,13 +420,19 @@ async function runUploadTask(taskId: string): Promise<void> {
           : err instanceof Error && err.message.trim().length > 0
             ? err.message
             : "Upload failed.";
+    const isExpiredOrMissingSession =
+      err instanceof ApiClientError && (err.status === 404 || err.status === 410);
     useUploadStore.getState().updateTask(taskId, {
       status: "error",
       bytesPerSec: 0,
       errorMessage: message,
+      ...(isExpiredOrMissingSession ? { uploadId: null, uploadedParts: [], loadedBytes: 0 } : {}),
     });
   } finally {
-    activeControllers.delete(taskId);
+    if (activeControllers.get(taskId) === controller) {
+      activeControllers.delete(taskId);
+    }
+    runningTaskIds.delete(taskId);
     activeFileCount = Math.max(0, activeFileCount - 1);
     pumpUploadQueue();
   }
@@ -429,8 +440,11 @@ async function runUploadTask(taskId: string): Promise<void> {
 
 export function pumpUploadQueue(): void {
   while (activeFileCount < MAX_CONCURRENT_FILES) {
-    const nextQueued = useUploadStore.getState().tasks.find((t) => t.status === "queued");
+    const nextQueued = useUploadStore
+      .getState()
+      .tasks.find((t) => t.status === "queued" && !runningTaskIds.has(t.id));
     if (!nextQueued) break;
+    runningTaskIds.add(nextQueued.id);
     activeFileCount += 1;
     void runUploadTask(nextQueued.id);
   }
