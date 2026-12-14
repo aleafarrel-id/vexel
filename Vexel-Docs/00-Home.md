@@ -111,7 +111,7 @@ Settled decisions that engineers and AI agents must **not** re-litigate without 
 
 ### 6. Improvement Plans *(Phased Audit Execution Backlog)*
 Self-contained, verification-gated handoff plans produced from full-codebase audits.
-- [[06-Improvement-Plans/README|Improvement Plans Index (001–008)]] - Execution order, dependency graph, verification gates, and rejected/settled findings.
+- [[06-Improvement-Plans/README|Improvement Plans Index (001–016)]] - Execution order, dependency graph, verification gates, and rejected/settled findings.
 
 ---
 
