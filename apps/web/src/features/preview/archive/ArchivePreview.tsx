@@ -19,25 +19,25 @@ import {
   formatBytes,
 } from "@vexel/shared/core";
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FileTypeIcon } from "../../../components/FileTypeIcon";
-import { FolderGlyph } from "../../../components/FolderGlyph";
-import { MiddleTruncateName } from "../../../components/MiddleTruncateName";
-import { ApiClientError, parseApiError } from "../../../lib/api-client";
+import { parseApiError } from "../../../lib/api-client";
 import {
   ArrowBackIcon,
   ChevronRightIcon,
   CloseIcon,
-  DownloadIcon,
-  ErrorCircleIcon,
   FolderIcon,
   InfoIcon,
   LockIcon,
-  RetryIcon,
   SearchIcon,
 } from "../../../lib/icons";
 import { useNodeMediaSource } from "../../../lib/media-source";
 import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
+import { ArchiveEntryRow } from "./ArchiveEntryRow";
+import {
+  type ArchiveErrorInfo,
+  ArchivePreviewErrorCard,
+  describeArchiveError,
+} from "./ArchivePreviewErrorCard";
 import {
   type ArchiveDisplayRow,
   buildArchiveFolderIndex,
@@ -45,81 +45,8 @@ import {
   getArchiveBreadcrumbs,
 } from "./archive-tree";
 
-interface ArchiveErrorInfo {
-  readonly code: string;
-  readonly title: string;
-  readonly description: string;
-  readonly canRetry: boolean;
-}
-
 const ARCHIVE_ROW_HEIGHT = 48;
 const COMPACT_ROW_HEIGHT = 56;
-
-function describeArchiveError(err: unknown): ArchiveErrorInfo {
-  if (err instanceof ApiClientError) {
-    if (err.code === "ARCHIVE_ENCRYPTED_HEADER") {
-      return {
-        code: err.code,
-        title: "This archive is password-protected",
-        description: "Download the archive to open it on your device with the password.",
-        canRetry: false,
-      };
-    }
-    if (err.code === "ARCHIVE_TOO_LARGE" || err.status === 413) {
-      return {
-        code: err.code,
-        title: "Archive is too large to preview",
-        description: "Download the full archive to browse its contents on your device.",
-        canRetry: false,
-      };
-    }
-    if (err.code === "ARCHIVE_FORMAT_DISABLED" || err.status === 501) {
-      return {
-        code: err.code,
-        title: "Preview isn't enabled for this format",
-        description: "You can still download the archive to open it on your device.",
-        canRetry: false,
-      };
-    }
-    if (err.code === "ARCHIVE_BUSY" || err.status === 503) {
-      return {
-        code: err.code,
-        title: "Server is busy right now",
-        description: "Too many archives are being opened at once. Please try again in a moment.",
-        canRetry: true,
-      };
-    }
-    if (err.code === "INVALID_ARCHIVE" || err.status === 422) {
-      return {
-        code: err.code,
-        title: "Unable to read this archive",
-        description: "The file appears damaged or uses an unsupported archive format.",
-        canRetry: false,
-      };
-    }
-  }
-
-  return {
-    code: "ARCHIVE_ERROR",
-    title: "Couldn't open archive preview",
-    description:
-      err instanceof Error && err.message
-        ? err.message
-        : "Something went wrong while reading the archive.",
-    canRetry: true,
-  };
-}
-
-function getUnextractableReason(entry: ArchiveEntryDto): string {
-  if (entry.isEncrypted) return "Password-protected";
-  if (entry.isSymlink) return "Link";
-  return "Download archive";
-}
-
-function formatFolderSummary(itemCount: number, totalSize: number): string {
-  if (itemCount === 0) return "Empty folder";
-  return `${itemCount} ${itemCount === 1 ? "file" : "files"} · ${formatBytes(totalSize)}`;
-}
 
 /**
  * Interactive virtualized archive browser for ZIP archives.
@@ -308,43 +235,12 @@ export function ArchivePreview({ node }: { readonly node: NodeDto }) {
 
   if (errorInfo || !manifest) {
     return (
-      <Center axis="both" height="100%" width="100%" padding={6}>
-        <Card data-vexel-preview-card="" variant="default" padding={6} width={420}>
-          <VStack hAlign="center" gap={4} width="100%">
-            <Icon
-              icon={errorInfo?.code === "ARCHIVE_ENCRYPTED_HEADER" ? LockIcon : ErrorCircleIcon}
-              size="lg"
-              color="secondary"
-            />
-            <VStack hAlign="center" gap={1} width="100%">
-              <Text type="label" display="block" justify="center">
-                {errorInfo?.title ?? "Couldn't open archive preview"}
-              </Text>
-              <Text type="supporting" display="block" justify="center">
-                {errorInfo?.description ?? "Download the archive to view its files."}
-              </Text>
-            </VStack>
-            <HStack gap={2} wrap="wrap" hAlign="center">
-              {errorInfo?.canRetry && (
-                <Button
-                  variant="secondary"
-                  label="Try again"
-                  icon={<Icon icon={RetryIcon} size="sm" />}
-                  onClick={() => setReloadSeq((seq) => seq + 1)}
-                />
-              )}
-              {mediaSource.allowDownload && (
-                <Button
-                  variant="primary"
-                  label="Download archive"
-                  icon={<Icon icon={DownloadIcon} size="sm" />}
-                  href={mediaSource.getDownloadUrl(node.id)}
-                />
-              )}
-            </HStack>
-          </VStack>
-        </Card>
-      </Center>
+      <ArchivePreviewErrorCard
+        errorInfo={errorInfo}
+        allowDownload={mediaSource.allowDownload}
+        downloadUrl={mediaSource.getDownloadUrl(node.id)}
+        onRetry={() => setReloadSeq((seq) => seq + 1)}
+      />
     );
   }
 
@@ -571,107 +467,20 @@ export function ArchivePreview({ node }: { readonly node: NodeDto }) {
                   const rowStyle: CSSProperties = {
                     transform: `translateY(${virtualRow.start}px)`,
                   };
-
-                  if (row.kind === "folder") {
-                    const summary = formatFolderSummary(row.itemCount, row.totalSize);
-                    return (
-                      <HStack
-                        as="button"
-                        key={`dir:${row.path}`}
-                        data-vexel-archive-row="folder"
-                        width="100%"
-                        vAlign="center"
-                        hAlign="between"
-                        gap={3}
-                        paddingInline={isCompact ? 3 : 4}
-                        style={rowStyle}
-                        onClick={() => handleNavigateFolder(row.path)}
-                      >
-                        <HStack data-vexel-archive-row-main="" vAlign="center" gap={2}>
-                          <FolderGlyph size="sm" />
-                          <VStack data-vexel-archive-row-text="" gap={0}>
-                            <MiddleTruncateName name={row.name} isFolder />
-                            {isCompact && (
-                              <Text type="supporting" size="xsm" hasTabularNumbers>
-                                {summary}
-                              </Text>
-                            )}
-                          </VStack>
-                        </HStack>
-
-                        <HStack vAlign="center" gap={2} wrap="nowrap">
-                          {!isCompact && (
-                            <Text type="supporting" size="xsm" hasTabularNumbers>
-                              {summary}
-                            </Text>
-                          )}
-                          <Icon icon={ChevronRightIcon} size="sm" color="secondary" />
-                        </HStack>
-                      </HStack>
-                    );
-                  }
-
-                  const { entry } = row;
-                  const isBusy = downloadingPath === entry.path;
+                  const key = row.kind === "folder" ? `dir:${row.path}` : `file:${row.entry.path}`;
                   return (
-                    <HStack
-                      key={`file:${entry.path}`}
-                      data-vexel-archive-row="file"
-                      width="100%"
-                      vAlign="center"
-                      hAlign="between"
-                      gap={3}
-                      paddingInline={isCompact ? 3 : 4}
-                      style={rowStyle}
-                    >
-                      <HStack data-vexel-archive-row-main="" vAlign="center" gap={2}>
-                        <FileTypeIcon fileName={entry.name} size="sm" />
-                        <VStack data-vexel-archive-row-text="" gap={0}>
-                          <HStack vAlign="center" gap={1.5} wrap="nowrap">
-                            <MiddleTruncateName name={entry.name} />
-                            {entry.isEncrypted && (
-                              <Icon
-                                icon={LockIcon}
-                                size="xsm"
-                                color="secondary"
-                                label="Password-protected"
-                              />
-                            )}
-                          </HStack>
-                          {(isSearching && entry.parentPath) || isCompact ? (
-                            <Text type="supporting" size="xsm" maxLines={1} hasTabularNumbers>
-                              {isSearching && entry.parentPath
-                                ? `${entry.parentPath} · ${formatBytes(entry.size)}`
-                                : formatBytes(entry.size)}
-                            </Text>
-                          ) : null}
-                        </VStack>
-                      </HStack>
-
-                      <HStack vAlign="center" gap={2} wrap="nowrap">
-                        {!isCompact && (
-                          <Text type="supporting" size="xsm" hasTabularNumbers>
-                            {formatBytes(entry.size)}
-                          </Text>
-                        )}
-                        {mediaSource.allowDownload && entry.extractable ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            isIconOnly
-                            isLoading={isBusy}
-                            label={`Download ${entry.name}`}
-                            tooltip={dt("Download file")}
-                            icon={<Icon icon={DownloadIcon} size="sm" />}
-                            onClick={() => handleExtractFile(entry)}
-                          />
-                        ) : !entry.extractable ? (
-                          <Text type="supporting" size="xsm">
-                            {getUnextractableReason(entry)}
-                          </Text>
-                        ) : null}
-                      </HStack>
-                    </HStack>
+                    <ArchiveEntryRow
+                      key={key}
+                      row={row}
+                      rowStyle={rowStyle}
+                      isCompact={isCompact}
+                      isSearching={isSearching}
+                      allowDownload={mediaSource.allowDownload}
+                      downloadingPath={downloadingPath}
+                      downloadTooltip={dt("Download file")}
+                      onNavigateFolder={handleNavigateFolder}
+                      onExtractFile={handleExtractFile}
+                    />
                   );
                 })}
               </VStack>
