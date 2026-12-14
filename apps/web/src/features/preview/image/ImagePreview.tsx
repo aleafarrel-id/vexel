@@ -164,7 +164,18 @@ export function ImagePreview({ node }: { readonly node: NodeDto }) {
       : undefined;
 
   return (
-    <VStack ref={rootRef} data-vexel-preview-stage="" height="100%" width="100%" gap={0}>
+    <VStack
+      ref={rootRef}
+      data-vexel-preview-stage=""
+      height="100%"
+      width="100%"
+      gap={0}
+      onContextMenu={(event) => {
+        if (!mediaSource.allowDownload) {
+          event.preventDefault();
+        }
+      }}
+    >
       <VStack
         ref={setViewportEl}
         data-vexel-preview-scroll=""

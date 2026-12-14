@@ -366,6 +366,11 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
             setControlsVisible(false);
           }
         }}
+        onContextMenu={(event) => {
+          if (!mediaSource.allowDownload) {
+            event.preventDefault();
+          }
+        }}
       >
         <video
           ref={videoRef}
@@ -376,6 +381,8 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
           playsInline
           preload="metadata"
           loop={isLooping}
+          controlsList={mediaSource.allowDownload ? undefined : "nodownload"}
+          disablePictureInPicture={!mediaSource.allowDownload}
           onClick={togglePlay}
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.code === "Space") {
@@ -603,7 +610,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
                 menuWidth={136}
                 items={speedMenuItems}
               />
-              {isPiPSupported && (
+              {isPiPSupported && mediaSource.allowDownload && (
                 <Button
                   variant="ghost"
                   size="sm"
