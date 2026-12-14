@@ -193,7 +193,7 @@ export const uploadSessionsPg = pgTable(
     ownerId: uuid("owner_id")
       .references(() => usersPg.id, { onDelete: "cascade" })
       .notNull(),
-    parentId: uuid("parent_id").references(() => nodesPg.id, { onDelete: "set null" }),
+    parentId: uuid("parent_id"),
     shareId: uuid("share_id").references(() => sharesPg.id, { onDelete: "cascade" }),
     fileName: text("file_name").notNull(),
     mimeType: text("mime_type").notNull(),

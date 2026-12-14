@@ -5,9 +5,11 @@ import {
   type CreateFolderRequest,
   type ListNodesQuery,
   MAX_CLIENT_THUMBNAIL_BYTES,
+  MAX_FOLDER_DEPTH,
   type MoveNodesRequest,
   type NodeDto,
   type SearchNodesQuery,
+  getPathDepth,
   isClientThumbnailable,
   isWithinMaterializedPath,
   preserveFileExtension,
@@ -184,6 +186,14 @@ export class NodeService {
       parentPath = parent.path;
     }
 
+    if (getPathDepth(parentPath) + 1 > MAX_FOLDER_DEPTH) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        `Maximum folder nesting depth of ${MAX_FOLDER_DEPTH} exceeded.`,
+      );
+    }
+
     const conflict = await this.repos.nodes.hasActiveSiblingConflict({
       ownerId,
       parentId: input.parentId,
@@ -305,6 +315,15 @@ export class NodeService {
         }
       }
       targetParentPath = targetFolder.path;
+    }
+
+    const targetDepth = getPathDepth(targetParentPath);
+    if (targetDepth + 1 > MAX_FOLDER_DEPTH) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        `Maximum folder nesting depth of ${MAX_FOLDER_DEPTH} exceeded.`,
+      );
     }
 
     // Deduplicate nested selections so descendants of a selected folder move along with
@@ -708,11 +727,18 @@ export class NodeService {
       return { thumbnailStatus: node.thumbnailStatus };
     }
 
-    await this.repos.nodes.updateThumbnailState({
+    const updated = await this.repos.nodes.updateThumbnailState({
       ownerId: params.ownerId,
       nodeId: params.nodeId,
       thumbnailStatus: "FAILED",
+      onlyFromStatuses: ["NONE"],
     });
+    if (!updated) {
+      const latest = await this.repos.nodes.findByIdForOwner(params.ownerId, params.nodeId);
+      if (latest) {
+        return { thumbnailStatus: latest.thumbnailStatus };
+      }
+    }
     return { thumbnailStatus: "FAILED" };
   }
 

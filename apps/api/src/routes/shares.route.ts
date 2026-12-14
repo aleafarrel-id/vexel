@@ -115,6 +115,15 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
     extraKey: (c) => c.req.param("token") ?? "",
   });
 
+  // Per-IP cap for guest EDITOR mutations (folder create, rename, delete) to prevent share spam.
+  const shareGuestMutationRateLimit = createRateLimitMiddleware({
+    limiter: rateLimiter,
+    env,
+    keyPrefix: "share-guest-mutate",
+    maxRequests: 60,
+    windowMs: 5 * 60 * 1000,
+  });
+
   // ---------------------------------------------------------------------------
   // Owner endpoints: /api/shares  (requireAuth)
   // ---------------------------------------------------------------------------
@@ -371,6 +380,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
     // POST /api/s/:token/folder - create subfolder (EDITOR only)
     .post(
       "/:token/folder",
+      shareGuestMutationRateLimit,
       zValidator("param", TokenParamSchema, zodHook),
       zValidator("json", CreateShareFolderSchema, zodHook),
       async (c) => {
@@ -388,6 +398,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
     // PATCH /api/s/:token/nodes/:nodeId/rename - rename descendant (EDITOR only, not root)
     .patch(
       "/:token/nodes/:nodeId/rename",
+      shareGuestMutationRateLimit,
       zValidator("param", TokenNodeParamSchema, zodHook),
       zValidator("json", RenameNodeRequestSchema, zodHook),
       async (c) => {
@@ -405,6 +416,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
     // DELETE /api/s/:token/nodes/:nodeId - soft-delete descendant (EDITOR only, not root)
     .delete(
       "/:token/nodes/:nodeId",
+      shareGuestMutationRateLimit,
       zValidator("param", TokenNodeParamSchema, zodHook),
       async (c) => {
         const { token, nodeId } = c.req.valid("param");

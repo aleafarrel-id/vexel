@@ -117,16 +117,20 @@ export function resolveRestoredName(
 
   for (let attempt = 1; attempt <= 1000; attempt += 1) {
     const suffix = attempt === 1 ? " (restored)" : ` (restored ${attempt})`;
-    const maxStemLength = Math.max(1, maxLength - suffix.length - ext.length);
-    const candidate = `${rawStem.slice(0, maxStemLength)}${suffix}${ext}`;
+    const maxExtLength = Math.max(0, maxLength - suffix.length - 1);
+    const safeExt = ext.length > maxExtLength ? ext.slice(0, maxExtLength) : ext;
+    const maxStemLength = Math.max(1, maxLength - suffix.length - safeExt.length);
+    const candidate = `${rawStem.slice(0, maxStemLength)}${suffix}${safeExt}`;
     if (!existingLowerNames.has(candidate.toLowerCase())) {
       return candidate;
     }
   }
 
   const fallbackSuffix = ` (${Bun.randomUUIDv7().slice(-6)})`;
-  const maxStemLength = Math.max(1, maxLength - fallbackSuffix.length - ext.length);
-  return `${rawStem.slice(0, maxStemLength)}${fallbackSuffix}${ext}`;
+  const maxExtLength = Math.max(0, maxLength - fallbackSuffix.length - 1);
+  const safeExt = ext.length > maxExtLength ? ext.slice(0, maxExtLength) : ext;
+  const maxStemLength = Math.max(1, maxLength - fallbackSuffix.length - safeExt.length);
+  return `${rawStem.slice(0, maxStemLength)}${fallbackSuffix}${safeExt}`;
 }
 
 export interface ListFolderParams {
@@ -277,6 +281,7 @@ export interface NodeRepository {
     nodeId: string;
     thumbnailStatus: ThumbnailStatus;
     thumbnailKey?: string | null | undefined;
+    onlyFromStatuses?: readonly ThumbnailStatus[] | undefined;
     now?: number | undefined;
   }): Promise<boolean>;
   claimThumbnailJob(params: {
@@ -315,11 +320,6 @@ export function buildNextCursor(
 ): string | null {
   if (!hasMore || !lastRow) return null;
   const r: 0 | 1 = lastRow.type === "FOLDER" ? 0 : 1;
-  const v =
-    sortBy === "name"
-      ? lastRow.name.toLowerCase()
-      : sortBy === "size"
-        ? lastRow.size
-        : lastRow.updatedAt;
+  const v = sortBy === "name" ? lastRow.name : sortBy === "size" ? lastRow.size : lastRow.updatedAt;
   return encodeCursor({ r, v, i: lastRow.id });
 }

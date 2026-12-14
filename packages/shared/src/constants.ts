@@ -29,7 +29,18 @@ export const UUID_V7_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export const MAX_NODE_NAME_LENGTH = 255;
+/** Maximum allowed folder nesting depth in Materialized Path (prevents path-length & ReDoS/depth bombs). */
+export const MAX_FOLDER_DEPTH = 50;
 export const MIN_S3_PART_SIZE_BYTES = 5 * 1024 * 1024; // 5 MiB
 export const DEFAULT_USER_QUOTA_BYTES = 10 * 1024 * 1024 * 1024; // 10 GiB
 export const DEFAULT_MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024 * 1024; // 5 GiB
 export const UNLIMITED_QUOTA = -1;
+
+/** Returns the nesting depth of a Materialized Path (`"/"` -> 0, `"/a/"` -> 1, `"/a/b/"` -> 2). */
+export function getPathDepth(materializedPath: string): number {
+  let depth = 0;
+  for (const segment of materializedPath.split("/")) {
+    if (segment.length > 0) depth += 1;
+  }
+  return depth;
+}

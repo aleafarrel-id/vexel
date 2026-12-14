@@ -9,7 +9,13 @@ import type {
   SharePublicInfoDto,
   UpdateShareRequest,
 } from "@vexel/shared";
-import { preserveFileExtension, resolveContentDisposition, sanitizeNodeName } from "@vexel/shared";
+import {
+  MAX_FOLDER_DEPTH,
+  getPathDepth,
+  preserveFileExtension,
+  resolveContentDisposition,
+  sanitizeNodeName,
+} from "@vexel/shared";
 import type { Repositories } from "../db";
 import type { NodeRow, ShareRow } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
@@ -581,8 +587,20 @@ export class ShareService {
       selectedRoots = found;
     }
 
+    const allSubtreeNodes = await this.repos.nodes.listActiveSubtreeNodes({
+      ownerId: ctx.rootNode.ownerId,
+      rootPaths: selectedRoots.map((n) => n.path),
+    });
+
+    const zipResult = buildArchiveZipStream({
+      storage: this.storage,
+      selectedRoots,
+      allSubtreeNodes,
+    });
+
     const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
     if (!allowed) {
+      await zipResult.stream.cancel().catch(() => undefined);
       throw new AppError(
         "SHARE_DOWNLOAD_LIMIT_REACHED",
         410,
@@ -590,16 +608,7 @@ export class ShareService {
       );
     }
 
-    const allSubtreeNodes = await this.repos.nodes.listActiveSubtreeNodes({
-      ownerId: ctx.rootNode.ownerId,
-      rootPaths: selectedRoots.map((n) => n.path),
-    });
-
-    return buildArchiveZipStream({
-      storage: this.storage,
-      selectedRoots,
-      allSubtreeNodes,
-    });
+    return zipResult;
   }
 
   async inspectShareArchive(
@@ -652,17 +661,8 @@ export class ShareService {
       throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
     }
 
-    const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
-    if (!allowed) {
-      throw new AppError(
-        "SHARE_DOWNLOAD_LIMIT_REACHED",
-        410,
-        "This share link has reached its download limit.",
-      );
-    }
-
     const settings = await this.repos.settings.getAll();
-    return this.archiveInspector.extractArchiveEntry({
+    const extracted = await this.archiveInspector.extractArchiveEntry({
       storageKey: node.storageKey,
       fileSize: node.size,
       entryPath,
@@ -671,6 +671,18 @@ export class ShareService {
       maxRarBytes: settings.archive_rar_max_bytes,
       signal,
     });
+
+    const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
+    if (!allowed) {
+      await extracted.stream.cancel().catch(() => undefined);
+      throw new AppError(
+        "SHARE_DOWNLOAD_LIMIT_REACHED",
+        410,
+        "This share link has reached its download limit.",
+      );
+    }
+
+    return extracted;
   }
 
   async streamShareFile(
@@ -866,6 +878,14 @@ export class ShareService {
         throw new AppError("NODE_NOT_FOUND", 404, "Destination folder not found.");
       }
       targetParent = candidate;
+    }
+
+    if (getPathDepth(targetParent.path) + 1 > MAX_FOLDER_DEPTH) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        `Maximum folder nesting depth of ${MAX_FOLDER_DEPTH} exceeded.`,
+      );
     }
 
     const conflict = await this.repos.nodes.hasActiveSiblingConflict({

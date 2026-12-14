@@ -144,11 +144,16 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
         const user = c.get("user");
         const session = c.get("session");
         const input = c.req.valid("json");
-        await deps.authService.changePassword({
+        const { rawSessionToken } = await deps.authService.changePassword({
           userId: user.id,
           currentSessionId: session.id,
           input,
+          meta: {
+            ipAddress: resolveClientIp(c, deps.env),
+            userAgent: c.req.header("user-agent"),
+          },
         });
+        writeSessionCookie(c, rawSessionToken, deps.env);
         return c.json({ ok: true as const }, 200);
       },
     )

@@ -5,6 +5,11 @@ import type { ByteRange, StorageAdapter } from "../storage/adapter";
 
 /** Maximum total file entries allowed in a single streaming ZIP archive request. */
 export const MAX_ARCHIVE_FILES = 5_000;
+/** Maximum total estimated bytes allowed in a single streaming folder-ZIP download (10 GiB). */
+export const MAX_ARCHIVE_ESTIMATED_BYTES = 10 * 1024 * 1024 * 1024;
+/** Bounded per-container concurrency cap for on-the-fly folder ZIP downloads. */
+const MAX_CONCURRENT_ZIP_DOWNLOADS = 4;
+let activeZipDownloads = 0;
 
 /**
  * Parses an HTTP `Range: bytes=start-end` header per RFC 9110 §14.1.2.
@@ -127,11 +132,65 @@ export function buildArchiveZipStream(params: {
       ? `${selectedRoots[0].name}.zip`
       : "vexel-archive.zip";
   const estimatedBytes = fileEntries.reduce((sum, entry) => sum + Math.max(0, entry.size), 0);
+  if (estimatedBytes > MAX_ARCHIVE_ESTIMATED_BYTES) {
+    throw new AppError(
+      "ARCHIVE_TOO_LARGE",
+      413,
+      "Selected items exceed the maximum folder ZIP download size.",
+    );
+  }
+  if (activeZipDownloads >= MAX_CONCURRENT_ZIP_DOWNLOADS) {
+    throw new AppError(
+      "ARCHIVE_BUSY",
+      503,
+      "Too many folder downloads are in progress. Please try again shortly.",
+      { retryAfterSec: 5 },
+    );
+  }
+  activeZipDownloads += 1;
+  let slotReleased = false;
+  const releaseSlot = () => {
+    if (slotReleased) return;
+    slotReleased = true;
+    activeZipDownloads = Math.max(0, activeZipDownloads - 1);
+  };
+
   const fileCount = fileEntries.length;
 
   let streamAborted = false;
   let activeReader: { cancel(reason?: unknown): Promise<void> } | null = null;
   let resumePull: (() => void) | null = null;
+
+  const wakePull = () => {
+    if (resumePull) {
+      const wake = resumePull;
+      resumePull = null;
+      wake();
+    }
+  };
+
+  const stopProducer = (
+    controller?: ReadableStreamDefaultController<Uint8Array>,
+    err?: unknown,
+  ) => {
+    if (!streamAborted) {
+      streamAborted = true;
+    }
+    releaseSlot();
+    wakePull();
+    const readerToCancel = activeReader;
+    activeReader = null;
+    if (readerToCancel) {
+      void readerToCancel.cancel().catch(() => undefined);
+    }
+    if (controller && err !== undefined) {
+      try {
+        controller.error(err);
+      } catch {
+        // stream already closed or errored
+      }
+    }
+  };
 
   const waitForBackpressure = (controller: ReadableStreamDefaultController<Uint8Array>) => {
     if (streamAborted || (controller.desiredSize !== null && controller.desiredSize > 0)) {
@@ -149,15 +208,24 @@ export function buildArchiveZipStream(params: {
       const zip = new Zip((err, chunk, final) => {
         if (streamAborted) return;
         if (err) {
-          streamAborted = true;
-          controller.error(err);
+          stopProducer(controller, err);
           return;
         }
         if (chunk.byteLength > 0) {
-          controller.enqueue(chunk);
+          try {
+            controller.enqueue(chunk);
+          } catch {
+            stopProducer();
+            return;
+          }
         }
         if (final) {
-          controller.close();
+          releaseSlot();
+          try {
+            controller.close();
+          } catch {
+            // already closed
+          }
         }
       });
 
@@ -206,8 +274,14 @@ export function buildArchiveZipStream(params: {
                 }
               }
             } finally {
-              activeReader = null;
-              reader.releaseLock();
+              if (activeReader === reader) {
+                activeReader = null;
+              }
+              try {
+                reader.releaseLock();
+              } catch {
+                // already released
+              }
             }
           }
 
@@ -215,29 +289,20 @@ export function buildArchiveZipStream(params: {
             zip.end();
           }
         } catch (err) {
-          if (!streamAborted) {
-            streamAborted = true;
-            controller.error(err);
-          }
+          stopProducer(controller, err);
+        } finally {
+          releaseSlot();
         }
       })();
     },
     pull() {
-      if (resumePull) {
-        const wake = resumePull;
-        resumePull = null;
-        wake();
-      }
+      wakePull();
     },
     async cancel() {
-      streamAborted = true;
-      if (resumePull) {
-        const wake = resumePull;
-        resumePull = null;
-        wake();
-      }
-      if (activeReader) {
-        await activeReader.cancel().catch(() => undefined);
+      const readerToCancel = activeReader;
+      stopProducer();
+      if (readerToCancel) {
+        await readerToCancel.cancel().catch(() => undefined);
       }
     },
   });

@@ -354,7 +354,8 @@ export class AuthService {
     userId: string;
     currentSessionId: string;
     input: ChangePasswordRequest;
-  }): Promise<void> {
+    meta?: RequestClientMeta;
+  }): Promise<{ readonly rawSessionToken: string }> {
     const user = await this.repos.users.findById(params.userId);
     if (!user) {
       throw new AppError("UNAUTHORIZED", 401, "Account not found.");
@@ -364,11 +365,21 @@ export class AuthService {
       throw new AppError("INVALID_CREDENTIALS", 401, "Current password is incorrect.");
     }
     const newPasswordHash = await Bun.password.hash(params.input.newPassword, ARGON2_OPTIONS);
+    // Revoke ALL prior sessions (including the current one) and mint a fresh rotated session
+    // so any previously stolen cookie is immediately invalidated.
     await this.repos.users.updatePasswordAndRevokeOtherSessions({
       userId: params.userId,
       newPasswordHash,
-      keepSessionId: params.currentSessionId,
     });
+    const { rawToken, tokenHash } = generateOpaqueToken();
+    await this.repos.sessions.create({
+      userId: params.userId,
+      tokenHash,
+      ipAddress: params.meta?.ipAddress ?? null,
+      userAgent: params.meta?.userAgent ?? null,
+      expiresAt: Date.now() + SESSION_DURATION_MS,
+    });
+    return { rawSessionToken: rawToken };
   }
 
   public async deleteOwnAccount(params: {

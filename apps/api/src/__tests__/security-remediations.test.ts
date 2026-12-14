@@ -1330,4 +1330,96 @@ describe("Security Remediations: Rate Limiter Isolation & Proxy Header Hardening
       await removeWithRetry(tempDir);
     }
   });
+
+  it("enforces MAX_FOLDER_DEPTH, rotates session cookie on change-password, and sets CSP form-action 'self' (Plan 014)", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-p14-sec-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      DATA_DIR: tempDir,
+      STORAGE_DRIVER: "local",
+    });
+    const db = await initializeDatabase(env);
+    const storage = new LocalDiskAdapter(tempDir);
+    const { app, thumbnailService } = createApp({ env, db, storage });
+
+    try {
+      // 1. SPA CSP includes form-action 'self'
+      const spaApp = new Hono();
+      spaApp.use("*", createSecurityHeadersMiddleware(env));
+      spaApp.get("/", (c) => c.html("<html></html>"));
+      const csp = (await spaApp.request(`${APP_ORIGIN}/`)).headers.get("content-security-policy");
+      expect(csp).toContain("form-action 'self'");
+
+      // 2. Setup + change-password rotates session cookie (old cookie becomes invalid!)
+      const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          name: "Admin",
+          email: "admin@vexel.local",
+          password: "old-strong-password",
+        }),
+      });
+      const oldCookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+      const changeRes = await app.request(`${APP_ORIGIN}/api/auth/change-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: oldCookie },
+        body: JSON.stringify({
+          currentPassword: "old-strong-password",
+          newPassword: "new-strong-password",
+        }),
+      });
+      expect(changeRes.status).toBe(200);
+      const newCookie = extractCookiePair(changeRes.headers.get("set-cookie"));
+      expect(newCookie).not.toBe(oldCookie);
+
+      // Old cookie must be rejected (401), new rotated cookie must succeed (200)
+      const oldMe = await app.request(`${APP_ORIGIN}/api/auth/me`, {
+        headers: { Cookie: oldCookie },
+      });
+      expect(oldMe.status).toBe(401);
+      const newMe = await app.request(`${APP_ORIGIN}/api/auth/me`, {
+        headers: { Cookie: newCookie },
+      });
+      expect(newMe.status).toBe(200);
+
+      // 3. Creating folder beyond MAX_FOLDER_DEPTH (50) is rejected with 400 VALIDATION_ERROR
+      const owner = await db.repos.users.findByEmail("admin@vexel.local");
+      if (!owner) throw new Error("Expected admin user");
+      let parentId: string | null = null;
+      let parentPath = "/";
+      for (let depth = 1; depth <= 50; depth += 1) {
+        const id = Bun.randomUUIDv7();
+        const path = `${parentPath}${id}/`;
+        await db.repos.nodes.createFolderNode({
+          id,
+          ownerId: owner.id,
+          parentId,
+          type: "FOLDER",
+          name: `L${depth}`,
+          path,
+        });
+        parentId = id;
+        parentPath = path;
+      }
+
+      const tooDeepRes = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: newCookie },
+        body: JSON.stringify({ parentId, name: "L51" }),
+      });
+      expect(tooDeepRes.status).toBe(400);
+      const deepBody = (await tooDeepRes.json()) as { error?: { code?: string } };
+      expect(deepBody.error?.code).toBe("VALIDATION_ERROR");
+    } finally {
+      await thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
 });

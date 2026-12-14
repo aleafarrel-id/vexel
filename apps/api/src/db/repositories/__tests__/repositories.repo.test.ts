@@ -749,6 +749,72 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
       expect((await db.repos.nodes.findByIdForOwner(ownerId, newFileId))?.deletedAt).toBeNull();
       expect((await db.repos.nodes.findByIdForOwner(ownerId, oldFileId))?.deletedAt).not.toBeNull();
     });
+
+    it("paginates Unicode filenames without skips/duplicates and guards updateThumbnailState by onlyFromStatuses (Plan 014)", async () => {
+      const setup = await db.repos.users.createFirstAdminWithSession({
+        user: {
+          email: "unicode-p14@vexel.local",
+          name: "Unicode Admin",
+          passwordHash: "hash",
+          role: "ADMIN",
+          storageQuota: -1,
+        },
+        session: { tokenHash: "s-p14-1", expiresAt: Date.now() + 60_000 },
+      });
+      if (!setup.ok) throw new Error("setup failed");
+      const ownerId = setup.user.id;
+
+      const names = ["alpha.txt", "Éclair.txt", "Über.txt", "zeta.txt"];
+      const createdIds: string[] = [];
+      for (const name of names) {
+        const id = Bun.randomUUIDv7();
+        createdIds.push(id);
+        await db.repos.nodes.insertFileNodeWithQuota({
+          id,
+          ownerId,
+          parentId: null,
+          type: "FILE",
+          name,
+          path: `/${id}/`,
+          size: 10,
+          storageKey: `blobs/${id}`,
+          thumbnailStatus: "READY",
+          thumbnailKey: `thumbs/${id}.webp`,
+        });
+      }
+
+      // Paginate 1 item at a time across all 4 Unicode filenames -> must visit each exactly once
+      const visited: string[] = [];
+      let cursor: string | undefined;
+      for (let guard = 0; guard < 10; guard += 1) {
+        const page = await db.repos.nodes.listNodes({
+          ownerId,
+          parentId: null,
+          sortBy: "name",
+          sortDir: "asc",
+          cursor,
+          limit: 1,
+        });
+        visited.push(...page.items.map((n) => n.name));
+        if (!page.nextCursor) break;
+        cursor = page.nextCursor;
+      }
+      expect(visited.sort()).toEqual([...names].sort());
+
+      // onlyFromStatuses: ["NONE"] must NOT clobber READY thumbnail
+      const firstId = createdIds[0];
+      if (!firstId) throw new Error("expected file id");
+      const clobbered = await db.repos.nodes.updateThumbnailState({
+        ownerId,
+        nodeId: firstId,
+        thumbnailStatus: "FAILED",
+        onlyFromStatuses: ["NONE"],
+      });
+      expect(clobbered).toBe(false);
+      expect((await db.repos.nodes.findByIdForOwner(ownerId, firstId))?.thumbnailStatus).toBe(
+        "READY",
+      );
+    });
   },
 );
 

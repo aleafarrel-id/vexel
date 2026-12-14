@@ -4,7 +4,12 @@ import type {
   NodeDto,
   UploadSessionDto,
 } from "@vexel/shared";
-import { isThumbnailableMime, sanitizeNodeName } from "@vexel/shared";
+import {
+  MAX_FOLDER_DEPTH,
+  getPathDepth,
+  isThumbnailableMime,
+  sanitizeNodeName,
+} from "@vexel/shared";
 import type { Repositories } from "../db";
 import type { UploadSessionRow } from "../db/schema/types";
 import { AppError } from "../errors/app-error";
@@ -137,12 +142,14 @@ export class UploadService {
 
     // Resolve destination parent folder & enforce ShareScope for guest uploads
     let resolvedParentId: string | null;
+    let resolvedParentPath = "/";
     if (shareCtx) {
       if (shareCtx.rootNode.type !== "FOLDER") {
         throw new AppError("FORBIDDEN", 403, "Cannot upload files into a single-file share.");
       }
       if (input.parentId === null || input.parentId === shareCtx.rootNode.id) {
         resolvedParentId = shareCtx.rootNode.id;
+        resolvedParentPath = shareCtx.rootNode.path;
       } else {
         const targetParent = await this.repos.nodes.findById(input.parentId);
         if (!targetParent) {
@@ -161,6 +168,7 @@ export class UploadService {
           throw new AppError("NODE_NOT_FOUND", 404, "Destination folder not found.");
         }
         resolvedParentId = targetParent.id;
+        resolvedParentPath = targetParent.path;
       }
     } else {
       resolvedParentId = input.parentId;
@@ -169,7 +177,16 @@ export class UploadService {
         if (!parent || parent.deletedAt !== null || parent.type !== "FOLDER") {
           throw new AppError("NODE_NOT_FOUND", 404, "Destination folder not found.");
         }
+        resolvedParentPath = parent.path;
       }
+    }
+
+    if (getPathDepth(resolvedParentPath) + 1 > MAX_FOLDER_DEPTH) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        `Maximum folder nesting depth of ${MAX_FOLDER_DEPTH} exceeded.`,
+      );
     }
 
     const conflict = await this.repos.nodes.hasActiveSiblingConflict({

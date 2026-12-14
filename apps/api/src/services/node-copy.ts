@@ -1,7 +1,9 @@
 import {
   type CopyNodesRequest,
+  MAX_FOLDER_DEPTH,
   MAX_NODE_NAME_LENGTH,
   type NodeDto,
+  getPathDepth,
   isWithinMaterializedPath,
 } from "@vexel/shared";
 import type { Repositories } from "../db";
@@ -30,8 +32,10 @@ function resolveCopyNameFromSet(
 
   for (let attempt = 1; attempt <= 1000; attempt += 1) {
     const suffix = attempt === 1 ? " (copy)" : ` (copy ${attempt})`;
-    const maxStemLength = Math.max(1, MAX_NODE_NAME_LENGTH - suffix.length - ext.length);
-    const candidate = `${rawStem.slice(0, maxStemLength)}${suffix}${ext}`;
+    const maxExtLength = Math.max(0, MAX_NODE_NAME_LENGTH - suffix.length - 1);
+    const safeExt = ext.length > maxExtLength ? ext.slice(0, maxExtLength) : ext;
+    const maxStemLength = Math.max(1, MAX_NODE_NAME_LENGTH - suffix.length - safeExt.length);
+    const candidate = `${rawStem.slice(0, maxStemLength)}${suffix}${safeExt}`;
     const lower = candidate.toLowerCase();
     if (!existingLowerNames.has(lower)) {
       existingLowerNames.add(lower);
@@ -108,20 +112,26 @@ async function copySingleFile(params: {
     });
   }
 
-  const outcome = await repos.nodes.insertFileNodeWithQuota({
-    id: newFileId,
-    ownerId,
-    parentId,
-    type: "FILE",
-    name,
-    path: `${parentPath}${newFileId}/`,
-    size: source.size,
-    mimeType: source.mimeType,
-    storageKey: newBlobKey,
-    thumbnailStatus: "NONE",
-    workspacePlanBytes:
-      workspacePlanBytes !== undefined && workspacePlanBytes > 0 ? workspacePlanBytes : undefined,
-  });
+  let outcome: Awaited<ReturnType<Repositories["nodes"]["insertFileNodeWithQuota"]>>;
+  try {
+    outcome = await repos.nodes.insertFileNodeWithQuota({
+      id: newFileId,
+      ownerId,
+      parentId,
+      type: "FILE",
+      name,
+      path: `${parentPath}${newFileId}/`,
+      size: source.size,
+      mimeType: source.mimeType,
+      storageKey: newBlobKey,
+      thumbnailStatus: "NONE",
+      workspacePlanBytes:
+        workspacePlanBytes !== undefined && workspacePlanBytes > 0 ? workspacePlanBytes : undefined,
+    });
+  } catch (err) {
+    await storage.delete(newBlobKey).catch(() => undefined);
+    throw err;
+  }
 
   if (!outcome.ok) {
     await storage.delete(newBlobKey).catch(() => undefined);
@@ -187,6 +197,7 @@ async function copySingleFile(params: {
         thumbnailKey: newThumbKey,
       };
     } catch {
+      await storage.delete(newThumbKey).catch(() => undefined);
       // Thumbnail copy is best-effort; never fail a completed file copy.
     }
   }
@@ -286,11 +297,63 @@ export async function copyNodesSubtree(params: {
     ),
   );
 
+  // Preflight folder depth and owner/workspace storage quotas upfront before copying any blobs.
+  const targetBaseDepth = getPathDepth(targetParentPath);
+  let totalCopyBytes = 0;
+  for (const source of rootSources) {
+    if (source.type === "FILE") {
+      if (targetBaseDepth + 1 > MAX_FOLDER_DEPTH) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          `Maximum folder nesting depth of ${MAX_FOLDER_DEPTH} exceeded.`,
+        );
+      }
+      totalCopyBytes += Math.max(0, source.size);
+      continue;
+    }
+    const subtree = subtreesByRootId.get(source.id) ?? [];
+    const sourceRootDepth = getPathDepth(source.path);
+    for (const item of subtree) {
+      const relativeDepth = Math.max(0, getPathDepth(item.path) - sourceRootDepth);
+      if (targetBaseDepth + 1 + relativeDepth > MAX_FOLDER_DEPTH) {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          `Maximum folder nesting depth of ${MAX_FOLDER_DEPTH} exceeded.`,
+        );
+      }
+      if (item.type === "FILE") {
+        totalCopyBytes += Math.max(0, item.size);
+      }
+    }
+  }
+
+  const owner = await repos.users.findById(ownerId);
+  if (
+    owner &&
+    owner.storageQuota !== -1 &&
+    owner.storageUsed + totalCopyBytes > owner.storageQuota
+  ) {
+    throw new AppError(
+      "QUOTA_EXCEEDED",
+      413,
+      "Storage quota exceeded. Free up space or contact your administrator.",
+    );
+  }
+
   // Check workspace storage plan capacity once per batch (authoritative atomic check also runs per file in DB tx).
   const planBytes = await repos.settings.get("storage_plan_bytes");
   let workspaceBudget: { remainingBytes: number } | undefined;
   if (planBytes > 0) {
     const stats = await repos.users.getAdminStats();
+    if (stats.totalStorageUsed + totalCopyBytes > planBytes) {
+      throw new AppError(
+        "QUOTA_EXCEEDED",
+        413,
+        "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
+      );
+    }
     workspaceBudget = { remainingBytes: Math.max(0, planBytes - stats.totalStorageUsed) };
   }
 

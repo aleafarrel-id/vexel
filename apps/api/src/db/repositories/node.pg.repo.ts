@@ -105,7 +105,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         const safeEpochMs = Number.isFinite(numericVal) ? numericVal : 0;
         const cursorValSql =
           params.sortBy === "name"
-            ? sql`CAST(${String(cursor.v)} AS TEXT)`
+            ? sql`LOWER(CAST(${String(cursor.v)} AS TEXT))`
             : params.sortBy === "size"
               ? sql`CAST(${safeEpochMs} AS BIGINT)`
               : sql`CAST(${new Date(safeEpochMs).toISOString()} AS TIMESTAMPTZ)`;
@@ -730,16 +730,18 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
       if (params.thumbnailKey !== undefined) {
         setClause.thumbnailKey = params.thumbnailKey;
       }
+      const whereConditions = [
+        eq(nodesPg.id, params.nodeId),
+        eq(nodesPg.ownerId, params.ownerId),
+        isNull(nodesPg.deletedAt),
+      ];
+      if (params.onlyFromStatuses && params.onlyFromStatuses.length > 0) {
+        whereConditions.push(inArray(nodesPg.thumbnailStatus, [...params.onlyFromStatuses]));
+      }
       const updated = await db
         .update(nodesPg)
         .set(setClause)
-        .where(
-          and(
-            eq(nodesPg.id, params.nodeId),
-            eq(nodesPg.ownerId, params.ownerId),
-            isNull(nodesPg.deletedAt),
-          ),
-        )
+        .where(and(...whereConditions))
         .returning({ id: nodesPg.id });
       return updated.length > 0;
     },

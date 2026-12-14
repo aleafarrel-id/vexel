@@ -49,6 +49,7 @@ function buildSpaCspHeader(env: AppEnv): string {
     "font-src 'self' data:",
     "object-src 'none'",
     "base-uri 'none'",
+    "form-action 'self'",
     "frame-ancestors 'none'",
   ].join("; ");
 }

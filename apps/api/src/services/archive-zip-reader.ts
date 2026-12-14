@@ -19,7 +19,7 @@ const LOCAL_FILE_HEADER_SIGNATURE = 0x04034b50;
 const ZIP64_EXTRA_HEADER_ID = 0x0001;
 const AES_EXTRA_HEADER_ID = 0x9901;
 
-const MAX_EOCD_SEARCH_WINDOW = 65_557; // 22-byte EOCD + max 65535-byte comment
+const MAX_EOCD_SEARCH_WINDOW = 65_577; // 22-byte EOCD + max 65535-byte comment + 20-byte ZIP64 locator
 const MIN_ZIP_SIZE = 22;
 const COMPRESSION_STORE = 0;
 const COMPRESSION_DEFLATE = 8;
@@ -211,11 +211,13 @@ export async function inspectZipArchive(params: {
   // 3. Resolve ZIP64 EOCD if present
   const needsZip64 = cdEntriesTotal === 0xffff || cdSize === 0xffffffff || cdOffset === 0xffffffff;
   const zip64LocatorRelOffset = eocdRelOffset - 20;
-  if (
-    needsZip64 &&
-    zip64LocatorRelOffset >= 0 &&
-    tailView.getUint32(zip64LocatorRelOffset, true) === ZIP64_EOCD_LOCATOR_SIGNATURE
-  ) {
+  if (needsZip64) {
+    if (
+      zip64LocatorRelOffset < 0 ||
+      tailView.getUint32(zip64LocatorRelOffset, true) !== ZIP64_EOCD_LOCATOR_SIGNATURE
+    ) {
+      throw new AppError("INVALID_ARCHIVE", 422, "Missing ZIP64 directory locator.");
+    }
     const zip64EocdOffset = readUint64AsSafeNumber(tailView, zip64LocatorRelOffset + 8);
     if (zip64EocdOffset < 0 || zip64EocdOffset + 56 > fileSize) {
       throw new AppError("INVALID_ARCHIVE", 422, "Malformed ZIP64 directory locator.");
@@ -226,9 +228,21 @@ export async function inspectZipArchive(params: {
       knownSize: fileSize,
       signal,
     });
+    if (zip64Record.byteLength < 56) {
+      throw new AppError("INVALID_ARCHIVE", 422, "Truncated ZIP64 directory record.");
+    }
     const zView = new DataView(zip64Record.buffer, zip64Record.byteOffset, zip64Record.byteLength);
     if (zView.getUint32(0, true) !== ZIP64_EOCD_SIGNATURE) {
       throw new AppError("INVALID_ARCHIVE", 422, "Malformed ZIP64 directory record.");
+    }
+    const zDiskNumber = zView.getUint32(16, true);
+    const zCdStartDisk = zView.getUint32(20, true);
+    if (zDiskNumber !== 0 || zCdStartDisk !== 0) {
+      throw new AppError(
+        "INVALID_ARCHIVE",
+        422,
+        "Multi-volume split ZIP archives are not supported.",
+      );
     }
     cdEntriesTotal = readUint64AsSafeNumber(zView, 32);
     cdSize = readUint64AsSafeNumber(zView, 40);
@@ -469,6 +483,9 @@ export async function extractZipEntryStream(params: {
     knownSize: fileSize,
     signal,
   });
+  if (localHeader.byteLength < 30) {
+    throw new AppError("INVALID_ARCHIVE", 422, "Truncated ZIP local file header.");
+  }
   const lhView = new DataView(localHeader.buffer, localHeader.byteOffset, localHeader.byteLength);
   if (lhView.getUint32(0, true) !== LOCAL_FILE_HEADER_SIGNATURE) {
     throw new AppError("INVALID_ARCHIVE", 422, "Corrupted ZIP local file header signature.");
@@ -534,18 +551,31 @@ export async function extractZipEntryStream(params: {
         signal?.addEventListener("abort", onAbort, { once: true });
       },
       async pull(controller) {
-        const { done, value } = await reader.read();
-        if (done) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) {
+            if (onAbort) {
+              signal?.removeEventListener("abort", onAbort);
+              onAbort = null;
+            }
+            reader.releaseLock();
+            controller.close();
+            return;
+          }
+          if (value && value.byteLength > 0) {
+            controller.enqueue(value);
+          }
+        } catch (err) {
           if (onAbort) {
             signal?.removeEventListener("abort", onAbort);
             onAbort = null;
           }
-          reader.releaseLock();
-          controller.close();
-          return;
-        }
-        if (value && value.byteLength > 0) {
-          controller.enqueue(value);
+          try {
+            reader.releaseLock();
+          } catch {
+            // already released
+          }
+          controller.error(err);
         }
       },
       cancel() {
@@ -564,10 +594,15 @@ export async function extractZipEntryStream(params: {
   const reader = compressedStream.getReader();
   let cleanedUp = false;
   let bytesDecompressed = 0;
+  let onAbort: (() => void) | null = null;
 
   const cleanup = () => {
     if (cleanedUp) return;
     cleanedUp = true;
+    if (onAbort) {
+      signal?.removeEventListener("abort", onAbort);
+      onAbort = null;
+    }
     void reader.cancel().catch(() => undefined);
     inflate.destroy();
   };
@@ -588,14 +623,13 @@ export async function extractZipEntryStream(params: {
         return;
       }
 
-      const onAbort = () => fail(new DOMException("Archive extraction aborted.", "AbortError"));
+      onAbort = () => fail(new DOMException("Archive extraction aborted.", "AbortError"));
       signal?.addEventListener("abort", onAbort, { once: true });
 
       inflate.on("data", (chunk: Buffer) => {
         if (cleanedUp) return;
         bytesDecompressed += chunk.byteLength;
         if (bytesDecompressed > maxAllowedBytes) {
-          signal?.removeEventListener("abort", onAbort);
           fail(
             new AppError(
               "ARCHIVE_TOO_LARGE",
@@ -616,7 +650,10 @@ export async function extractZipEntryStream(params: {
       });
 
       inflate.on("end", () => {
-        signal?.removeEventListener("abort", onAbort);
+        if (onAbort) {
+          signal?.removeEventListener("abort", onAbort);
+          onAbort = null;
+        }
         if (cleanedUp) return;
         cleanedUp = true;
         try {
@@ -627,7 +664,6 @@ export async function extractZipEntryStream(params: {
       });
 
       inflate.on("error", () => {
-        signal?.removeEventListener("abort", onAbort);
         fail(new AppError("INVALID_ARCHIVE", 422, "Failed to decompress corrupted ZIP entry."));
       });
 

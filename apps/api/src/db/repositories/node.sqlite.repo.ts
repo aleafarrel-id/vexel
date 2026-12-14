@@ -108,11 +108,13 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
       const cursor = decodeCursor(params.cursor, params.sortBy);
       if (cursor) {
         const cmpOp = params.sortDir === "asc" ? sql`>` : sql`<`;
+        const cursorValSql =
+          params.sortBy === "name" ? sql`LOWER(${String(cursor.v)})` : sql`${cursor.v}`;
         conditions.push(
           sql`(
             (${typeRankExpr} > ${cursor.r})
-            OR (${typeRankExpr} = ${cursor.r} AND ${sortExpr} ${cmpOp} ${cursor.v})
-            OR (${typeRankExpr} = ${cursor.r} AND ${sortExpr} = ${cursor.v} AND ${nodesSqlite.id} > ${cursor.i})
+            OR (${typeRankExpr} = ${cursor.r} AND ${sortExpr} ${cmpOp} ${cursorValSql})
+            OR (${typeRankExpr} = ${cursor.r} AND ${sortExpr} = ${cursorValSql} AND ${nodesSqlite.id} > ${cursor.i})
           )`,
         );
       }
@@ -739,16 +741,18 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
       if (params.thumbnailKey !== undefined) {
         setClause.thumbnailKey = params.thumbnailKey;
       }
+      const whereConditions = [
+        eq(nodesSqlite.id, params.nodeId),
+        eq(nodesSqlite.ownerId, params.ownerId),
+        isNull(nodesSqlite.deletedAt),
+      ];
+      if (params.onlyFromStatuses && params.onlyFromStatuses.length > 0) {
+        whereConditions.push(inArray(nodesSqlite.thumbnailStatus, [...params.onlyFromStatuses]));
+      }
       const updated = await db
         .update(nodesSqlite)
         .set(setClause)
-        .where(
-          and(
-            eq(nodesSqlite.id, params.nodeId),
-            eq(nodesSqlite.ownerId, params.ownerId),
-            isNull(nodesSqlite.deletedAt),
-          ),
-        )
+        .where(and(...whereConditions))
         .returning({ id: nodesSqlite.id });
       return updated.length > 0;
     },

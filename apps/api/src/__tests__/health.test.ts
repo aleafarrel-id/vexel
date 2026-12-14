@@ -545,7 +545,7 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
     });
     expect(badPwdRes.status).toBe(401);
 
-    // Valid password change preserves current session & revokes secondary session
+    // Valid password change rotates the current session cookie & revokes both old primary and secondary sessions
     const changePwdRes = await app.request(`${APP_ORIGIN}/api/auth/change-password`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: primaryCookie, Origin: APP_ORIGIN },
@@ -555,11 +555,17 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
       }),
     });
     expect(changePwdRes.status).toBe(200);
+    const rotatedCookie = extractCookiePair(changePwdRes.headers.get("set-cookie"));
+    expect(rotatedCookie).not.toBe(primaryCookie);
 
+    expect(
+      (await app.request(`${APP_ORIGIN}/api/auth/me`, { headers: { Cookie: rotatedCookie } }))
+        .status,
+    ).toBe(200);
     expect(
       (await app.request(`${APP_ORIGIN}/api/auth/me`, { headers: { Cookie: primaryCookie } }))
         .status,
-    ).toBe(200);
+    ).toBe(401);
     expect(
       (await app.request(`${APP_ORIGIN}/api/auth/me`, { headers: { Cookie: secondaryCookie } }))
         .status,
@@ -568,7 +574,7 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
     // Empty Trash permanently deletes trashed blobs and leaves active files untouched
     const me = AuthUserEnvelopeSchema.parse(
       await (
-        await app.request(`${APP_ORIGIN}/api/auth/me`, { headers: { Cookie: primaryCookie } })
+        await app.request(`${APP_ORIGIN}/api/auth/me`, { headers: { Cookie: rotatedCookie } })
       ).json(),
     ).user;
 
@@ -602,14 +608,14 @@ describe("@vexel/api Phase 1 Core Security, Auth, Isolation & Streaming", () => 
 
     const trashRes = await app.request(`${APP_ORIGIN}/api/nodes/trash`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Cookie: primaryCookie, Origin: APP_ORIGIN },
+      headers: { "Content-Type": "application/json", Cookie: rotatedCookie, Origin: APP_ORIGIN },
       body: JSON.stringify({ nodeIds: [trashId] }),
     });
     expect(trashRes.status).toBe(200);
 
     const emptyRes = await app.request(`${APP_ORIGIN}/api/nodes/trash/empty`, {
       method: "DELETE",
-      headers: { Cookie: primaryCookie, Origin: APP_ORIGIN },
+      headers: { Cookie: rotatedCookie, Origin: APP_ORIGIN },
     });
     expect(emptyRes.status).toBe(200);
     expect(await emptyRes.json()).toEqual({ deletedCount: 1, freedBytes: 11 });

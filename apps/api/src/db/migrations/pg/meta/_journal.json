@@ -36,6 +36,13 @@
       "when": 1797207704486,
       "tag": "0004_align_thumbnail_partial_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797210481214,
+      "tag": "0005_drop_upload_sessions_parent_fk",
+      "breakpoints": true
     }
   ]
 }
