@@ -124,23 +124,40 @@ export function resolvePostgresSsl(
     ? ({ rejectUnauthorized: true, ca: caPem } as const)
     : ({ rejectUnauthorized: true } as const);
 
+  let hostname: string | null = null;
+  let urlSslMode: string | null = null;
+  try {
+    const parsed = new URL(url);
+    hostname = parsed.hostname.toLowerCase();
+    urlSslMode = parsed.searchParams.get("sslmode")?.toLowerCase() ?? null;
+  } catch {
+    // Ignore malformed URL here; postgres() will surface connection errors directly
+  }
+
   if (sslMode === "disable") return false;
   if (sslMode === "verify-full") return verifiedTls;
-  if (url.includes("sslmode=verify-full") || url.includes("sslmode=verify-ca")) {
+  if (
+    urlSslMode === "verify-full" ||
+    urlSslMode === "verify-ca" ||
+    url.includes("sslmode=verify-full") ||
+    url.includes("sslmode=verify-ca")
+  ) {
     return verifiedTls;
   }
   if (sslMode === "require") return caPem ? verifiedTls : "require";
-  if (url.includes("sslmode=require")) return caPem ? verifiedTls : "require";
-  try {
-    const hostname = new URL(url).hostname.toLowerCase();
+
+  // Under `DB_SSL=auto`, verify public-CA cloud hosts even when dashboard connection strings
+  // include `?sslmode=require` (e.g., Neon, Railway, Render).
+  if (hostname) {
     if (PUBLIC_CA_CLOUD_TLS_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))) {
       return verifiedTls;
     }
     if (CUSTOM_CA_CLOUD_TLS_HOST_SUFFIXES.some((suffix) => hostname.endsWith(suffix))) {
       return caPem ? verifiedTls : "require";
     }
-  } catch {
-    // Ignore malformed URL here; postgres() will surface connection errors directly
+  }
+  if (urlSslMode === "require" || url.includes("sslmode=require")) {
+    return caPem ? verifiedTls : "require";
   }
   return undefined;
 }

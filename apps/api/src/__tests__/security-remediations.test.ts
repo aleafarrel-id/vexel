@@ -1169,4 +1169,81 @@ describe("Security Remediations: Rate Limiter Isolation & Proxy Header Hardening
       await removeWithRetry(tempDir);
     }
   });
+
+  it("enforces coarse IP cap on public-share archive routes and isolates share-unlock buckets (Plan 009)", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-rl-arch-iso-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      DATA_DIR: tempDir,
+      STORAGE_DRIVER: "local",
+      TRUST_PROXY: "true",
+    });
+    const db = await initializeDatabase(env);
+    const storage = new LocalDiskAdapter(join(tempDir, "blobs"));
+    const { app, thumbnailService } = createApp({ env, db, storage });
+
+    try {
+      const attackerIp = "203.0.113.88";
+      // Consume 4 of 5 per-token unlock attempts on a target share token
+      for (let i = 0; i < 4; i += 1) {
+        await app.request(`${APP_ORIGIN}/api/s/target-share-token/unlock`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: APP_ORIGIN,
+            "X-Forwarded-For": attackerIp,
+          },
+          body: JSON.stringify({ password: "wrong" }),
+        });
+      }
+
+      // Spray random tokens against public-share archive-preview -> must hit coarse IP cap (120 / 5m)
+      let hitArchive429 = false;
+      for (let i = 0; i < 125; i += 1) {
+        const res = await app.request(
+          `${APP_ORIGIN}/api/s/spray-token-${i}/nodes/01950000-0000-7000-8000-000000000000/archive-preview`,
+          {
+            method: "GET",
+            headers: { "X-Forwarded-For": attackerIp },
+          },
+        );
+        if (res.status === 429) {
+          hitArchive429 = true;
+          break;
+        }
+      }
+      expect(hitArchive429).toBe(true);
+
+      // Share-unlock limiter must remain intact: 5th attempt allowed, 6th blocked with 429
+      const fifthUnlock = await app.request(`${APP_ORIGIN}/api/s/target-share-token/unlock`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: APP_ORIGIN,
+          "X-Forwarded-For": attackerIp,
+        },
+        body: JSON.stringify({ password: "wrong" }),
+      });
+      expect(fifthUnlock.status).not.toBe(429);
+
+      const sixthUnlock = await app.request(`${APP_ORIGIN}/api/s/target-share-token/unlock`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: APP_ORIGIN,
+          "X-Forwarded-For": attackerIp,
+        },
+        body: JSON.stringify({ password: "wrong" }),
+      });
+      expect(sixthUnlock.status).toBe(429);
+    } finally {
+      await thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
 });

@@ -113,15 +113,19 @@ jobs:
           {
             echo "all<<${EOF_DELIM}"
             echo "ghcr.io/${GH_OWNER_LOWER}/vexel:${RAW_VER}"
-            echo "ghcr.io/${GH_OWNER_LOWER}/vexel:${MAJOR}.${MINOR}"
-            echo "ghcr.io/${GH_OWNER_LOWER}/vexel:${MAJOR}"
-            echo "ghcr.io/${GH_OWNER_LOWER}/vexel:latest"
+            if [[ "$RAW_VER" != *-* ]]; then
+              echo "ghcr.io/${GH_OWNER_LOWER}/vexel:${MAJOR}.${MINOR}"
+              echo "ghcr.io/${GH_OWNER_LOWER}/vexel:${MAJOR}"
+              echo "ghcr.io/${GH_OWNER_LOWER}/vexel:latest"
+            fi
             if [ "$DH_ENABLED" = "true" ]; then
               DH_USER_LOWER="$(echo "$DH_USER" | tr '[:upper:]' '[:lower:]')"
               echo "docker.io/${DH_USER_LOWER}/vexel:${RAW_VER}"
-              echo "docker.io/${DH_USER_LOWER}/vexel:${MAJOR}.${MINOR}"
-              echo "docker.io/${DH_USER_LOWER}/vexel:${MAJOR}"
-              echo "docker.io/${DH_USER_LOWER}/vexel:latest"
+              if [[ "$RAW_VER" != *-* ]]; then
+                echo "docker.io/${DH_USER_LOWER}/vexel:${MAJOR}.${MINOR}"
+                echo "docker.io/${DH_USER_LOWER}/vexel:${MAJOR}"
+                echo "docker.io/${DH_USER_LOWER}/vexel:latest"
+              fi
             fi
             echo "${EOF_DELIM}"
           } >> "$GITHUB_OUTPUT"

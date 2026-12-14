@@ -58,9 +58,10 @@ export function createApp(deps: AppDependencies) {
   const appSecret = resolveAppSecret(deps.env);
 
   // Isolate rate-limiter bucket maps by route family so unauthenticated public-share
-  // token spraying can never evict auth/setup/API brute-force counters.
+  // token spraying can never evict auth/setup/API or share-unlock brute-force counters.
   const authRateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
   const shareRateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
+  const shareUnlockRateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
   const apiRateLimiter = deps.rateLimiter ?? new SlidingWindowRateLimiter();
   const thumbnailCache = new ThumbnailCache({
     maxBytes: deps.env.THUMBNAIL_CACHE_MAX_MB * 1024 * 1024,
@@ -179,6 +180,7 @@ export function createApp(deps: AppDependencies) {
     repos: deps.db.repos,
     shareService,
     rateLimiter: shareRateLimiter,
+    unlockRateLimiter: shareUnlockRateLimiter,
   });
 
   const app = baseApp

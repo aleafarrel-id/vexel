@@ -443,8 +443,53 @@ describe("Phase 2 Hardened RAR4/RAR5 Reader & Multi-Container Staging Security",
     const bombManifest = parse7zSltOutput(sltOutput, DEFAULT_ARCHIVE_SECURITY_LIMITS, 50_000);
     expect(bombManifest.entriesByPath.get("solid-bomb.txt")?.dto.extractable).toBe(false);
 
-    const okManifest = parse7zSltOutput(sltOutput, DEFAULT_ARCHIVE_SECURITY_LIMITS, 2_000_000);
+    const okManifest = parse7zSltOutput(sltOutput, DEFAULT_ARCHIVE_SECURITY_LIMITS, 2_500_000);
     expect(okManifest.entriesByPath.get("solid-ok.txt")?.dto.extractable).toBe(true);
+
+    // Aggregate solid-RAR bomb: 1 MiB archive containing 200 × 99 MiB solid entries = 19.8 GiB total (Plan 009)
+    const multiSolidBlocks: string[] = ["7-Zip (z) 26.06", "----------"];
+    for (let i = 0; i < 200; i += 1) {
+      multiSolidBlocks.push(
+        `Path = chunk-${i}.bin`,
+        `Size = ${99 * 1024 * 1024}`,
+        "Packed Size = ",
+        "Attributes = A",
+        "Encrypted = -",
+        "",
+      );
+    }
+    const aggregateBomb = parse7zSltOutput(
+      multiSolidBlocks.join("\n"),
+      DEFAULT_ARCHIVE_SECURITY_LIMITS,
+      1024 * 1024,
+    );
+    expect(aggregateBomb.entries.length).toBe(200);
+    expect(aggregateBomb.entries.every((e) => e.dto.extractable === false)).toBe(true);
+  });
+
+  it("rejects new inspectArchive and extractArchiveEntry requests after abortAll() draining latch (Plan 009)", async () => {
+    const inspector = new ArchiveInspectorService(makeFakeS3Storage(new Map()), {
+      rarEnabled: true,
+      instanceId: "replica-drain",
+    });
+    inspector.abortAll();
+
+    await expect(
+      inspector.inspectArchive({
+        nodeId: "n1",
+        fileName: "a.zip",
+        storageKey: "blobs/a",
+        fileSize: 100,
+      }),
+    ).rejects.toMatchObject({ status: 503, code: "ARCHIVE_BUSY" });
+
+    await expect(
+      inspector.extractArchiveEntry({
+        storageKey: "blobs/a",
+        fileSize: 100,
+        entryPath: "a.txt",
+      }),
+    ).rejects.toMatchObject({ status: 503, code: "ARCHIVE_BUSY" });
   });
 
   it("strips sensitive credentials from subprocess env and cleans up staged temp files if Bun.spawn fails", async () => {

@@ -441,4 +441,23 @@ describe("S3CompatibleAdapter (R2 / AWS S3 / Supabase / MinIO Protocol)", () => 
     expect(stored).toBeDefined();
     expect(stored?.contentType).toBe("application/octet-stream");
   });
+
+  it("normalizes unsafe ContentType on small putStream() writes (Plan 009)", async () => {
+    const key = `blobs/${Bun.randomUUIDv7()}`;
+    const payload = new TextEncoder().encode("<html><script>alert(1)</script></html>");
+    await adapter.putStream({
+      key,
+      stream: new ReadableStream({
+        start(c) {
+          c.enqueue(payload);
+          c.close();
+        },
+      }),
+      contentLength: payload.byteLength,
+      mimeType: "text/html",
+    });
+    const stored = s3Server.objects.get(`tenant-alpha/${key}`);
+    expect(stored).toBeDefined();
+    expect(stored?.contentType).toBe("application/octet-stream");
+  });
 });

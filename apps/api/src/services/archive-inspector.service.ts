@@ -135,6 +135,7 @@ export class ArchiveInspectorService {
   private readonly rarEnabled: boolean;
   private readonly maxRarBytes: number;
   private cacheBytes = 0;
+  private draining = false;
 
   public constructor(
     private readonly storage: StorageAdapter,
@@ -211,6 +212,7 @@ export class ArchiveInspectorService {
 
   /** Cancels every active archive read/extraction and RAR subprocess during graceful container shutdown. */
   public abortAll(): void {
+    this.draining = true;
     for (const controller of this.activeControllers) {
       controller.abort();
     }
@@ -377,6 +379,9 @@ export class ArchiveInspectorService {
     readonly maxRarBytes?: number | undefined;
     readonly signal?: AbortSignal | undefined;
   }): Promise<ArchivePreviewResponse> {
+    if (this.draining) {
+      throw new AppError("ARCHIVE_BUSY", 503, "Server is shutting down.", { retryAfterSec: 5 });
+    }
     const manifest = await this.resolveManifest({
       storageKey: params.storageKey,
       fileSize: params.fileSize,
@@ -415,6 +420,9 @@ export class ArchiveInspectorService {
     readonly fileName: string;
     readonly declaredSize: number;
   }> {
+    if (this.draining) {
+      throw new AppError("ARCHIVE_BUSY", 503, "Server is shutting down.", { retryAfterSec: 5 });
+    }
     const normalized = normalizeArchiveEntryPath(params.entryPath, this.limits);
     if (!normalized) {
       throw new AppError("VALIDATION_ERROR", 400, "Invalid archive entry path.");

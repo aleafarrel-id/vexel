@@ -41,6 +41,7 @@ export interface SharesRouteDeps {
   readonly repos: Repositories;
   readonly shareService: ShareService;
   readonly rateLimiter: SlidingWindowRateLimiter;
+  readonly unlockRateLimiter?: SlidingWindowRateLimiter | undefined;
 }
 
 const ShareIdParamSchema = z.object({ id: z.string().regex(UUID_V7_REGEX, "Invalid share ID.") });
@@ -56,11 +57,12 @@ const ParentIdQuerySchema = z.object({
 export function createSharesRoutes(deps: SharesRouteDeps) {
   const requireAuth = createRequireAuth(deps.repos);
   const { env, shareService, rateLimiter } = deps;
+  const unlockLimiter = deps.unlockRateLimiter ?? rateLimiter;
 
   // Coarse per-IP cap across all share tokens prevents single-IP token spraying
-  // from filling the share limiter's bucket map.
+  // from filling the share-unlock limiter's bucket map.
   const unlockIpRateLimit = createRateLimitMiddleware({
-    limiter: rateLimiter,
+    limiter: unlockLimiter,
     env,
     keyPrefix: "share-unlock-ip",
     maxRequests: 30,
@@ -68,12 +70,22 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
   });
 
   const unlockRateLimit = createRateLimitMiddleware({
-    limiter: rateLimiter,
+    limiter: unlockLimiter,
     env,
     keyPrefix: "share-unlock",
     maxRequests: 5,
     windowMs: 5 * 60 * 1000,
     extraKey: (c) => c.req.param("token") ?? "",
+  });
+
+  // Coarse per-IP cap across all share archive endpoints prevents single-IP random-token
+  // spraying from flooding the share archive bucket map.
+  const shareArchiveIpRateLimit = createRateLimitMiddleware({
+    limiter: rateLimiter,
+    env,
+    keyPrefix: "share-archive-ip",
+    maxRequests: 120,
+    windowMs: 5 * 60 * 1000,
   });
 
   const shareArchiveRateLimit = createRateLimitMiddleware({
@@ -162,7 +174,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         const { token } = c.req.valid("param");
         const { password } = c.req.valid("json");
         // Secondary per-token bucket defends against distributed multi-IP password brute-force
-        const tokenLimit = rateLimiter.consume({
+        const tokenLimit = unlockLimiter.consume({
           key: `share-unlock-token:${hashOpaqueToken(token)}`,
           maxRequests: 20,
           windowMs: 15 * 60 * 1000,
@@ -292,6 +304,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
     // GET /api/s/:token/nodes/:nodeId/archive-preview - inspect archive manifest within ShareScope
     .get(
       "/:token/nodes/:nodeId/archive-preview",
+      shareArchiveIpRateLimit,
       shareArchivePreviewRateLimit,
       zValidator("param", TokenNodeParamSchema, zodHook),
       async (c) => {
@@ -308,6 +321,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
     // GET /api/s/:token/nodes/:nodeId/archive-extract - stream a single entry within ShareScope
     .get(
       "/:token/nodes/:nodeId/archive-extract",
+      shareArchiveIpRateLimit,
       shareArchiveExtractRateLimit,
       zValidator("param", TokenNodeParamSchema, zodHook),
       zValidator("query", ArchiveExtractQuerySchema, zodHook),
@@ -332,6 +346,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
     // POST /api/s/:token/archive - rate-limited streaming ZIP archive of shared folder or selected descendants
     .post(
       "/:token/archive",
+      shareArchiveIpRateLimit,
       shareArchiveRateLimit,
       zValidator("param", TokenParamSchema, zodHook),
       zValidator("json", ShareArchiveRequestSchema, zodHook),

@@ -207,6 +207,7 @@ export function parse7zSltOutput(
   const entriesByPath = new Map<string, ParsedRarEntry>();
   let currentBlock: Record<string, string> = {};
   let anyEncrypted = false;
+  let hasSolidEntry = false;
   let totalUncompressedSize = 0;
   let approxBytes = 256;
   let truncated = false;
@@ -250,6 +251,10 @@ export function parse7zSltOutput(
     const rawPacked = Number.parseInt(block["Packed Size"] ?? "0", 10);
     const size = Number.isFinite(rawSize) && rawSize >= 0 ? rawSize : 0;
     const compressedSize = Number.isFinite(rawPacked) && rawPacked >= 0 ? rawPacked : 0;
+
+    if (!isDirectory && !isSymlink && compressedSize === 0 && size > 0) {
+      hasSolidEntry = true;
+    }
 
     // For solid RAR archives, 7z may leave Packed Size blank (0) on subsequent entries;
     // compare against the full archive size as a conservative upper bound on compressed size.
@@ -301,6 +306,26 @@ export function parse7zSltOutput(
     }
   }
   flushBlock();
+
+  // For solid RAR archives, individual entries can stay under the ratio cap while the
+  // aggregate unpacked size across all entries forms a decompression bomb.
+  if (
+    hasSolidEntry &&
+    archiveFileSize !== undefined &&
+    archiveFileSize > 0 &&
+    isSuspiciousCompressionRatio(totalUncompressedSize, archiveFileSize, limits.maxCompressionRatio)
+  ) {
+    for (let i = 0; i < entries.length; i += 1) {
+      const entry = entries[i];
+      if (!entry || !entry.dto.extractable) continue;
+      const updated: ParsedRarEntry = {
+        rawPath: entry.rawPath,
+        dto: { ...entry.dto, extractable: false },
+      };
+      entries[i] = updated;
+      entriesByPath.set(updated.dto.path, updated);
+    }
+  }
 
   return {
     format: "rar",
@@ -714,6 +739,7 @@ export class ArchiveRarReader {
     void drainAndDiscardStream(proc.stderr);
 
     const stdoutReader = proc.stdout.getReader();
+    let cancelled = false;
     const guardedStream = new ReadableStream<Uint8Array>({
       async pull(controller) {
         try {
@@ -722,6 +748,9 @@ export class ArchiveRarReader {
             stdoutReader.releaseLock();
             const exitCode = await proc.exited.catch(() => -1);
             finalize(false);
+            if (cancelled) {
+              return;
+            }
             if (timedOut) {
               controller.error(
                 new AppError("ARCHIVE_BUSY", 503, "Archive extraction timed out.", {
@@ -743,7 +772,7 @@ export class ArchiveRarReader {
             controller.close();
             return;
           }
-          if (value && value.byteLength > 0) {
+          if (!cancelled && value && value.byteLength > 0) {
             controller.enqueue(value);
           }
         } catch (err) {
@@ -753,10 +782,13 @@ export class ArchiveRarReader {
             // already released
           }
           finalize(true);
-          controller.error(err);
+          if (!cancelled) {
+            controller.error(err);
+          }
         }
       },
       cancel() {
+        cancelled = true;
         void stdoutReader.cancel().catch(() => undefined);
         finalize(true);
       },

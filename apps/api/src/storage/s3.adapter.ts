@@ -135,6 +135,13 @@ function createS3Client(params: {
  * Universal S3-compatible object storage adapter supporting Cloudflare R2, AWS S3,
  * Supabase Storage (S3 protocol), MinIO, Garage, Backblaze B2, and DigitalOcean Spaces.
  */
+function resolveSafeStoredContentType(mimeType: string | undefined): string {
+  const normalizedMime = mimeType ? normalizeMimeType(mimeType) : null;
+  return normalizedMime && SAFE_INLINE_MIME_TYPES.has(normalizedMime)
+    ? normalizedMime
+    : "application/octet-stream";
+}
+
 export class S3CompatibleAdapter implements StorageAdapter {
   public readonly driverName = "s3" as const;
   public readonly supportsPresignedUrls: boolean;
@@ -198,7 +205,7 @@ export class S3CompatibleAdapter implements StorageAdapter {
     mimeType?: string | undefined;
   }): Promise<PutStreamResult> {
     const objectKey = this.resolveObjectKey(params.key);
-    const mimeType = params.mimeType ?? "application/octet-stream";
+    const mimeType = resolveSafeStoredContentType(params.mimeType);
 
     // Known contentLength <= 5 MiB: stream via single PutObject without multipart overhead
     if (
@@ -537,11 +544,7 @@ export class S3CompatibleAdapter implements StorageAdapter {
     mimeType: string;
   }): Promise<{ providerUploadId: string }> {
     const objectKey = this.resolveObjectKey(params.key);
-    const normalizedMime = normalizeMimeType(params.mimeType);
-    const safeStoredContentType =
-      normalizedMime && SAFE_INLINE_MIME_TYPES.has(normalizedMime)
-        ? normalizedMime
-        : "application/octet-stream";
+    const safeStoredContentType = resolveSafeStoredContentType(params.mimeType);
     const created = await this.client.send(
       new CreateMultipartUploadCommand({
         Bucket: this.bucket,

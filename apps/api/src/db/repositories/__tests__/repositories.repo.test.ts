@@ -706,9 +706,22 @@ describe("PostgreSQL / Supabase Production Hardening", () => {
       ca: "-----BEGIN CERTIFICATE-----\nMOCK\n-----END CERTIFICATE-----",
     });
     // Public-CA cloud hosts (Neon/Railway/Render) enforce rejectUnauthorized: true automatically
+    // even when dashboard URLs include `?sslmode=require` (Plan 009)
     expect(
       resolvePostgresSsl("auto", "postgresql://user:secret@ep-cool.us-east-2.aws.neon.tech/vexel"),
     ).toEqual({ rejectUnauthorized: true });
+    expect(
+      resolvePostgresSsl(
+        "auto",
+        "postgresql://user:secret@ep-cool.us-east-2.aws.neon.tech/vexel?sslmode=require",
+      ),
+    ).toEqual({ rejectUnauthorized: true });
+    expect(
+      resolvePostgresSsl(
+        "auto",
+        "postgresql://postgres:secret@db.myref.supabase.co:5432/postgres?sslmode=require",
+      ),
+    ).toBe("require");
     expect(
       resolvePostgresSsl(
         "auto",
