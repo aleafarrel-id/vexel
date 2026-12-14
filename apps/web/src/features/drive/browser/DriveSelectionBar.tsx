@@ -25,7 +25,6 @@ export interface DriveSelectionBarProps {
   readonly selectedNodes: readonly NodeDto[];
   readonly isTrashView: boolean;
   readonly isStarredView?: boolean;
-  readonly isDownloading: boolean;
   readonly isMutating: boolean;
   readonly isDetailsOpen?: boolean;
   readonly onToggleDetails?: () => void;
@@ -46,7 +45,6 @@ interface ToolbarAction {
   readonly label: string;
   readonly icon: ReactElement;
   readonly estimatedWidth: number;
-  readonly isLoading?: boolean;
   readonly isDisabled?: boolean;
   readonly isDestructive?: boolean;
   readonly onClick: () => void;
@@ -66,7 +64,6 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
   selectedNodes,
   isTrashView,
   isStarredView = false,
-  isDownloading,
   isMutating,
   isDetailsOpen = false,
   onToggleDetails,
@@ -150,7 +147,6 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
         label: "Download",
         icon: <Icon icon={DownloadIcon} size="sm" />,
         estimatedWidth: 108,
-        isLoading: isDownloading,
         isDisabled: isMutating,
         onClick: onDownload,
       },
@@ -215,7 +211,6 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
     allStarred,
     canRename,
     canShare,
-    isDownloading,
     isMutating,
     isStarredView,
     isTrashView,
@@ -268,7 +263,7 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
         id: action.id,
         label: action.label,
         icon: action.icon,
-        isDisabled: action.isDisabled || action.isLoading,
+        isDisabled: action.isDisabled,
         variant: action.isDestructive ? "destructive" : undefined,
         onClick: action.onClick,
       })),
@@ -298,7 +293,6 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
               size="sm"
               label={action.label}
               icon={action.icon}
-              isLoading={action.isLoading}
               isDisabled={action.isDisabled}
               onClick={action.onClick}
             />

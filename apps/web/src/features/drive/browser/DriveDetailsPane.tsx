@@ -53,7 +53,6 @@ export interface DriveDetailsPaneProps {
   readonly isTrashView: boolean;
   readonly isStarredView: boolean;
   readonly isMutating: boolean;
-  readonly isDownloading: boolean;
   readonly onOpenNode: (node: NodeDto) => void;
   readonly onShare: (node: NodeDto) => void;
   readonly onDownload: () => void;
@@ -75,7 +74,6 @@ function DetailsPaneBody({
   isTrashView,
   isStarredView,
   isMutating,
-  isDownloading,
   onOpenNode,
   onShare,
   onDownload,
@@ -134,9 +132,9 @@ function DetailsPaneBody({
       },
       {
         id: "download",
-        label: isDownloading ? "Preparing download…" : "Download",
+        label: "Download",
         icon: <Icon icon={DownloadIcon} size="sm" />,
-        isDisabled: isMutating || isDownloading,
+        isDisabled: isMutating,
         onClick: onDownload,
       },
       {
@@ -187,7 +185,6 @@ function DetailsPaneBody({
     }
     return items;
   }, [
-    isDownloading,
     isMutating,
     isStarredView,
     isTrashView,

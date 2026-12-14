@@ -1,6 +1,5 @@
 import { AppShell } from "@astryxdesign/core/AppShell";
 import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
-import { Link } from "@astryxdesign/core/Link";
 import { VStack } from "@astryxdesign/core/Stack";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { useNavigate, useSearch } from "@tanstack/react-router";
@@ -444,11 +443,30 @@ export function DriveWorkspaceShell() {
         isTrashView,
         canCreateFolder: canUploadHere,
         canSearch: selectedId === "my-files",
+        canDownload: !isTrashView,
+        canDownloadCurrentFolder:
+          selectedId === "my-files" &&
+          !isSearchActive &&
+          currentFolderId !== null &&
+          !isLoadingItems &&
+          !activeError &&
+          activeItems.length > 0,
         onOpenNode: (node: NodeDto) => {
           if (node.type === "FOLDER") {
             handleOpenFolder(node);
           } else {
             handleOpenFile(node);
+          }
+        },
+        onDownload: () => {
+          if (isTrashView) return;
+          if (selection.selectedCount > 0) {
+            void actions.handleDownloadSelected();
+            return;
+          }
+          if (selectedId === "my-files" && !isSearchActive && currentFolderId !== null) {
+            const folderName = breadcrumbs[breadcrumbs.length - 1]?.name ?? "Folder";
+            void actions.handleDownloadFolder(currentFolderId, folderName);
           }
         },
         onRenameNode: (node: NodeDto) => setRenamingNode(node),
@@ -465,10 +483,6 @@ export function DriveWorkspaceShell() {
       }
     : null;
 
-  const isDownloading = useDownloadStore((s) =>
-    s.tasks.some((task) => task.status === "preparing" || task.status === "downloading"),
-  );
-
   const detailsPaneSharedProps = {
     onClose: () => setIsDetailsOpen(false),
     selectedNodes: isDetailsOpen ? selection.selectedNodes : EMPTY_SELECTED_NODES,
@@ -478,7 +492,6 @@ export function DriveWorkspaceShell() {
     isTrashView,
     isStarredView: selectedId === "starred",
     isMutating: actions.isMutating,
-    isDownloading,
     onOpenNode: (node: NodeDto) => {
       if (node.type === "FOLDER") {
         handleOpenFolder(node);
@@ -535,9 +548,6 @@ export function DriveWorkspaceShell() {
           <LazyDriveDesktopKeyboardShortcuts {...keyboardShortcutsProps} />
         </Suspense>
       )}
-      <Link href="#vexel-main-content" data-vexel-skip-link="">
-        Skip to main content
-      </Link>
       <AppShell
         data-vexel-workspace-shell=""
         contentPadding={0}
@@ -585,8 +595,6 @@ export function DriveWorkspaceShell() {
             }
             content={
               <LayoutContent
-                id="vexel-main-content"
-                tabIndex={-1}
                 padding={isPhoneViewport ? 3 : 4}
                 isScrollable={false}
                 onContextMenu={(event) => {
@@ -612,7 +620,6 @@ export function DriveWorkspaceShell() {
                           selectedNodes={selection.selectedNodes}
                           isTrashView={isTrashView}
                           isStarredView={selectedId === "starred"}
-                          isDownloading={isDownloading}
                           isMutating={actions.isMutating}
                           isDetailsOpen={isDetailsOpen}
                           onToggleDetails={() => setIsDetailsOpen((prev) => !prev)}

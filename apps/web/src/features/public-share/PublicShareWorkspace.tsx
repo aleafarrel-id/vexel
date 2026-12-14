@@ -65,6 +65,7 @@ import { useViewStore } from "../../stores/view.store";
 import { DriveFileList } from "../drive/browser/DriveFileList";
 import { DriveViewBar } from "../drive/browser/DriveViewBar";
 import { blurFocusedRowControl, useDriveSelection } from "../drive/browser/use-drive-selection";
+import { useMarqueeSelection } from "../drive/browser/use-marquee-selection";
 import { ConfirmDeleteDialog } from "../drive/dialogs/DriveDialogs";
 import { type DriveDestination, formatNodeDate } from "../drive/layout/drive-destinations";
 import { enqueueFileUploads } from "../drive/uploads/upload-engine";
@@ -75,6 +76,12 @@ import { sortGuestNodes } from "./public-share-helpers";
 const LazyFilePreviewModal = lazy(() =>
   import("../preview/FilePreviewModal").then((mod) => ({ default: mod.FilePreviewModal })),
 );
+const LazyDriveDesktopKeyboardShortcuts = lazy(() =>
+  import("../drive/browser/DriveDesktopKeyboardShortcuts").then((mod) => ({
+    default: mod.DriveDesktopKeyboardShortcuts,
+  })),
+);
+const NOOP = () => undefined;
 const LazyUploadQueueCard = lazy(() =>
   import("../drive/uploads/UploadQueueCard").then((mod) => ({ default: mod.UploadQueueCard })),
 );
@@ -96,7 +103,6 @@ interface GuestSelectionBarProps {
   readonly selectedNodes: readonly NodeDto[];
   readonly allowDownload: boolean;
   readonly isEditor: boolean;
-  readonly isDownloading: boolean;
   readonly isDeleting: boolean;
   readonly onDownload: () => void;
   readonly onRename: () => void;
@@ -109,7 +115,6 @@ interface GuestToolbarAction {
   readonly label: string;
   readonly icon: ReactElement;
   readonly estimatedWidth: number;
-  readonly isLoading?: boolean;
   readonly isDisabled?: boolean;
   readonly isDestructive?: boolean;
   readonly onClick: () => void;
@@ -124,7 +129,6 @@ function GuestSelectionBar({
   selectedNodes,
   allowDownload,
   isEditor,
-  isDownloading,
   isDeleting,
   onDownload,
   onRename,
@@ -163,7 +167,6 @@ function GuestSelectionBar({
         label: "Download",
         icon: <Icon icon={DownloadIcon} size="sm" />,
         estimatedWidth: 108,
-        isLoading: isDownloading,
         isDisabled: isDeleting,
         onClick: onDownload,
       });
@@ -190,16 +193,7 @@ function GuestSelectionBar({
       });
     }
     return list;
-  }, [
-    allowDownload,
-    isDeleting,
-    isDownloading,
-    isEditor,
-    isSingle,
-    onDelete,
-    onDownload,
-    onRename,
-  ]);
+  }, [allowDownload, isDeleting, isEditor, isSingle, onDelete, onDownload, onRename]);
 
   const { visibleActions, overflowActions } = useMemo(() => {
     const reservedRight = isCompactBar
@@ -242,7 +236,7 @@ function GuestSelectionBar({
         id: action.id,
         label: action.label,
         icon: action.icon,
-        isDisabled: action.isDisabled || action.isLoading,
+        isDisabled: action.isDisabled,
         variant: action.isDestructive ? "destructive" : undefined,
         onClick: action.onClick,
       })),
@@ -270,7 +264,6 @@ function GuestSelectionBar({
               size="sm"
               label={action.label}
               icon={action.icon}
-              isLoading={action.isLoading}
               isDisabled={action.isDisabled}
               onClick={action.onClick}
             />
@@ -317,6 +310,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   const viewMode = useViewStore((s) => s.viewMode);
   const setViewMode = useViewStore((s) => s.setViewMode);
   const isPhoneViewport = useMediaQuery("(max-width: 639px)");
+  const isCoarsePointer = useMediaQuery("(pointer: coarse)");
   const [sortBy, setSortBy] = useState<NodeSortField>("name");
   const [sortDir, setSortDir] = useState<SortDirection>("asc");
   const [isCreateFolderOpen, setIsCreateFolderOpen] = useState(false);
@@ -325,12 +319,11 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   const [hasMountedPreview, setHasMountedPreview] = useState(false);
   const hasUploadTasks = useUploadStore((s) => s.tasks.length > 0);
   const hasDownloadTasks = useDownloadStore((s) => s.tasks.length > 0);
-  const isDownloading = useDownloadStore((s) =>
-    s.tasks.some((task) => task.status === "preparing" || task.status === "downloading"),
-  );
   const hasActiveTransfers = hasUploadTasks || hasDownloadTasks;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const marqueeBoxRef = useRef<HTMLDivElement | null>(null);
 
   const nodesQuery = usePublicShareNodes(token, currentFolderId, true);
   const { mutate: deleteGuestNodes, isPending: isDeletingGuestNodes } =
@@ -374,7 +367,23 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
     }
   }, [hasMountedPreview, previewNode]);
 
-  const selection = useDriveSelection(sortedItems);
+  const canSelectItems = info.allowDownload || isEditor;
+  const selection = useDriveSelection(sortedItems, { isEnabled: canSelectItems });
+  const { marqueeHandlers } = useMarqueeSelection({
+    containerRef: canvasRef,
+    marqueeBoxRef,
+    selection,
+    isEnabled:
+      info.allowDownload &&
+      info.type === "FOLDER" &&
+      !isPhoneViewport &&
+      !isCoarsePointer &&
+      sortedItems.length > 0 &&
+      !previewNode &&
+      !isCreateFolderOpen &&
+      !renamingNode &&
+      deletingNodes.length === 0,
+  });
 
   const handleNavigateFolder = (folderId: string | null) => {
     void navigate({
@@ -410,6 +419,21 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
     });
   };
 
+  const downloadArchiveWithToast = async (
+    nodeIds: readonly string[] | undefined,
+    displayLabel: string,
+  ) => {
+    try {
+      await downloadPublicShareArchive(token, nodeIds, displayLabel);
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Unable to download",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
   const handleDownloadTargets = async (targets?: readonly NodeDto[]) => {
     if (!info.allowDownload) return;
     if (targets && targets.length === 1 && targets[0]?.type === "FILE") {
@@ -424,19 +448,10 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
           ? `${targets.length} items.zip`
           : `${info.name}.zip`;
 
-    try {
-      await downloadPublicShareArchive(
-        token,
-        targets && targets.length > 0 ? targets.map((item) => item.id) : undefined,
-        displayLabel,
-      );
-    } catch (err) {
-      showToast({
-        type: "error",
-        title: "Unable to download",
-        description: err instanceof Error ? err.message : undefined,
-      });
-    }
+    await downloadArchiveWithToast(
+      targets && targets.length > 0 ? targets.map((item) => item.id) : undefined,
+      displayLabel,
+    );
   };
 
   const handleFilesSelected = (event: ChangeEvent<HTMLInputElement>) => {
@@ -597,10 +612,86 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
     document.title = `${info.name} | Vexel`;
   }, [info.name]);
 
+  const isKeyboardNavEnabled =
+    !isPhoneViewport &&
+    (info.type === "FOLDER" ||
+      (info.type === "FILE" && info.allowDownload && Boolean(sharedSingleFile))) &&
+    !previewNode &&
+    !isCreateFolderOpen &&
+    !renamingNode &&
+    deletingNodes.length === 0;
+
   return (
     <VStack data-vexel-public-share-shell="" width="100%" gap={0}>
+      {isKeyboardNavEnabled && (
+        <Suspense fallback={null}>
+          <LazyDriveDesktopKeyboardShortcuts
+            isEnabled={isKeyboardNavEnabled}
+            items={info.type === "FOLDER" ? sortedItems : []}
+            selection={selection}
+            isTrashView={false}
+            canCreateFolder={info.type === "FOLDER" && isEditor}
+            canSearch={false}
+            canNavigateSelection={canSelectItems}
+            canDownload={info.allowDownload}
+            canDownloadCurrentFolder={
+              info.allowDownload &&
+              (info.type === "FOLDER"
+                ? !nodesQuery.isPending && !nodesQuery.isError && sortedItems.length > 0
+                : Boolean(sharedSingleFile))
+            }
+            canCopyMove={false}
+            canRename={info.type === "FOLDER" && isEditor}
+            canDelete={info.type === "FOLDER" && isEditor}
+            canStar={false}
+            onOpenNode={(node) => {
+              if (node.type === "FOLDER") {
+                handleNavigateFolder(node.id);
+              } else {
+                handleOpenFile(node);
+              }
+            }}
+            onDownload={() => {
+              if (!info.allowDownload) return;
+              if (info.type === "FILE") {
+                if (sharedSingleFile) {
+                  window.location.assign(getPublicShareDownloadUrl(token, sharedSingleFile.id));
+                }
+                return;
+              }
+              if (selection.selectedCount > 0) {
+                void handleDownloadTargets(selection.selectedNodes);
+                return;
+              }
+              if (currentFolderId) {
+                const folderLabel = currentCrumb?.name ?? info.name;
+                void downloadArchiveWithToast([currentFolderId], `${folderLabel}.zip`);
+                return;
+              }
+              void handleDownloadTargets();
+            }}
+            onRenameNode={
+              info.type === "FOLDER" && isEditor ? (node) => setRenamingNode(node) : NOOP
+            }
+            onCopySelected={NOOP}
+            onMoveSelected={NOOP}
+            onRequestTrash={
+              info.type === "FOLDER" && isEditor
+                ? () => setDeletingNodes(selection.selectedNodes)
+                : NOOP
+            }
+            onRequestPermanentDelete={NOOP}
+            onToggleStar={NOOP}
+            onFocusSearch={NOOP}
+            onCreateFolder={
+              info.type === "FOLDER" && isEditor ? () => setIsCreateFolderOpen(true) : NOOP
+            }
+            onRefresh={() => void nodesQuery.refetch()}
+          />
+        </Suspense>
+      )}
       <Link href="#vexel-main-content" data-vexel-skip-link="">
-        Skip to main content
+        Skip to content
       </Link>
       <Layout
         height="fill"
@@ -694,14 +785,20 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                 )}
               </Center>
             ) : (
-              <VStack data-vexel-drive-canvas="" gap={3} height="100%" onClick={handleCanvasClick}>
+              <VStack
+                ref={canvasRef}
+                data-vexel-drive-canvas=""
+                gap={3}
+                height="100%"
+                onClick={handleCanvasClick}
+                {...marqueeHandlers}
+              >
                 <VStack data-vexel-command-slot="" gap={0} width="100%">
                   {selection.selectedCount > 0 && (info.allowDownload || isEditor) ? (
                     <GuestSelectionBar
                       selectedNodes={selection.selectedNodes}
                       allowDownload={info.allowDownload}
                       isEditor={isEditor}
-                      isDownloading={isDownloading}
                       isDeleting={isDeletingGuestNodes}
                       onDownload={() => void handleDownloadTargets(selection.selectedNodes)}
                       onRename={() => {
@@ -726,10 +823,17 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                 <VStack data-vexel-drive-viewport="" gap={0} width="100%">
                   <DriveContextMenu
                     selection={selection}
-                    getItems={(targetKind) =>
-                      buildPublicShareContextMenuItems({
+                    isSelectionEnabled={canSelectItems}
+                    getItems={(targetKind, targetNodeId) => {
+                      const contextNodes =
+                        selection.selectedNodes.length > 0
+                          ? selection.selectedNodes
+                          : targetNodeId
+                            ? sortedItems.filter((item) => item.id === targetNodeId)
+                            : [];
+                      return buildPublicShareContextMenuItems({
                         targetKind,
-                        selectedNodes: selection.selectedNodes,
+                        selectedNodes: contextNodes,
                         allowDownload: info.allowDownload,
                         isEditor,
                         isRefreshing: nodesQuery.isFetching,
@@ -740,14 +844,14 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                             handleOpenFile(node);
                           }
                         },
-                        onDownload: () => void handleDownloadTargets(selection.selectedNodes),
+                        onDownload: () => void handleDownloadTargets(contextNodes),
                         onRename: (node) => setRenamingNode(node),
-                        onDelete: () => setDeletingNodes(selection.selectedNodes),
+                        onDelete: () => setDeletingNodes(contextNodes),
                         onCreateFolder: () => setIsCreateFolderOpen(true),
                         onUploadFiles: () => fileInputRef.current?.click(),
                         onRefresh: () => void nodesQuery.refetch(),
-                      })
-                    }
+                      });
+                    }}
                   >
                     <DriveFileList
                       items={sortedItems}
@@ -755,6 +859,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                       error={nodesQuery.error}
                       onRetry={() => void nodesQuery.refetch()}
                       isTrashView={false}
+                      isSelectionEnabled={canSelectItems}
                       showSharingColumn={false}
                       isSearchActive={false}
                       searchQuery=""
@@ -773,6 +878,9 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                     />
                   </DriveContextMenu>
                 </VStack>
+                {info.allowDownload && (
+                  <VStack ref={marqueeBoxRef} data-vexel-marquee-box="" aria-hidden="true" />
+                )}
               </VStack>
             )}
           </LayoutContent>
