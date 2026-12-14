@@ -171,13 +171,14 @@ body {
   inset-block-start: var(--spacing-3);
   inset-inline-start: var(--spacing-3);
   z-index: 10000;
-  padding-inline: var(--spacing-3);
+  padding-inline: var(--spacing-4);
   padding-block: var(--spacing-2);
   border-radius: var(--radius-element);
-  background-color: var(--color-accent);
-  color: var(--color-text-on-accent, var(--color-background-body));
+  background-color: var(--color-background-card);
+  color: var(--color-text-primary);
   font-weight: var(--font-weight-semibold, 600);
   text-decoration: none;
+  box-shadow: var(--shadow-med);
   transform: translateY(-200%);
   opacity: 0;
   pointer-events: none;
@@ -187,6 +188,11 @@ body {
   transform: translateY(0);
   opacity: 1;
   pointer-events: auto;
-  outline: 2px solid var(--color-text-primary);
+  outline: 2px solid var(--color-accent);
   outline-offset: 2px;
+}
+
+#vexel-main-content:focus,
+#vexel-main-content:focus-visible {
+  outline: none;
 }

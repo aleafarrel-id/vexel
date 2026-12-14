@@ -29,6 +29,7 @@ import {
   CloseIcon,
   DownloadIcon,
   ErrorCircleIcon,
+  FolderIcon,
   InfoIcon,
   LockIcon,
   RetryIcon,
@@ -248,6 +249,7 @@ export function ArchivePreview({ node }: { readonly node: NodeDto }) {
     () =>
       collapsedBreadcrumbs.map((crumb) => ({
         label: crumb.label,
+        icon: FolderIcon,
         onClick: () => handleNavigateFolder(crumb.path),
       })),
     [collapsedBreadcrumbs, handleNavigateFolder],

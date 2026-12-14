@@ -1113,13 +1113,14 @@
 [data-vexel-archive-nav] {
   flex: 1;
   min-width: 0;
-  overflow: hidden;
 }
 
 [data-vexel-archive-breadcrumbs] {
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  padding: 4px;
+  margin: -4px;
 }
 
 [data-vexel-archive-breadcrumbs] nav,
@@ -1127,14 +1128,11 @@
   min-width: 0;
   max-width: 100%;
   flex-wrap: nowrap;
-  overflow: hidden;
 }
 
 [data-vexel-archive-breadcrumbs] li {
   min-width: 0;
   max-width: 12rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
 }
 

@@ -128,20 +128,20 @@ export function DriveToolbarHeader({
 }: DriveToolbarHeaderProps) {
   const maxTrailingBreadcrumbs = isPhoneViewport ? 1 : 2;
   const shouldCollapseBreadcrumbs = breadcrumbs.length > maxTrailingBreadcrumbs;
-  const collapsedBreadcrumbs = shouldCollapseBreadcrumbs
-    ? breadcrumbs.slice(0, breadcrumbs.length - maxTrailingBreadcrumbs)
-    : [];
+  const collapsedBreadcrumbMenuItems = useMemo<DropdownMenuOption[]>(
+    () =>
+      shouldCollapseBreadcrumbs
+        ? breadcrumbs.slice(0, breadcrumbs.length - maxTrailingBreadcrumbs).map((crumb) => ({
+            label: crumb.name,
+            icon: FolderIcon,
+            onClick: () => onNavigateFolder(crumb.id),
+          }))
+        : [],
+    [breadcrumbs, maxTrailingBreadcrumbs, onNavigateFolder, shouldCollapseBreadcrumbs],
+  );
   const trailingBreadcrumbs = shouldCollapseBreadcrumbs
     ? breadcrumbs.slice(breadcrumbs.length - maxTrailingBreadcrumbs)
     : breadcrumbs;
-  const collapsedBreadcrumbMenuItems = useMemo<DropdownMenuOption[]>(
-    () =>
-      collapsedBreadcrumbs.map((crumb) => ({
-        label: crumb.name,
-        onClick: () => onNavigateFolder(crumb.id),
-      })),
-    [collapsedBreadcrumbs, onNavigateFolder],
-  );
 
   return (
     <LayoutHeader label="Workspace toolbar" padding={isPhoneViewport ? 3 : 4}>
