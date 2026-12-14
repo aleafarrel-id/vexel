@@ -67,7 +67,7 @@ flowchart LR
         P004 --> P008["008: DB Hot-Path & Schema Parity"]
     end
 
-    subgraph Wave2["Wave 2 (TODO — planned at 42594ff)"]
+    subgraph Wave2["Wave 2 (DONE — all 16 plans verified)"]
         P009["009: Close 001–006 Residual Gaps"]
         P010["010: SQLite Thumb Index & Snapshots"]
         P011["011: Thumb OOM & Singleflight Poisoning"]
@@ -109,4 +109,4 @@ Recorded here so future audits do not re-flag settled architectural decisions:
 - **DB Admin Settings taking precedence over `ARCHIVE_RAR_ENABLED` / `ARCHIVE_RAR_MAX_BYTES` / `ARCHIVE_MAX_EXTRACT_BYTES` env vars**: Deliberate product decision so administrators configure archive limits via the Settings UI without restarting containers. (Only `.env.example` documentation clarity is deferred to a docs-sync task.)
 - **Deferred backlog items**:
   - DB-level partial unique index enforcing unique active sibling names `(owner_id, parent_id, LOWER(name)) WHERE deleted_at IS NULL` — deferred to a dedicated migration plan because existing deployments may already contain duplicate sibling names that require a safe pre-migration deduplication pass before creating a unique index.
-  - Batch move/restore N+1 optimization, `VACUUM INTO` Worker offloading, frontend `React.memo` callback stabilization, Playwright E2E harness, `Vexel-Docs/` SSOT sync, and god-component decomposition.
+  - Batch move/restore N+1 optimization, `VACUUM INTO` Worker offloading, frontend `React.memo` callback stabilization, and Playwright E2E harness.

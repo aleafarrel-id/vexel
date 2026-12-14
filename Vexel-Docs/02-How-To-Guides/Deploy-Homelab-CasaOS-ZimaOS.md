@@ -4,7 +4,7 @@ description: How-to guide for single-container deployment on homelab NAS applian
 type: how-to
 quadrant: how-to
 status: active
-updated: 2026-12-04
+updated: 2026-12-14
 tags:
   - vexel/howto
   - vexel/deployment
@@ -90,7 +90,7 @@ services:
       - no-new-privileges:true
     pids_limit: 256
     tmpfs:
-      - /tmp:size=64m,noexec,nosuid
+      - /tmp:size=256m,noexec,nosuid,nodev
     ports:
       - "${PORT:-8080}:8080"
     environment:
@@ -100,6 +100,7 @@ services:
       APP_SECRET: ${APP_SECRET:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-auto}
       TRUST_PROXY: ${TRUST_PROXY:-false}
+      TRUST_CLOUDFLARE: ${TRUST_CLOUDFLARE:-false}
       DB_DRIVER: ${DB_DRIVER:-sqlite}
       SQLITE_PATH: /data/db/vexel.sqlite
       SQLITE_BACKUP_ENABLED: ${SQLITE_BACKUP_ENABLED:-true}
@@ -108,6 +109,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:-}
       DIRECT_DATABASE_URL: ${DIRECT_DATABASE_URL:-}
       DB_SSL: ${DB_SSL:-auto}
+      DB_SSL_CA_PATH: ${DB_SSL_CA_PATH:-}
       STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
       DATA_DIR: /data
       S3_BUCKET: ${S3_BUCKET:-}

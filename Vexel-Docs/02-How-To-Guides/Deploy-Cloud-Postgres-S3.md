@@ -4,7 +4,7 @@ description: How-to guide for stateless cloud deployments using Supabase/Neon Po
 type: how-to
 quadrant: how-to
 status: active
-updated: 2026-12-06
+updated: 2026-12-14
 tags:
   - vexel/howto
   - vexel/deployment
@@ -35,12 +35,14 @@ APP_URL=https://cloud.yourdomain.com
 APP_SECRET=<64-char-hex-random-secret>
 COOKIE_SECURE=true
 TRUST_PROXY=true
+TRUST_CLOUDFLARE=false              # Set true ONLY when traffic passes exclusively through Cloudflare
 
 DB_DRIVER=postgres
 DATABASE_URL=postgresql://user:password@pooler-host:6543/vexel?sslmode=require
 DIRECT_DATABASE_URL=postgresql://user:password@direct-host:5432/vexel?sslmode=require
 DB_POOL_MAX=10
-DB_SSL=auto
+DB_SSL=auto                         # auto | verify-full | require | disable
+DB_SSL_CA_PATH=                     # Optional custom CA PEM path for strict verify-full TLS
 
 STORAGE_DRIVER=s3
 S3_BUCKET=vexel-prod
@@ -56,7 +58,7 @@ S3_KEY_PREFIX=                      # Optional: namespace prefix to safely share
 
 > [!warning] Supabase PostgreSQL & Storage Best Practices
 > - **Dual Connection URLs (IPv4 + IPv6 Safe):** Set `DATABASE_URL` to Supabase **Transaction Pooler** (`aws-0-<region>.pooler.supabase.com:6543`, `prepare: false` is configured automatically) and `DIRECT_DATABASE_URL` to Supabase **Session Pooler** (`aws-0-<region>.pooler.supabase.com:5432`) for startup migrations and `pg_advisory_lock`. Using the Session Pooler avoids IPv6-only issues on standard IPv4 networks while still supporting session-level migration locks.
-> - **Auto-TLS (`DB_SSL=auto`):** Vexel automatically enables TLS (`ssl: "require"`) for Supabase, Neon, Railway, Render, and Aiven hosts even when `?sslmode=require` is omitted from the copied URL.
+> - **Auto-TLS (`DB_SSL=auto` / `verify-full`):** Vexel automatically enables verified TLS for Supabase, Neon, Railway, Render, and Aiven hosts even when `?sslmode=require` is omitted from the copied URL. Set `DB_SSL=verify-full` (optionally with `DB_SSL_CA_PATH=/path/to/ca.pem`) to enforce strict certificate verification on any custom PostgreSQL host.
 > - **PostgREST Lockdown (RLS Enabled by Default):** PostgreSQL migrations enable Row-Level Security (`ALTER TABLE ... ENABLE ROW LEVEL SECURITY`) with zero `anon`/`authenticated` policies on all 8 `public` tables (including `job_locks`) so Supabase PostgREST cannot expose Vexel tables directly, while the backend `postgres` role operates normally.
 > - **Supabase Storage (S3 Protocol):** Create a **private** bucket (`Public = OFF`), generate S3 Access Keys in *Project Settings -> Storage -> S3 Access Keys*, and set `S3_ENDPOINT=https://<project_ref>.storage.supabase.co/storage/v1/s3`, `S3_REGION=<project_region>`, and `S3_FORCE_PATH_STYLE=true`.
 > - For self-hosted cloud testing with PostgreSQL 17 + **RustFS 1.0.7** (Apache-2.0 S3-compatible storage), use `docker compose -f docker/compose.cloud.yaml up` (or `docker compose -f docker/compose.dev-infra.yaml up -d` when running the API and web dev servers separately with `bun run dev:api` and `bun run dev:web`). In `compose.cloud.yaml`, `TRUST_PROXY` defaults to `false` for safety when port `8080` is directly exposed - set `TRUST_PROXY=true` only behind a trusted reverse proxy that overwrites `X-Forwarded-*` headers.
@@ -128,6 +130,16 @@ services:
     image: ghcr.io/aleafarrel-id/vexel:1
     restart: unless-stopped
     read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 256
+    tmpfs:
+      - /tmp:size=256m,noexec,nosuid,nodev
+    # Optional noisy-neighbor limits when running multiple replicas on one host:
+    # mem_limit: 512m
+    # cpus: "1.0"
     env_file: .env
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8080/api/health/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

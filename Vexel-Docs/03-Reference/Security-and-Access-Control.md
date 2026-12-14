@@ -4,7 +4,7 @@ description: Mandatory security controls covering authentication, CSRF Origin en
 type: reference
 quadrant: reference
 status: active
-updated: 2026-12-04
+updated: 2026-12-14
 tags:
   - vexel/reference
   - vexel/security
@@ -94,7 +94,7 @@ Every repository query **must** include `eq(nodes.ownerId, currentUser.id)` dire
    ```
    - Additionally, on guest `rename` or `delete`: if `targetNode.id === rootSharedNode.id`, reject with `403 SHARE_ROOT_IMMUTABLE`.
    - On guest `POST /api/uploads/init`: if `parentId === null`, coerce `parentId = rootSharedNode.id` (provided `rootSharedNode.type === 'FOLDER'`; reject uploads to single-file shares).
-   - On guest `POST /api/uploads/:id/complete`: if `session.parentId === null` (e.g., cleared by PostgreSQL `ON DELETE SET NULL` when a target subfolder is permanently deleted mid-upload), immediately clean up the orphaned blob and reject with `404 NODE_NOT_FOUND` so guest files can never escape into the owner's private drive root (`/`).
+   - On guest `POST /api/uploads/:id/complete`: verify that `session.parentId` is non-null and still resolves to an active (`deletedAt === null`) folder within `ShareScope` (if the target subfolder was deleted or trashed mid-upload, immediately clean up the orphaned blob and reject with `404 NODE_NOT_FOUND` so guest files can never escape into the owner's private drive root `/`).
 
 ---
 
@@ -147,3 +147,13 @@ To prevent parallel upload completions from exceeding a user's `storage_quota`:
 
 > [!note] Direct-upload quota preflight
 > The quota check at upload initialization uses the declared size but does not reserve bytes for that session. For direct S3 uploads, the actual size is only available after multipart completion, so bytes may already have reached the provider before a maximum-size or quota rejection. The atomic completion update prevents the user's recorded quota from being exceeded; it does not provide a generic S3 bucket-capacity limit.
+
+---
+
+## 6. Archive Preview & Single-File Streaming Hardening (`ADR-0006`)
+
+- **Magic-Byte & Format Verification:** Archive endpoints (`/api/nodes/:id/archive-preview`, `/api/nodes/:id/archive-extract`, and `/api/s/:token/archive-*`) verify file header magic bytes (`PK\x03\x04`/`PK\x05\x06`/`PK\x06\x06` for ZIP; `Rar!\x1a\x07\x00`/`Rar!\x1a\x07\x01\x00` for RAR4/RAR5) rather than trusting file extensions.
+- **Anti-Zip Slip & Symlink Isolation:** `normalizeArchiveEntryPath()` normalizes Unicode to `NFC`, rejects `..` traversal, drive prefixes, NUL/control bytes, and Unicode BiDi overrides, and blocks extraction of directories, POSIX symlinks, encrypted entries, or unsupported compression methods. Extraction always matches the verified manifest entry rather than forwarding raw query strings.
+- **Anti-Zip Bomb Live Byte-Limit Stream:** Every single-file extraction streams through `createByteLimitTransformStream()`, aborting decompression immediately if actual emitted bytes exceed `min(declaredSize + 64 KiB, archiveMaxExtractBytes)` — defending against spoofed header sizes and solid-archive decompression bombs.
+- **Anti-XSS Forced Attachment:** Extracted archive entries are always served with `Content-Type: application/octet-stream`, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`, and compression middleware bypass.
+- **Hardened `7zz` Subprocess & Multi-Container Isolation (RAR):** `7zz` runs without a shell (`Bun.spawn` argument array), with `-p` (non-interactive empty password), `-bd`, `-spd`, `--`, a minimal sanitized environment (no `DATABASE_URL`/`APP_SECRET`/`S3_SECRET_ACCESS_KEY`), `-`/`@` argument injection rejection, per-container bounded semaphores (`503 Retry-After`), atomic temp-disk quota reservation (`ARCHIVE_TEMP_TOTAL_MAX_BYTES`), and `mtime`-based orphan temp sweeping.

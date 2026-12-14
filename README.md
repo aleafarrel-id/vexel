@@ -39,9 +39,9 @@
 
 | Area | Capabilities |
 | :--- | :--- |
-| **Drive Workspace** | List & Tiles views with cursor pagination, virtualized 5,000+ node scrolling, **Optimistic UI** with automatic rollback, internal drag-and-drop (`@dnd-kit`), and keyboard shortcuts (`Ctrl/Cmd + C`, `Ctrl/Cmd + X`, `F2`, `Delete`, `S`, `/`, `Shift + N`). |
+| **Drive Workspace** | List & Tiles views with cursor pagination, virtualized 5,000+ node scrolling, **Optimistic UI** with automatic rollback, internal drag-and-drop (`@dnd-kit`), marquee & `Shift + Click/Arrow` range selection, and keyboard shortcuts (`Ctrl/Cmd + C`, `Ctrl/Cmd + X`, `Ctrl/Cmd + Alt + D` smart download, `F2`, `Delete`, `S`, `/`, `Shift + N`). |
 | **Mobile & Portrait UX** | Responsive bottom navigation, slide-over drawer, 2-column portrait tiles, compact 2-line phone rows, `100dvh` safe-area layout, `1.5×` mobile canvas DPR cap for Office/PDF viewers, and touch-safe scrolling without accidental drag/marquee. |
-| **In-App Previews** | Fullscreen viewer for **Images**, **PDFs** (`pdfjs-dist` with selectable text), **Video & Audio** (HTTP `206` Range seeking + browser-extracted WebP video posters), **Code / Markdown / Mermaid** (XSS-safe), and client-side read-only **Office** documents (`.docx`, `.xlsx`, `.pptx` via `@silurus/ooxml` Web Workers). |
+| **In-App Previews** | Fullscreen viewer for **Images** (gesture swipe with edge notch), **PDFs** (`pdfjs-dist` with selectable text), **Video & Audio** (HTTP `206` Range seeking + browser-extracted WebP video posters), **Code / Markdown / Mermaid** (XSS-safe + one-click Copy), client-side read-only **Office** documents (`.docx`, `.xlsx`, `.pptx` via `@silurus/ooxml` Web Workers), and **Archive Preview** (`.zip`/ZIP64 zero-download Range inspection & hardened `.rar` preview with single-file streaming). |
 | **Resumable Uploads & Live ZIP Progress** | `5 MiB` chunked uploads (`Blob.slice`) with pause/resume/cancel, exponential backoff retries, recursive folder drop, and streaming ZIP archive downloads with live byte/speed progress and cancellation. |
 | **Sharing & Guest Collaboration** | Owner link controls (`Can view` / `Can edit`, password protection, expiry presets, download caps), public `/s/:token` workspace with collapsed `Root > … > Current` breadcrumbs, and strict `ShareScope` anti-IDOR enforcement. |
 | **Dual-Dialect Storage & Caching** | Zero-config **SQLite WAL** (with automated daily online `VACUUM INTO` backups) + Sharded Local Disk, or **PostgreSQL + S3/R2/Supabase Storage** with `S3_DIRECT_TRANSFER=true`, `HeadObject` actual-size verification, bounded in-memory LRU thumbnail cache, and `private, immutable` `?v=` browser caching. |
@@ -109,13 +109,14 @@ APP_URL=https://cloud.yourdomain.com
 APP_SECRET=<64-char-hex-random-secret>   # Generate with: openssl rand -hex 32
 COOKIE_SECURE=auto                       # Automatically sets Secure behind HTTPS proxies
 TRUST_PROXY=true                         # Required behind Cloudflare / Caddy / Nginx / PaaS
+TRUST_CLOUDFLARE=false                   # Set true ONLY when traffic passes exclusively through Cloudflare
 
 # Supabase PostgreSQL (Transaction Pooler for runtime + Session Pooler for migrations)
 DB_DRIVER=postgres
 DATABASE_URL=postgresql://postgres.<ref>:<pass>@aws-0-<region>.pooler.supabase.com:6543/postgres
 DIRECT_DATABASE_URL=postgresql://postgres.<ref>:<pass>@aws-0-<region>.pooler.supabase.com:5432/postgres
 DB_POOL_MAX=10
-DB_SSL=auto
+DB_SSL=auto                              # auto | verify-full | require | disable (optional DB_SSL_CA_PATH)
 
 # Cloudflare R2 (Keep bucket PRIVATE / Public Access OFF)
 STORAGE_DRIVER=s3

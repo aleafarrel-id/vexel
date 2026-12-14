@@ -4,7 +4,7 @@ description: Complete 8-table schema specification, index requirements, Material
 type: reference
 quadrant: reference
 status: active
-updated: 2026-12-06
+updated: 2026-12-14
 tags:
   - vexel/reference
   - vexel/database
@@ -109,7 +109,8 @@ Unified file and folder hierarchy table.
 - `idx_nodes_owner_name` on `(owner_id, name)` - User-scoped search.
 - `idx_nodes_owner_starred` *(Partial index: `WHERE is_starred = true/1 AND deleted_at IS NULL`)* on `(owner_id, updated_at)` - Compact Starred view queries without indexing non-starred rows.
 - `idx_nodes_deleted_at` *(Partial index: `WHERE deleted_at IS NOT NULL`)* on `(deleted_at)` - Compact Trash listing and hourly retention purge.
-- `idx_nodes_pending_thumbnails` *(Partial index: `WHERE thumbnail_status = 'PENDING' AND deleted_at IS NULL`)* on `(updated_at)` - Instant startup recovery of crash-interrupted thumbnail jobs (`ThumbnailService.recoverPendingJobs()`).
+- `idx_nodes_pending_thumbnails` *(Partial index: `WHERE type = 'FILE' AND thumbnail_status = 'PENDING' AND deleted_at IS NULL`)* on `(created_at, id)` - Deterministic FIFO startup recovery and worker claim ordering (`ThumbnailService.recoverPendingJobs()`).
+- `idx_nodes_processing_thumbnails` *(Partial index: `WHERE type = 'FILE' AND thumbnail_status = 'PROCESSING' AND deleted_at IS NULL`)* on `(thumbnail_locked_until)` - Fast detection of expired worker leases during crash recovery.
 
 **Additional Performance Indexes (`shares`, `upload_sessions`, `invites`):**
 - `idx_shares_created_by_node_id` on `shares(created_by, node_id)` - Composite lookup used on every folder listing (`findActiveSharedNodeIds`) and per-node share listing (`listByNodeId`).
@@ -152,7 +153,7 @@ Tracks active multipart/chunked uploads and enforces quota & cleanup.
 | :--- | :--- | :--- | :--- |
 | `id` | `TEXT` | `uuid` | PK (UUIDv7) |
 | `owner_id` | `TEXT` | `uuid` | `NOT NULL`, FK -> `users.id ON DELETE CASCADE` (quota owner) |
-| `parent_id` | `TEXT` | `uuid` | Nullable, FK -> `nodes.id ON DELETE SET NULL` (normalized to `rootSharedNode.id` for guest uploads) |
+| `parent_id` | `TEXT` | `uuid` | Nullable, no FK constraint on either SQLite or PostgreSQL (aligned via PG migration `0005`; normalized to `rootSharedNode.id` for guest uploads and verified transactionally on completion) |
 | `share_id` | `TEXT` | `uuid` | Nullable, FK -> `shares.id ON DELETE CASCADE` |
 | `file_name` | `TEXT` | `TEXT` | `NOT NULL` (sanitized filename) |
 | `mime_type` | `TEXT` | `TEXT` | `NOT NULL` |
@@ -173,7 +174,7 @@ Key-value instance configuration table.
 
 | Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
 | :--- | :--- | :--- | :--- |
-| `key` | `TEXT` | `TEXT` | PK (`'setup_completed' \| 'instance_name' \| 'registration_mode' \| 'default_quota_bytes' \| 'max_file_size_bytes'`) |
+| `key` | `TEXT` | `TEXT` | PK (`'setup_completed' \| 'instance_name' \| 'registration_mode' \| 'default_quota_bytes' \| 'max_file_size_bytes' \| 'storage_plan_bytes' \| 'archive_max_extract_bytes' \| 'archive_rar_enabled' \| 'archive_rar_max_bytes'`) |
 | `value` | `TEXT` | `jsonb` | `NOT NULL` (typed JSON setting value) |
 | `updated_at` | `INTEGER` | `timestamptz` | `NOT NULL` |
 
@@ -225,7 +226,7 @@ On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listene
    When `SQLITE_BACKUP_ENABLED=true` (the default for file-backed SQLite), `HousekeepingJob` invokes `db.backup()` (using native SQLite `VACUUM INTO` -> atomic rename -> `0600` mode) into `<DATA_DIR>/backups/vexel-YYYYMMDD-HHMMSS-SSS.sqlite` at most once every `SQLITE_BACKUP_INTERVAL_HOURS` (default `24`) and prunes older snapshots beyond `SQLITE_BACKUP_RETENTION_COUNT` (default `7`). On clean shutdown (`SIGINT`/`SIGTERM`), `db.close()` executes `PRAGMA wal_checkpoint(TRUNCATE);`.
 3. **PostgreSQL Production Pooling & Multi-Replica Migrations:**
    - **Startup Retry:** Retry initial database connection up to 5 times with exponential backoff so containerized stacks tolerate cold-starting PostgreSQL containers.
-   - **Pooler-Safe Client (`postgres.js`):** Configure `prepare: false` (required for Supavisor / PgBouncer transaction-mode poolers), bounded `max: DB_POOL_MAX` (default `10`), `idle_timeout: 20`, `connect_timeout: 10`, and `ssl` resolved via `DB_SSL` (`auto` | `require` | `disable`).
+   - **Pooler-Safe Client (`postgres.js`):** Configure `prepare: false` (required for Supavisor / PgBouncer transaction-mode poolers), bounded `max: DB_POOL_MAX` (default `10`), `idle_timeout: 20`, `connect_timeout: 10`, and `ssl` resolved via `DB_SSL` (`auto` | `verify-full` | `require` | `disable`) plus optional `DB_SSL_CA_PATH` custom CA bundle.
    - **Direct Migration URL & Advisory Lock:** If `DIRECT_DATABASE_URL` is configured (recommended for Supabase / Neon transaction poolers), run migrations over a dedicated single-connection direct client (`max: 1`); otherwise use the primary pool. Wrap `migrate()` in `pg_advisory_lock(hashtext('vexel_schema_migrations'))` / `pg_advisory_unlock(...)` so concurrent replica boots serialize migrations cleanly without DDL race conditions.
    - **First-Run Setup Race Protection:** Serialize initial admin creation using transaction-scoped `pg_advisory_xact_lock(hashtext('vexel_first_run_setup'))` instead of table-level exclusive locks.
 4. Run Drizzle `migrate(db, { migrationsFolder })` for the active dialect (`migrations/sqlite` or `migrations/pg`).
