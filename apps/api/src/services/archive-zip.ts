@@ -81,6 +81,20 @@ function isCompressibleMime(mimeType: string | null): boolean {
   );
 }
 
+/**
+ * Formats a collision-resistant, cross-OS-safe UTC timestamped filename for
+ * multi-item ZIP archive downloads (e.g. `Vexel-2026-12-14_075227Z.zip`).
+ */
+export function formatMultiItemArchiveFileName(now: Date = new Date()): string {
+  const yyyy = String(now.getUTCFullYear()).padStart(4, "0");
+  const mm = String(now.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(now.getUTCDate()).padStart(2, "0");
+  const hh = String(now.getUTCHours()).padStart(2, "0");
+  const min = String(now.getUTCMinutes()).padStart(2, "0");
+  const ss = String(now.getUTCSeconds()).padStart(2, "0");
+  return `Vexel-${yyyy}-${mm}-${dd}_${hh}${min}${ss}Z.zip`;
+}
+
 export interface ArchiveZipStreamResult {
   readonly stream: ReadableStream<Uint8Array>;
   readonly archiveFileName: string;
@@ -130,7 +144,7 @@ export function buildArchiveZipStream(params: {
   const archiveFileName =
     selectedRoots.length === 1 && selectedRoots[0]
       ? `${selectedRoots[0].name}.zip`
-      : "vexel-archive.zip";
+      : formatMultiItemArchiveFileName();
   const estimatedBytes = fileEntries.reduce((sum, entry) => sum + Math.max(0, entry.size), 0);
   if (estimatedBytes > MAX_ARCHIVE_ESTIMATED_BYTES) {
     throw new AppError(
