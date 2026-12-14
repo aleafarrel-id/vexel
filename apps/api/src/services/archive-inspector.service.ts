@@ -273,6 +273,7 @@ export class ArchiveInspectorService {
   }
 
   private awaitWithSignal(
+    cacheKey: string,
     entry: InFlightManifestEntry,
     signal?: AbortSignal,
   ): Promise<ParsedArchiveManifest> {
@@ -287,6 +288,9 @@ export class ArchiveInspectorService {
       released = true;
       entry.waiters = Math.max(0, entry.waiters - 1);
       if (shouldAbortIfLast && entry.waiters === 0) {
+        if (this.inFlight.get(cacheKey) === entry) {
+          this.inFlight.delete(cacheKey);
+        }
         entry.controller.abort();
       }
     };
@@ -352,8 +356,8 @@ export class ArchiveInspectorService {
     }
 
     const existingFlight = this.inFlight.get(cacheKey);
-    if (existingFlight) {
-      return this.awaitWithSignal(existingFlight, params.signal);
+    if (existingFlight && !existingFlight.controller.signal.aborted) {
+      return this.awaitWithSignal(cacheKey, existingFlight, params.signal);
     }
 
     const internalController = new AbortController();
@@ -430,7 +434,7 @@ export class ArchiveInspectorService {
       waiters: 0,
     };
     this.inFlight.set(cacheKey, entry);
-    return this.awaitWithSignal(entry, params.signal);
+    return this.awaitWithSignal(cacheKey, entry, params.signal);
   }
 
   public async inspectArchive(params: {

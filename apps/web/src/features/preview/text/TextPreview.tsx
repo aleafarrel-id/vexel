@@ -52,8 +52,8 @@ async function fetchBoundedText(
       if (done) break;
       if (!value || value.byteLength === 0) continue;
       const remaining = MAX_TEXT_PREVIEW_BYTES - total;
-      if (value.byteLength > remaining) {
-        chunks.push(value.subarray(0, remaining));
+      if (value.byteLength >= remaining) {
+        chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value);
         total += remaining;
         await reader.cancel().catch(() => undefined);
         break;

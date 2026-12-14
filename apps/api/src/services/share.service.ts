@@ -598,14 +598,18 @@ export class ShareService {
       allSubtreeNodes,
     });
 
-    const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
-    if (!allowed) {
+    try {
+      const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
+      if (!allowed) {
+        throw new AppError(
+          "SHARE_DOWNLOAD_LIMIT_REACHED",
+          410,
+          "This share link has reached its download limit.",
+        );
+      }
+    } catch (err) {
       await zipResult.stream.cancel().catch(() => undefined);
-      throw new AppError(
-        "SHARE_DOWNLOAD_LIMIT_REACHED",
-        410,
-        "This share link has reached its download limit.",
-      );
+      throw err;
     }
 
     return zipResult;
@@ -672,14 +676,18 @@ export class ShareService {
       signal,
     });
 
-    const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
-    if (!allowed) {
+    try {
+      const allowed = await this.repos.shares.atomicIncrementDownload(ctx.share.id);
+      if (!allowed) {
+        throw new AppError(
+          "SHARE_DOWNLOAD_LIMIT_REACHED",
+          410,
+          "This share link has reached its download limit.",
+        );
+      }
+    } catch (err) {
       await extracted.stream.cancel().catch(() => undefined);
-      throw new AppError(
-        "SHARE_DOWNLOAD_LIMIT_REACHED",
-        410,
-        "This share link has reached its download limit.",
-      );
+      throw err;
     }
 
     return extracted;

@@ -1,4 +1,4 @@
-import type { BreadcrumbItem } from "@vexel/shared";
+import { type BreadcrumbItem, MAX_FOLDER_DEPTH, getPathDepth } from "@vexel/shared";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { nodesSqlite, usersSqlite } from "../schema/sqlite";
@@ -399,6 +399,26 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
               continue;
             }
 
+            if (source.type === "FOLDER") {
+              const [depthRow] = tx
+                .select({
+                  maxDepth: sql<number>`COALESCE(MAX(LENGTH(${nodesSqlite.path}) - LENGTH(REPLACE(${nodesSqlite.path}, '/', '')) - 1), 0)`,
+                })
+                .from(nodesSqlite)
+                .where(
+                  and(
+                    eq(nodesSqlite.ownerId, params.ownerId),
+                    sqlitePathPrefixCondition(freshOldPath),
+                  ),
+                )
+                .all();
+              const maxDescendantDepth = Number(depthRow?.maxDepth ?? getPathDepth(freshOldPath));
+              const maxRelativeDepth = Math.max(0, maxDescendantDepth - getPathDepth(freshOldPath));
+              if (getPathDepth(freshNewPath) + maxRelativeDepth > MAX_FOLDER_DEPTH) {
+                throw new MoveAbortError({ ok: false, reason: "INVALID_NODE_MOVE" });
+              }
+            }
+
             const parentPredicate =
               move.newParentId === null
                 ? isNull(nodesSqlite.parentId)
@@ -411,7 +431,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
                   eq(nodesSqlite.ownerId, params.ownerId),
                   parentPredicate,
                   isNull(nodesSqlite.deletedAt),
-                  sql`LOWER(${nodesSqlite.name}) = ${source.name.toLowerCase()}`,
+                  sql`LOWER(${nodesSqlite.name}) = LOWER(${source.name})`,
                   ne(nodesSqlite.id, source.id),
                 ),
               )

@@ -1,4 +1,4 @@
-import type { BreadcrumbItem } from "@vexel/shared";
+import { type BreadcrumbItem, MAX_FOLDER_DEPTH, getPathDepth } from "@vexel/shared";
 import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import { nodesPg, usersPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
@@ -389,6 +389,26 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
             const freshNewPath = `${targetParentPath}${source.id}/`;
             if (source.parentId === move.newParentId && freshOldPath === freshNewPath) {
               continue;
+            }
+
+            if (source.type === "FOLDER") {
+              const oldLikePrefix = `${escapeLikePattern(freshOldPath)}%`;
+              const [depthRow] = await tx
+                .select({
+                  maxDepth: sql<number>`COALESCE(MAX(LENGTH(${nodesPg.path}) - LENGTH(REPLACE(${nodesPg.path}, '/', '')) - 1), 0)`,
+                })
+                .from(nodesPg)
+                .where(
+                  and(
+                    eq(nodesPg.ownerId, params.ownerId),
+                    sql`${nodesPg.path} LIKE ${oldLikePrefix} ESCAPE '\\'`,
+                  ),
+                );
+              const maxDescendantDepth = Number(depthRow?.maxDepth ?? getPathDepth(freshOldPath));
+              const maxRelativeDepth = Math.max(0, maxDescendantDepth - getPathDepth(freshOldPath));
+              if (getPathDepth(freshNewPath) + maxRelativeDepth > MAX_FOLDER_DEPTH) {
+                throw new MoveAbortError({ ok: false, reason: "INVALID_NODE_MOVE" });
+              }
             }
 
             const parentPredicate =

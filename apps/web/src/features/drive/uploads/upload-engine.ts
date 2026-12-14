@@ -410,7 +410,7 @@ async function runUploadTask(taskId: string): Promise<void> {
       ]);
     }
   } catch (err) {
-    if (isAbortError(err) || controller.signal.aborted) {
+    if (controller.signal.aborted) {
       return;
     }
     const message =
@@ -511,6 +511,8 @@ export function abortActiveUploadsOnPageHide(): void {
  */
 export function resetAllUploadTasks(): void {
   uploadSessionEpoch += 1;
+  folderSessionController.abort();
+  folderSessionController = new AbortController();
   const tasks = useUploadStore.getState().tasks;
   for (const task of tasks) {
     if (task.uploadId && task.status !== "completed") {
@@ -527,8 +529,30 @@ export function resetAllUploadTasks(): void {
 }
 
 let uploadSessionEpoch = 0;
+let folderSessionController = new AbortController();
 const sharedFolderCache = new Map<string, string>();
 const inFlightFolderPromises = new Map<string, Promise<string | null>>();
+
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new DOMException("Upload cancelled.", "AbortError"));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Upload cancelled.", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
 
 const MAX_FOLDER_LOOKUP_PAGES = 20;
 
@@ -614,7 +638,13 @@ async function ensureFolderPath(
     if (!pending) {
       const capturedParentId = parentId;
       const capturedPathKey = pathKey;
-      pending = createOrLookupSingleFolder(capturedParentId, segment, signal)
+      // Bind shared folder creation/lookup to the session-wide controller (never a single task's
+      // AbortSignal) so cancelling Task A never aborts sibling Task B awaiting the same folder.
+      pending = createOrLookupSingleFolder(
+        capturedParentId,
+        segment,
+        folderSessionController.signal,
+      )
         .then((id) => {
           if (myEpoch === uploadSessionEpoch) {
             cache.set(capturedPathKey, id);
@@ -626,10 +656,11 @@ async function ensureFolderPath(
             inFlightFolderPromises.delete(capturedPathKey);
           }
         });
+      pending.catch(() => undefined);
       inFlightFolderPromises.set(pathKey, pending);
     }
 
-    const resolvedId = await pending;
+    const resolvedId = await raceWithAbort(pending, signal);
     if (signal?.aborted) {
       throw new DOMException("Upload cancelled.", "AbortError");
     }
