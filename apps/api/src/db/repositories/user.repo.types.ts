@@ -42,6 +42,10 @@ export type DeleteUserAccountOutcome =
     }
   | { readonly ok: false; readonly reason: "NOT_FOUND" | "LAST_ACTIVE_ADMIN" };
 
+export type UpdateUserAdminOutcome =
+  | { readonly ok: true; readonly user: UserRow }
+  | { readonly ok: false; readonly reason: "NOT_FOUND" | "LAST_ACTIVE_ADMIN" };
+
 export interface UserRepository {
   countUsers(): Promise<number>;
   countActiveAdmins(): Promise<number>;
@@ -62,7 +66,7 @@ export interface UserRepository {
     session: Omit<NewSessionInput, "userId">;
     inviteTokenHash?: string | undefined;
   }): Promise<RegisterUserOutcome>;
-  updateUserAdmin(params: UpdateUserAdminParams): Promise<UserRow | null>;
+  updateUserAdmin(params: UpdateUserAdminParams): Promise<UpdateUserAdminOutcome>;
   updateProfileName(userId: string, name: string, now?: number): Promise<UserRow | null>;
   updatePasswordAndRevokeOtherSessions(params: {
     userId: string;

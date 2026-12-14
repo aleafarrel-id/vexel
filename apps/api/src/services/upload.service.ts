@@ -458,116 +458,123 @@ export class UploadService {
       actualSize = completed.size;
       checksumSha256 = completed.checksumSha256;
     } catch (err) {
-      // Assembly did not finalize a live object; restore ACTIVE so the client can retry/upload missing parts.
-      await this.repos.uploadSessions.reopenClaimed(session.id).catch(() => undefined);
+      if (err instanceof AppError && err.details?.nonReopenable === true) {
+        await this.repos.uploadSessions.markAborted(session.id).catch(() => undefined);
+      } else {
+        // Assembly did not finalize a live object; restore ACTIVE so the client can retry/upload missing parts.
+        await this.repos.uploadSessions.reopenClaimed(session.id).catch(() => undefined);
+      }
       throw err;
     }
 
+    let cleanedUp = false;
     const cleanupOrphanedBlob = async () => {
+      if (cleanedUp) return;
+      cleanedUp = true;
       await this.storage.delete(session.storageKey).catch(() => undefined);
-      await this.repos.uploadSessions.markAborted(session.id);
+      await this.repos.uploadSessions.markAborted(session.id).catch(() => undefined);
     };
 
-    // Anti-spoofing size check: verify actual assembled/HeadObject size against maxFileSizeBytes
-    if (actualSize > params.maxFileSizeBytes) {
-      await cleanupOrphanedBlob();
-      throw new AppError(
-        "FILE_TOO_LARGE",
-        413,
-        `Uploaded file size ${actualSize} bytes exceeds the maximum allowed ${params.maxFileSizeBytes} bytes.`,
-      );
-    }
+    try {
+      // Anti-spoofing size check: verify actual assembled/HeadObject size against maxFileSizeBytes
+      if (actualSize > params.maxFileSizeBytes) {
+        await cleanupOrphanedBlob();
+        throw new AppError(
+          "FILE_TOO_LARGE",
+          413,
+          `Uploaded file size ${actualSize} bytes exceeds the maximum allowed ${params.maxFileSizeBytes} bytes.`,
+        );
+      }
 
-    const workspacePlanBytes = await this.repos.settings.get("storage_plan_bytes");
+      const workspacePlanBytes = await this.repos.settings.get("storage_plan_bytes");
 
-    // Guest uploads must always resolve to a non-null folder inside ShareScope.
-    // On PostgreSQL, `upload_sessions.parent_id` uses `ON DELETE SET NULL`, so if the target
-    // folder was permanently deleted mid-upload, `session.parentId` becomes `null` — reject
-    // immediately instead of letting the file escape into the owner's private drive root (`/`).
-    if (params.shareCtx && session.parentId === null) {
-      await cleanupOrphanedBlob();
-      throw new AppError("NODE_NOT_FOUND", 404, "Destination folder is no longer available.");
-    }
-
-    // Re-verify destination folder still exists and remains within ShareScope
-    let parentPath = "/";
-    if (session.parentId !== null) {
-      const parent = await this.repos.nodes.findByIdForOwner(params.ownerId, session.parentId);
-      if (!parent || parent.deletedAt !== null || parent.type !== "FOLDER") {
+      // Guest uploads must always resolve to a non-null folder inside ShareScope.
+      // On PostgreSQL, `upload_sessions.parent_id` uses `ON DELETE SET NULL`, so if the target
+      // folder was permanently deleted mid-upload, `session.parentId` becomes `null` — reject
+      // immediately instead of letting the file escape into the owner's private drive root (`/`).
+      if (params.shareCtx && session.parentId === null) {
         await cleanupOrphanedBlob();
         throw new AppError("NODE_NOT_FOUND", 404, "Destination folder is no longer available.");
       }
-      if (params.shareCtx) {
-        try {
+
+      // Re-verify destination folder still exists and remains within ShareScope
+      let parentPath = "/";
+      if (session.parentId !== null) {
+        const parent = await this.repos.nodes.findByIdForOwner(params.ownerId, session.parentId);
+        if (!parent || parent.deletedAt !== null || parent.type !== "FOLDER") {
+          await cleanupOrphanedBlob();
+          throw new AppError("NODE_NOT_FOUND", 404, "Destination folder is no longer available.");
+        }
+        if (params.shareCtx) {
           assertNodeWithinShareScope({
             targetNode: parent,
             rootNode: params.shareCtx.rootNode,
             operation: "read",
           });
-        } catch (err) {
-          await cleanupOrphanedBlob();
-          throw err;
         }
+        parentPath = parent.path;
       }
-      parentPath = parent.path;
-    }
 
-    // Single atomic DB transaction: sibling conflict + global workspace plan + user quota + node insert
-    const nodeId = Bun.randomUUIDv7();
-    const shouldGenerateThumb = Boolean(
-      this.thumbnailService && isThumbnailableMime(session.mimeType),
-    );
-    const insertOutcome = await this.repos.nodes.insertFileNodeWithQuota({
-      id: nodeId,
-      ownerId: params.ownerId,
-      parentId: session.parentId,
-      type: "FILE",
-      name: session.fileName,
-      path: `${parentPath}${nodeId}/`,
-      size: actualSize,
-      mimeType: session.mimeType,
-      storageKey: session.storageKey,
-      thumbnailStatus: shouldGenerateThumb ? "PENDING" : "NONE",
-      checksumSha256: checksumSha256 ?? null,
-      workspacePlanBytes: workspacePlanBytes > 0 ? workspacePlanBytes : undefined,
-    });
-
-    if (!insertOutcome.ok) {
-      await cleanupOrphanedBlob();
-      if (insertOutcome.reason === "WORKSPACE_QUOTA_EXCEEDED") {
-        throw new AppError(
-          "QUOTA_EXCEEDED",
-          413,
-          "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
-        );
-      }
-      if (insertOutcome.reason === "QUOTA_EXCEEDED") {
-        throw new AppError(
-          "QUOTA_EXCEEDED",
-          413,
-          "Storage quota exceeded. Free up space or contact your administrator.",
-        );
-      }
-      throw new AppError(
-        "NAME_CONFLICT",
-        409,
-        `An item named "${session.fileName}" already exists in this folder.`,
+      // Single atomic DB transaction: sibling conflict + global workspace plan + user quota + node insert
+      const nodeId = Bun.randomUUIDv7();
+      const shouldGenerateThumb = Boolean(
+        this.thumbnailService && isThumbnailableMime(session.mimeType),
       );
-    }
-
-    if (shouldGenerateThumb && this.thumbnailService) {
-      // Best-effort local enqueue: if this replica has ENABLE_WORKERS=false, is shutting down,
-      // or its local queue is saturated, intentionally leave thumbnailStatus as "PENDING" so
-      // worker replicas and HousekeepingJob's recoverStuckThumbnails can process it.
-      this.thumbnailService.enqueue({
-        nodeId: insertOutcome.node.id,
+      const insertOutcome = await this.repos.nodes.insertFileNodeWithQuota({
+        id: nodeId,
         ownerId: params.ownerId,
-        storageKey: session.storageKey,
+        parentId: session.parentId,
+        type: "FILE",
+        name: session.fileName,
+        path: `${parentPath}${nodeId}/`,
+        size: actualSize,
         mimeType: session.mimeType,
+        storageKey: session.storageKey,
+        thumbnailStatus: shouldGenerateThumb ? "PENDING" : "NONE",
+        checksumSha256: checksumSha256 ?? null,
+        workspacePlanBytes: workspacePlanBytes > 0 ? workspacePlanBytes : undefined,
       });
-    }
 
-    return toNodeDto(insertOutcome.node);
+      if (!insertOutcome.ok) {
+        await cleanupOrphanedBlob();
+        if (insertOutcome.reason === "WORKSPACE_QUOTA_EXCEEDED") {
+          throw new AppError(
+            "QUOTA_EXCEEDED",
+            413,
+            "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
+          );
+        }
+        if (insertOutcome.reason === "QUOTA_EXCEEDED") {
+          throw new AppError(
+            "QUOTA_EXCEEDED",
+            413,
+            "Storage quota exceeded. Free up space or contact your administrator.",
+          );
+        }
+        throw new AppError(
+          "NAME_CONFLICT",
+          409,
+          `An item named "${session.fileName}" already exists in this folder.`,
+        );
+      }
+
+      if (shouldGenerateThumb && this.thumbnailService) {
+        // Best-effort local enqueue: if this replica has ENABLE_WORKERS=false, is shutting down,
+        // or its local queue is saturated, intentionally leave thumbnailStatus as "PENDING" so
+        // worker replicas and HousekeepingJob's recoverStuckThumbnails can process it.
+        this.thumbnailService.enqueue({
+          nodeId: insertOutcome.node.id,
+          ownerId: params.ownerId,
+          storageKey: session.storageKey,
+          mimeType: session.mimeType,
+        });
+      }
+
+      return toNodeDto(insertOutcome.node);
+    } catch (err) {
+      await cleanupOrphanedBlob();
+      throw err;
+    }
   }
 
   /**
@@ -587,12 +594,22 @@ export class UploadService {
       throw new AppError("UPLOAD_SESSION_NOT_FOUND", 404, "Upload session not found.");
     }
 
+    // Atomically transition ACTIVE -> ABORTED before removing provider parts so concurrent
+    // completeUpload or uploadPart calls cannot race with abort.
+    const claimed = await this.repos.uploadSessions.claimForAbort(session.id);
+    if (!claimed) {
+      throw new AppError(
+        "UPLOAD_SESSION_NOT_FOUND",
+        404,
+        "Upload session has already been completed or aborted.",
+      );
+    }
+
     if (session.providerUploadId) {
       await this.storage.abortMultipartUpload({
         key: session.storageKey,
         providerUploadId: session.providerUploadId,
       });
     }
-    await this.repos.uploadSessions.markAborted(session.id);
   }
 }

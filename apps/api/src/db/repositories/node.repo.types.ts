@@ -197,6 +197,18 @@ export interface ThumbnailRecoveryResult {
   readonly failedCount: number;
 }
 
+export type MoveSubtreesOutcome =
+  | { readonly ok: true; readonly movedCount: number }
+  | {
+      readonly ok: false;
+      readonly reason:
+        | "NODE_NOT_FOUND"
+        | "TARGET_NOT_FOUND"
+        | "INVALID_NODE_MOVE"
+        | "NAME_CONFLICT";
+      readonly conflictingName?: string;
+    };
+
 export interface NodeRepository {
   findByIdForOwner(ownerId: string, nodeId: string): Promise<NodeRow | null>;
   /** Find a node by ID without ownership filter - used for ShareScope verification. */
@@ -237,7 +249,7 @@ export interface NodeRepository {
     ownerId: string;
     moves: readonly SubtreeMoveItem[];
     now?: number;
-  }): Promise<void>;
+  }): Promise<MoveSubtreesOutcome>;
   trashSubtrees(params: {
     ownerId: string;
     rootPaths: readonly string[];

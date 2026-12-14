@@ -57,6 +57,8 @@ export interface UploadSessionRepository {
   create(input: CreateUploadSessionInput): Promise<UploadSessionRow>;
   appendPart(id: string, partJson: string): Promise<void>;
   markCompleted(id: string): Promise<boolean>;
+  /** Atomically transitions ACTIVE -> ABORTED; returns false if already completed/aborted. */
+  claimForAbort(id: string): Promise<boolean>;
   /** Reverts a claimed session back to ACTIVE if assembly failed before consuming parts. */
   reopenClaimed(id: string): Promise<void>;
   markAborted(id: string): Promise<void>;
@@ -247,6 +249,16 @@ export function createSqliteUploadSessionRepository(
 
     async markCompleted(id) {
       const status: UploadSessionStatus = "COMPLETED";
+      const rows = await db
+        .update(uploadSessionsSqlite)
+        .set({ status })
+        .where(and(eq(uploadSessionsSqlite.id, id), eq(uploadSessionsSqlite.status, "ACTIVE")))
+        .returning({ id: uploadSessionsSqlite.id });
+      return rows.length > 0;
+    },
+
+    async claimForAbort(id) {
+      const status: UploadSessionStatus = "ABORTED";
       const rows = await db
         .update(uploadSessionsSqlite)
         .set({ status })
@@ -454,6 +466,16 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
 
     async markCompleted(id) {
       const status: UploadSessionStatus = "COMPLETED";
+      const rows = await db
+        .update(uploadSessionsPg)
+        .set({ status })
+        .where(and(eq(uploadSessionsPg.id, id), eq(uploadSessionsPg.status, "ACTIVE")))
+        .returning({ id: uploadSessionsPg.id });
+      return rows.length > 0;
+    },
+
+    async claimForAbort(id) {
+      const status: UploadSessionStatus = "ABORTED";
       const rows = await db
         .update(uploadSessionsPg)
         .set({ status })

@@ -5,6 +5,7 @@ import type { AnyPgDatabase } from "../schema/pg-client";
 import type { NodeRow } from "../schema/types";
 import {
   type InsertFileNodeOutcome,
+  type MoveSubtreesOutcome,
   type NodeRepository,
   type PermanentDeleteOutcome,
   TRASH_ROOT_ONLY_SQL,
@@ -335,32 +336,116 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
     },
 
     async moveSubtrees(params) {
-      if (params.moves.length === 0) return;
+      if (params.moves.length === 0) return { ok: true, movedCount: 0 };
       const nowDate = toPgDate(params.now ?? Date.now());
-
-      await db.transaction(async (tx) => {
-        for (const move of params.moves) {
-          await tx
-            .update(nodesPg)
-            .set({ parentId: move.newParentId, updatedAt: nowDate })
-            .where(and(eq(nodesPg.id, move.nodeId), eq(nodesPg.ownerId, params.ownerId)));
-
-          const oldLenPlusOne = move.oldPath.length + 1;
-          const likePrefix = `${escapeLikePattern(move.oldPath)}%`;
-          await tx
-            .update(nodesPg)
-            .set({
-              path: sql`CAST(${move.newPath} AS TEXT) || SUBSTR(${nodesPg.path}, CAST(${oldLenPlusOne} AS INTEGER))`,
-              updatedAt: nowDate,
-            })
-            .where(
-              and(
-                eq(nodesPg.ownerId, params.ownerId),
-                sql`${nodesPg.path} LIKE ${likePrefix} ESCAPE '\\'`,
-              ),
-            );
+      class MoveAbortError extends Error {
+        constructor(public readonly outcome: Extract<MoveSubtreesOutcome, { ok: false }>) {
+          super(outcome.reason);
         }
-      });
+      }
+
+      try {
+        const movedCount = await db.transaction(async (tx): Promise<number> => {
+          // Serialize per-owner moves across concurrent transactions/replicas to prevent folder cycles.
+          await tx.execute(
+            sql`SELECT pg_advisory_xact_lock(hashtext('vexel_move_' || ${params.ownerId}))`,
+          );
+
+          let countMoved = 0;
+          for (const move of params.moves) {
+            const [source] = await tx
+              .select()
+              .from(nodesPg)
+              .where(and(eq(nodesPg.id, move.nodeId), eq(nodesPg.ownerId, params.ownerId)))
+              .limit(1);
+            if (!source || source.deletedAt !== null) {
+              throw new MoveAbortError({ ok: false, reason: "NODE_NOT_FOUND" });
+            }
+
+            let targetParentPath = "/";
+            if (move.newParentId !== null) {
+              const [targetFolder] = await tx
+                .select()
+                .from(nodesPg)
+                .where(and(eq(nodesPg.id, move.newParentId), eq(nodesPg.ownerId, params.ownerId)))
+                .limit(1);
+              if (
+                !targetFolder ||
+                targetFolder.deletedAt !== null ||
+                targetFolder.type !== "FOLDER"
+              ) {
+                throw new MoveAbortError({ ok: false, reason: "TARGET_NOT_FOUND" });
+              }
+              if (
+                source.type === "FOLDER" &&
+                (targetFolder.id === source.id || targetFolder.path.startsWith(source.path))
+              ) {
+                throw new MoveAbortError({ ok: false, reason: "INVALID_NODE_MOVE" });
+              }
+              targetParentPath = targetFolder.path;
+            }
+
+            const freshOldPath = source.path;
+            const freshNewPath = `${targetParentPath}${source.id}/`;
+            if (source.parentId === move.newParentId && freshOldPath === freshNewPath) {
+              continue;
+            }
+
+            const parentPredicate =
+              move.newParentId === null
+                ? isNull(nodesPg.parentId)
+                : eq(nodesPg.parentId, move.newParentId);
+            const [conflict] = await tx
+              .select({ id: nodesPg.id })
+              .from(nodesPg)
+              .where(
+                and(
+                  eq(nodesPg.ownerId, params.ownerId),
+                  parentPredicate,
+                  isNull(nodesPg.deletedAt),
+                  sql`LOWER(${nodesPg.name}) = LOWER(${source.name})`,
+                  ne(nodesPg.id, source.id),
+                ),
+              )
+              .limit(1);
+            if (conflict) {
+              throw new MoveAbortError({
+                ok: false,
+                reason: "NAME_CONFLICT",
+                conflictingName: source.name,
+              });
+            }
+
+            await tx
+              .update(nodesPg)
+              .set({ parentId: move.newParentId, updatedAt: nowDate })
+              .where(and(eq(nodesPg.id, source.id), eq(nodesPg.ownerId, params.ownerId)));
+
+            const oldLenPlusOne = freshOldPath.length + 1;
+            const likePrefix = `${escapeLikePattern(freshOldPath)}%`;
+            await tx
+              .update(nodesPg)
+              .set({
+                path: sql`CAST(${freshNewPath} AS TEXT) || SUBSTR(${nodesPg.path}, CAST(${oldLenPlusOne} AS INTEGER))`,
+                updatedAt: nowDate,
+              })
+              .where(
+                and(
+                  eq(nodesPg.ownerId, params.ownerId),
+                  sql`${nodesPg.path} LIKE ${likePrefix} ESCAPE '\\'`,
+                ),
+              );
+            countMoved += 1;
+          }
+          return countMoved;
+        });
+        return { ok: true, movedCount };
+      } catch (err) {
+        if (err instanceof MoveAbortError) {
+          return err.outcome;
+        }
+        throw err;
+      }
     },
 
     async trashSubtrees(params) {
@@ -442,16 +527,17 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           if (detachToRoot) {
             const newRootPath = `/${node.id}/`;
             const oldLenPlusOne = node.path.length + 1;
+            const newRootLikePrefix = `${escapeLikePattern(newRootPath)}%`;
 
             await tx
               .update(nodesPg)
               .set({ parentId: null, name: resolvedName, updatedAt: nowDate })
               .where(and(eq(nodesPg.id, node.id), eq(nodesPg.ownerId, params.ownerId)));
 
-            const updated = await tx
+            // Rewrite paths for all descendants first so earlier-trashed items stay consistent.
+            await tx
               .update(nodesPg)
               .set({
-                deletedAt: null,
                 path: sql`CAST(${newRootPath} AS TEXT) || SUBSTR(${nodesPg.path}, CAST(${oldLenPlusOne} AS INTEGER))`,
                 updatedAt: nowDate,
               })
@@ -459,6 +545,19 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
                 and(
                   eq(nodesPg.ownerId, params.ownerId),
                   sql`${nodesPg.path} LIKE ${likePrefix} ESCAPE '\\'`,
+                ),
+              );
+
+            // Only clear deletedAt for nodes deleted at or after this folder's deletion timestamp.
+            const updated = await tx
+              .update(nodesPg)
+              .set({ deletedAt: null, updatedAt: nowDate })
+              .where(
+                and(
+                  eq(nodesPg.ownerId, params.ownerId),
+                  sql`${nodesPg.path} LIKE ${newRootLikePrefix} ESCAPE '\\'`,
+                  isNotNull(nodesPg.deletedAt),
+                  gte(nodesPg.deletedAt, currentRow.deletedAt),
                 ),
               )
               .returning({ id: nodesPg.id });
@@ -478,6 +577,8 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
                 and(
                   eq(nodesPg.ownerId, params.ownerId),
                   sql`${nodesPg.path} LIKE ${likePrefix} ESCAPE '\\'`,
+                  isNotNull(nodesPg.deletedAt),
+                  gte(nodesPg.deletedAt, currentRow.deletedAt),
                 ),
               )
               .returning({ id: nodesPg.id });

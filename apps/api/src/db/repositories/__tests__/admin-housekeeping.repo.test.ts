@@ -183,13 +183,16 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
       expect(refreshedNode?.thumbnailKey).toBe(`thumbs/${fileId}.webp`);
 
       // Suspend user -> atomically deletes all their active sessions
-      const suspended = await db.repos.users.updateUserAdmin({
+      const suspendedOutcome = await db.repos.users.updateUserAdmin({
         userId,
         isActive: false,
         storageQuota: 20_000,
       });
-      expect(suspended?.isActive).toBe(false);
-      expect(suspended?.storageQuota).toBe(20_000);
+      expect(suspendedOutcome.ok).toBe(true);
+      if (suspendedOutcome.ok) {
+        expect(suspendedOutcome.user.isActive).toBe(false);
+        expect(suspendedOutcome.user.storageQuota).toBe(20_000);
+      }
       expect(await db.repos.sessions.findValidSessionWithUser("sess-member")).toBeNull();
       expect(await db.repos.sessions.findValidSessionWithUser("sess-admin")).not.toBeNull();
 

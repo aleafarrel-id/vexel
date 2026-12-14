@@ -15,6 +15,7 @@ import type {
   DeleteUserAccountOutcome,
   RegisterUserOutcome,
   SetupFirstAdminOutcome,
+  UpdateUserAdminOutcome,
   UserRepository,
 } from "./user.repo.types";
 
@@ -265,7 +266,33 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
 
     async updateUserAdmin(params) {
       const nowDate = toPgDate(params.now ?? Date.now());
-      return db.transaction(async (tx): Promise<UserRow | null> => {
+      return db.transaction(async (tx): Promise<UpdateUserAdminOutcome> => {
+        // Serialize admin roster mutations across concurrent transactions/replicas.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('vexel_admin_roster'))`);
+
+        const [target] = await tx
+          .select()
+          .from(usersPg)
+          .where(eq(usersPg.id, params.userId))
+          .limit(1);
+        if (!target) {
+          return { ok: false, reason: "NOT_FOUND" };
+        }
+
+        const wouldRemoveAdminAccess =
+          target.role === "ADMIN" &&
+          target.isActive &&
+          (params.role === "USER" || params.isActive === false);
+        if (wouldRemoveAdminAccess) {
+          const [adminRow] = await tx
+            .select({ total: count() })
+            .from(usersPg)
+            .where(and(eq(usersPg.role, "ADMIN"), eq(usersPg.isActive, true)));
+          if (Number(adminRow?.total ?? 0) <= 1) {
+            return { ok: false, reason: "LAST_ACTIVE_ADMIN" };
+          }
+        }
+
         const setClause: Partial<typeof usersPg.$inferInsert> = { updatedAt: nowDate };
         if (params.role !== undefined) setClause.role = params.role;
         if (params.storageQuota !== undefined) setClause.storageQuota = params.storageQuota;
@@ -277,13 +304,13 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
           .where(eq(usersPg.id, params.userId))
           .returning();
 
-        if (!updated) return null;
+        if (!updated) return { ok: false, reason: "NOT_FOUND" };
 
         if (params.isActive === false) {
           await tx.delete(sessionsPg).where(eq(sessionsPg.userId, params.userId));
         }
 
-        return mapPgUserRow(updated);
+        return { ok: true, user: mapPgUserRow(updated) };
       });
     },
 
@@ -352,6 +379,9 @@ export function createPgUserRepository(db: AnyPgDatabase): UserRepository {
 
     async deleteUserAccount(userId) {
       return db.transaction(async (tx): Promise<DeleteUserAccountOutcome> => {
+        // Serialize admin roster mutations across concurrent transactions/replicas.
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('vexel_admin_roster'))`);
+
         const [target] = await tx.select().from(usersPg).where(eq(usersPg.id, userId)).limit(1);
         if (!target) {
           return { ok: false, reason: "NOT_FOUND" };

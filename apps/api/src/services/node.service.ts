@@ -372,8 +372,28 @@ export class NodeService {
       });
     }
 
-    await this.repos.nodes.moveSubtrees({ ownerId, moves });
-    return { movedCount: moves.length };
+    const moveOutcome = await this.repos.nodes.moveSubtrees({ ownerId, moves });
+    if (!moveOutcome.ok) {
+      if (moveOutcome.reason === "INVALID_NODE_MOVE") {
+        throw new AppError(
+          "INVALID_NODE_MOVE",
+          400,
+          "Cannot move a folder into itself or one of its subfolders.",
+        );
+      }
+      if (moveOutcome.reason === "NAME_CONFLICT") {
+        throw new AppError(
+          "NAME_CONFLICT",
+          409,
+          `An item named "${moveOutcome.conflictingName ?? "item"}" already exists in the destination folder.`,
+        );
+      }
+      if (moveOutcome.reason === "TARGET_NOT_FOUND") {
+        throw new AppError("NODE_NOT_FOUND", 404, "Destination folder was not found.");
+      }
+      throw new AppError("NODE_NOT_FOUND", 404, "One or more selected items were not found.");
+    }
+    return { movedCount: moveOutcome.movedCount };
   }
 
   public async copyNodes(

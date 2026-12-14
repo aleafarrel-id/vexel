@@ -5,6 +5,7 @@ import { nodesSqlite, usersSqlite } from "../schema/sqlite";
 import type { NodeRow } from "../schema/types";
 import {
   type InsertFileNodeOutcome,
+  type MoveSubtreesOutcome,
   type NodeRepository,
   type PermanentDeleteOutcome,
   TRASH_ROOT_ONLY_SQL,
@@ -339,28 +340,118 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
     },
 
     async moveSubtrees(params) {
-      if (params.moves.length === 0) return;
+      if (params.moves.length === 0) return { ok: true, movedCount: 0 };
       const now = params.now ?? Date.now();
-
-      return db.transaction((tx) => {
-        for (const move of params.moves) {
-          tx.update(nodesSqlite)
-            .set({ parentId: move.newParentId, updatedAt: now })
-            .where(and(eq(nodesSqlite.id, move.nodeId), eq(nodesSqlite.ownerId, params.ownerId)))
-            .run();
-
-          const oldLenPlusOne = move.oldPath.length + 1;
-          tx.update(nodesSqlite)
-            .set({
-              path: sql`${move.newPath} || SUBSTR(${nodesSqlite.path}, ${oldLenPlusOne})`,
-              updatedAt: now,
-            })
-            .where(
-              and(eq(nodesSqlite.ownerId, params.ownerId), sqlitePathPrefixCondition(move.oldPath)),
-            )
-            .run();
+      class MoveAbortError extends Error {
+        constructor(public readonly outcome: Extract<MoveSubtreesOutcome, { ok: false }>) {
+          super(outcome.reason);
         }
-      });
+      }
+
+      try {
+        const movedCount = db.transaction((tx): number => {
+          let countMoved = 0;
+          for (const move of params.moves) {
+            const [source] = tx
+              .select()
+              .from(nodesSqlite)
+              .where(and(eq(nodesSqlite.id, move.nodeId), eq(nodesSqlite.ownerId, params.ownerId)))
+              .limit(1)
+              .all();
+            if (!source || source.deletedAt !== null) {
+              throw new MoveAbortError({ ok: false, reason: "NODE_NOT_FOUND" });
+            }
+
+            let targetParentPath = "/";
+            if (move.newParentId !== null) {
+              const [targetFolder] = tx
+                .select()
+                .from(nodesSqlite)
+                .where(
+                  and(
+                    eq(nodesSqlite.id, move.newParentId),
+                    eq(nodesSqlite.ownerId, params.ownerId),
+                  ),
+                )
+                .limit(1)
+                .all();
+              if (
+                !targetFolder ||
+                targetFolder.deletedAt !== null ||
+                targetFolder.type !== "FOLDER"
+              ) {
+                throw new MoveAbortError({ ok: false, reason: "TARGET_NOT_FOUND" });
+              }
+              if (
+                source.type === "FOLDER" &&
+                (targetFolder.id === source.id || targetFolder.path.startsWith(source.path))
+              ) {
+                throw new MoveAbortError({ ok: false, reason: "INVALID_NODE_MOVE" });
+              }
+              targetParentPath = targetFolder.path;
+            }
+
+            const freshOldPath = source.path;
+            const freshNewPath = `${targetParentPath}${source.id}/`;
+            if (source.parentId === move.newParentId && freshOldPath === freshNewPath) {
+              continue;
+            }
+
+            const parentPredicate =
+              move.newParentId === null
+                ? isNull(nodesSqlite.parentId)
+                : eq(nodesSqlite.parentId, move.newParentId);
+            const [conflict] = tx
+              .select({ id: nodesSqlite.id })
+              .from(nodesSqlite)
+              .where(
+                and(
+                  eq(nodesSqlite.ownerId, params.ownerId),
+                  parentPredicate,
+                  isNull(nodesSqlite.deletedAt),
+                  sql`LOWER(${nodesSqlite.name}) = ${source.name.toLowerCase()}`,
+                  ne(nodesSqlite.id, source.id),
+                ),
+              )
+              .limit(1)
+              .all();
+            if (conflict) {
+              throw new MoveAbortError({
+                ok: false,
+                reason: "NAME_CONFLICT",
+                conflictingName: source.name,
+              });
+            }
+
+            tx.update(nodesSqlite)
+              .set({ parentId: move.newParentId, updatedAt: now })
+              .where(and(eq(nodesSqlite.id, source.id), eq(nodesSqlite.ownerId, params.ownerId)))
+              .run();
+
+            const oldLenPlusOne = freshOldPath.length + 1;
+            tx.update(nodesSqlite)
+              .set({
+                path: sql`${freshNewPath} || SUBSTR(${nodesSqlite.path}, ${oldLenPlusOne})`,
+                updatedAt: now,
+              })
+              .where(
+                and(
+                  eq(nodesSqlite.ownerId, params.ownerId),
+                  sqlitePathPrefixCondition(freshOldPath),
+                ),
+              )
+              .run();
+            countMoved += 1;
+          }
+          return countMoved;
+        });
+        return { ok: true, movedCount };
+      } catch (err) {
+        if (err instanceof MoveAbortError) {
+          return err.outcome;
+        }
+        throw err;
+      }
     },
 
     async trashSubtrees(params) {
@@ -448,15 +539,29 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
               .where(and(eq(nodesSqlite.id, node.id), eq(nodesSqlite.ownerId, params.ownerId)))
               .run();
 
-            const updated = tx
-              .update(nodesSqlite)
+            // Rewrite materialized paths for all descendants first so earlier-trashed items
+            // stay structurally consistent while remaining in Trash.
+            tx.update(nodesSqlite)
               .set({
-                deletedAt: null,
                 path: sql`${newRootPath} || SUBSTR(${nodesSqlite.path}, ${oldLenPlusOne})`,
                 updatedAt: now,
               })
               .where(
                 and(eq(nodesSqlite.ownerId, params.ownerId), sqlitePathPrefixCondition(node.path)),
+              )
+              .run();
+
+            // Only clear deletedAt for nodes deleted at or after this folder's deletion timestamp.
+            const updated = tx
+              .update(nodesSqlite)
+              .set({ deletedAt: null, updatedAt: now })
+              .where(
+                and(
+                  eq(nodesSqlite.ownerId, params.ownerId),
+                  sqlitePathPrefixCondition(newRootPath),
+                  isNotNull(nodesSqlite.deletedAt),
+                  gte(nodesSqlite.deletedAt, node.deletedAt),
+                ),
               )
               .returning({ id: nodesSqlite.id })
               .all();
@@ -473,7 +578,12 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
               .update(nodesSqlite)
               .set({ deletedAt: null, updatedAt: now })
               .where(
-                and(eq(nodesSqlite.ownerId, params.ownerId), sqlitePathPrefixCondition(node.path)),
+                and(
+                  eq(nodesSqlite.ownerId, params.ownerId),
+                  sqlitePathPrefixCondition(node.path),
+                  isNotNull(nodesSqlite.deletedAt),
+                  gte(nodesSqlite.deletedAt, node.deletedAt),
+                ),
               )
               .returning({ id: nodesSqlite.id })
               .all();

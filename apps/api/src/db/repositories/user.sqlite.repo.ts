@@ -14,6 +14,7 @@ import type {
   DeleteUserAccountOutcome,
   RegisterUserOutcome,
   SetupFirstAdminOutcome,
+  UpdateUserAdminOutcome,
   UserRepository,
 } from "./user.repo.types";
 
@@ -246,7 +247,32 @@ export function createSqliteUserRepository(db: BunSQLiteDatabase): UserRepositor
 
     async updateUserAdmin(params) {
       const now = params.now ?? Date.now();
-      return db.transaction((tx): UserRow | null => {
+      return db.transaction((tx): UpdateUserAdminOutcome => {
+        const [target] = tx
+          .select()
+          .from(usersSqlite)
+          .where(eq(usersSqlite.id, params.userId))
+          .limit(1)
+          .all();
+        if (!target) {
+          return { ok: false, reason: "NOT_FOUND" };
+        }
+
+        const wouldRemoveAdminAccess =
+          target.role === "ADMIN" &&
+          target.isActive &&
+          (params.role === "USER" || params.isActive === false);
+        if (wouldRemoveAdminAccess) {
+          const [adminRow] = tx
+            .select({ total: count() })
+            .from(usersSqlite)
+            .where(and(eq(usersSqlite.role, "ADMIN"), eq(usersSqlite.isActive, true)))
+            .all();
+          if ((adminRow?.total ?? 0) <= 1) {
+            return { ok: false, reason: "LAST_ACTIVE_ADMIN" };
+          }
+        }
+
         const setClause: Partial<typeof usersSqlite.$inferInsert> = { updatedAt: now };
         if (params.role !== undefined) setClause.role = params.role;
         if (params.storageQuota !== undefined) setClause.storageQuota = params.storageQuota;
@@ -259,13 +285,13 @@ export function createSqliteUserRepository(db: BunSQLiteDatabase): UserRepositor
           .returning()
           .all();
 
-        if (!updated) return null;
+        if (!updated) return { ok: false, reason: "NOT_FOUND" };
 
         if (params.isActive === false) {
           tx.delete(sessionsSqlite).where(eq(sessionsSqlite.userId, params.userId)).run();
         }
 
-        return updated;
+        return { ok: true, user: updated };
       });
     },
 

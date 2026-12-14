@@ -618,6 +618,137 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
       });
       expect(probe).toEqual({ ok: false, reason: "INVALID_INVITE_TOKEN" });
     });
+
+    it("enforces atomic last-active-admin update, moveSubtrees cycle rejection, and restoreSubtrees deletedAt scoping (Plan 013)", async () => {
+      const setup = await db.repos.users.createFirstAdminWithSession({
+        user: {
+          email: "solo-admin@vexel.local",
+          name: "Solo Admin",
+          passwordHash: "hash",
+          role: "ADMIN",
+          storageQuota: -1,
+        },
+        session: { tokenHash: "s-p13-1", expiresAt: Date.now() + 60_000 },
+      });
+      if (!setup.ok) throw new Error("setup failed");
+      const ownerId = setup.user.id;
+
+      // 1. Atomic last-active-admin protection on demote & suspend
+      expect(await db.repos.users.updateUserAdmin({ userId: ownerId, role: "USER" })).toEqual({
+        ok: false,
+        reason: "LAST_ACTIVE_ADMIN",
+      });
+      expect(await db.repos.users.updateUserAdmin({ userId: ownerId, isActive: false })).toEqual({
+        ok: false,
+        reason: "LAST_ACTIVE_ADMIN",
+      });
+
+      // 2. Atomic moveSubtrees rejects folder cycle even with stale precomputed paths
+      const folderAId = Bun.randomUUIDv7();
+      const folderBId = Bun.randomUUIDv7();
+      await db.repos.nodes.createFolderNode({
+        id: folderAId,
+        ownerId,
+        parentId: null,
+        type: "FOLDER",
+        name: "FolderA",
+        path: `/${folderAId}/`,
+      });
+      await db.repos.nodes.createFolderNode({
+        id: folderBId,
+        ownerId,
+        parentId: null,
+        type: "FOLDER",
+        name: "FolderB",
+        path: `/${folderBId}/`,
+      });
+
+      const move1 = await db.repos.nodes.moveSubtrees({
+        ownerId,
+        moves: [
+          {
+            nodeId: folderBId,
+            oldPath: `/${folderBId}/`,
+            newPath: `/${folderAId}/${folderBId}/`,
+            newParentId: folderAId,
+          },
+        ],
+      });
+      expect(move1).toEqual({ ok: true, movedCount: 1 });
+
+      // Stale concurrent attempt to move A into B (which is now inside A) must be rejected atomically
+      const cycleAttempt = await db.repos.nodes.moveSubtrees({
+        ownerId,
+        moves: [
+          {
+            nodeId: folderAId,
+            oldPath: `/${folderAId}/`,
+            newPath: `/${folderBId}/${folderAId}/`,
+            newParentId: folderBId,
+          },
+        ],
+      });
+      expect(cycleAttempt).toEqual({ ok: false, reason: "INVALID_NODE_MOVE" });
+
+      // 3. restoreSubtrees must NOT resurrect a file deleted BEFORE its parent folder was deleted
+      const parentId = Bun.randomUUIDv7();
+      const oldFileId = Bun.randomUUIDv7();
+      const newFileId = Bun.randomUUIDv7();
+      await db.repos.nodes.createFolderNode({
+        id: parentId,
+        ownerId,
+        parentId: null,
+        type: "FOLDER",
+        name: "Docs",
+        path: `/${parentId}/`,
+      });
+      await db.repos.nodes.insertFileNodeWithQuota({
+        id: oldFileId,
+        ownerId,
+        parentId,
+        type: "FILE",
+        name: "report.txt",
+        path: `/${parentId}/${oldFileId}/`,
+        size: 10,
+        storageKey: `blobs/${oldFileId}`,
+      });
+
+      const tMonday = Date.now() - 10_000;
+      const tTuesday = tMonday + 5_000;
+      await db.repos.nodes.trashSubtrees({
+        ownerId,
+        rootPaths: [`/${parentId}/${oldFileId}/`],
+        now: tMonday,
+      });
+
+      // Replace with a newer report.txt, then trash the whole folder on Tuesday
+      await db.repos.nodes.insertFileNodeWithQuota({
+        id: newFileId,
+        ownerId,
+        parentId,
+        type: "FILE",
+        name: "report.txt",
+        path: `/${parentId}/${newFileId}/`,
+        size: 20,
+        storageKey: `blobs/${newFileId}`,
+      });
+      await db.repos.nodes.trashSubtrees({
+        ownerId,
+        rootPaths: [`/${parentId}/`],
+        now: tTuesday,
+      });
+
+      const trashedParent = await db.repos.nodes.findByIdForOwner(ownerId, parentId);
+      if (!trashedParent) throw new Error("expected trashed parent");
+      const restoredCount = await db.repos.nodes.restoreSubtrees({
+        ownerId,
+        nodesToRestore: [trashedParent],
+      });
+      // Only parent + newFileId (2 rows) restored; oldFileId stays trashed
+      expect(restoredCount).toBe(2);
+      expect((await db.repos.nodes.findByIdForOwner(ownerId, newFileId))?.deletedAt).toBeNull();
+      expect((await db.repos.nodes.findByIdForOwner(ownerId, oldFileId))?.deletedAt).not.toBeNull();
+    });
   },
 );
 

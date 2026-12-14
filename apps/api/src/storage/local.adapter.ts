@@ -315,7 +315,18 @@ export class LocalDiskAdapter implements StorageAdapter {
     }
 
     const dir = this.resolveUploadTempDir(params.providerUploadId);
-    await mkdir(dir, { recursive: true });
+    try {
+      await fsStat(dir);
+    } catch (err) {
+      if (isSystemErrorWithCode(err, "ENOENT")) {
+        throw new AppError(
+          "UPLOAD_SESSION_NOT_FOUND",
+          404,
+          "Upload session has been aborted or expired.",
+        );
+      }
+      throw err;
+    }
     const partName = `part_${params.partNumber.toString().padStart(5, "0")}`;
     const partPath = resolve(dir, partName);
 

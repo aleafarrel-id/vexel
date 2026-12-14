@@ -524,10 +524,12 @@ export class S3CompatibleAdapter implements StorageAdapter {
   public async deleteMany(keys: readonly string[]): Promise<void> {
     if (keys.length === 0) return;
     const objectKeys = keys.map((k) => this.resolveObjectKey(k));
+    const isBenignDeleteError = (code: string | undefined) =>
+      code === "NoSuchKey" || code === "NotFound";
 
     for (let i = 0; i < objectKeys.length; i += S3_DELETE_BATCH_LIMIT) {
       const batch = objectKeys.slice(i, i + S3_DELETE_BATCH_LIMIT);
-      await this.client.send(
+      const firstRes = await this.client.send(
         new DeleteObjectsCommand({
           Bucket: this.bucket,
           Delete: {
@@ -536,6 +538,29 @@ export class S3CompatibleAdapter implements StorageAdapter {
           },
         }),
       );
+      const failedKeys = (firstRes.Errors ?? [])
+        .filter((err) => !isBenignDeleteError(err.Code) && typeof err.Key === "string")
+        .map((err) => err.Key as string);
+
+      if (failedKeys.length > 0) {
+        const retryRes = await this.client.send(
+          new DeleteObjectsCommand({
+            Bucket: this.bucket,
+            Delete: {
+              Objects: failedKeys.map((Key) => ({ Key })),
+              Quiet: true,
+            },
+          }),
+        );
+        const remaining = (retryRes.Errors ?? []).filter((err) => !isBenignDeleteError(err.Code));
+        if (remaining.length > 0) {
+          throw new AppError(
+            "INTERNAL_ERROR",
+            500,
+            `Failed to delete ${remaining.length} object(s) from storage.`,
+          );
+        }
+      }
     }
   }
 
@@ -620,19 +645,36 @@ export class S3CompatibleAdapter implements StorageAdapter {
       }),
     );
 
-    // Mandatory post-completion HeadObject verification prevents presigned upload quota bypass
-    const actualStat = await this.stat(params.key);
-    if (!actualStat) {
+    // Mandatory post-completion HeadObject verification prevents presigned upload quota bypass.
+    // Once CompleteMultipartUploadCommand has succeeded, the multipart upload no longer exists on S3;
+    // if verification fails, delete the finalized object and mark the error non-reopenable.
+    try {
+      const actualStat = await this.stat(params.key);
+      if (!actualStat) {
+        await this.delete(params.key).catch(() => undefined);
+        throw new AppError(
+          "INTERNAL_ERROR",
+          500,
+          "Completed multipart object could not be verified in object storage.",
+          { nonReopenable: true },
+        );
+      }
+
+      return {
+        size: actualStat.size,
+      };
+    } catch (err) {
+      if (err instanceof AppError && err.details?.nonReopenable === true) {
+        throw err;
+      }
+      await this.delete(params.key).catch(() => undefined);
       throw new AppError(
         "INTERNAL_ERROR",
         500,
         "Completed multipart object could not be verified in object storage.",
+        { nonReopenable: true },
       );
     }
-
-    return {
-      size: actualStat.size,
-    };
   }
 
   public async abortMultipartUpload(params: {

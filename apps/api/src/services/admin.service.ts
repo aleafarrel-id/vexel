@@ -208,28 +208,24 @@ export class AdminService {
       );
     }
 
-    if (wouldRemoveAdminAccess) {
-      const activeAdmins = await this.db.repos.users.countActiveAdmins();
-      if (activeAdmins <= 1) {
+    const outcome = await this.db.repos.users.updateUserAdmin({
+      userId: params.targetUserId,
+      role: params.input.role,
+      storageQuota: params.input.storageQuota,
+      isActive: params.input.isActive,
+    });
+    if (!outcome.ok) {
+      if (outcome.reason === "LAST_ACTIVE_ADMIN") {
         throw new AppError(
           "VALIDATION_ERROR",
           400,
           "Cannot suspend or demote the last active administrator.",
         );
       }
-    }
-
-    const updated = await this.db.repos.users.updateUserAdmin({
-      userId: params.targetUserId,
-      role: params.input.role,
-      storageQuota: params.input.storageQuota,
-      isActive: params.input.isActive,
-    });
-    if (!updated) {
       throw new AppError("NOT_FOUND", 404, "User account not found.");
     }
 
-    return toAdminUserDto(updated);
+    return toAdminUserDto(outcome.user);
   }
 
   public async deleteUser(params: {

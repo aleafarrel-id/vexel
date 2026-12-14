@@ -4,6 +4,7 @@ export type {
   DeleteUserAccountOutcome,
   RegisterUserOutcome,
   SetupFirstAdminOutcome,
+  UpdateUserAdminOutcome,
   UpdateUserAdminParams,
   UserRepository,
 } from "./user.repo.types";

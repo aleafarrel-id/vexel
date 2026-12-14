@@ -170,4 +170,22 @@ describe("LocalDiskAdapter (Sharded Blobs, Multipart & HTTP Range)", () => {
 
     await adapter.abortMultipartUpload({ key: freshKey, providerUploadId: freshId });
   });
+
+  it("rejects uploadPart after abortMultipartUpload without recreating temp upload dir (Plan 013)", async () => {
+    const key = `blobs/${Bun.randomUUIDv7()}`;
+    const { providerUploadId } = await adapter.initMultipartUpload({
+      key,
+      mimeType: "application/octet-stream",
+    });
+    await adapter.abortMultipartUpload({ key, providerUploadId });
+
+    await expect(
+      adapter.uploadPart({
+        key,
+        providerUploadId,
+        partNumber: 1,
+        data: new TextEncoder().encode("late-part"),
+      }),
+    ).rejects.toMatchObject({ status: 404, code: "UPLOAD_SESSION_NOT_FOUND" });
+  });
 });
