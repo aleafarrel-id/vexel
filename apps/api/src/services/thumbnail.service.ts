@@ -8,8 +8,13 @@ import type { ThumbnailCache } from "../storage/thumbnail-cache";
 
 /** Maximum source image byte size eligible for in-process decoding (anti-OOM). */
 const MAX_THUMBNAIL_SOURCE_BYTES = 50 * 1024 * 1024; // 50 MiB
-/** Pixel-bomb protection: ~100 megapixels max decoded pixel area. */
+/** Pixel-bomb protection for background full-size photos: ~100 megapixels max decoded pixel area. */
 const MAX_INPUT_PIXELS = 100_000_000;
+/**
+ * Stricter pixel-bomb cap for client-uploaded poster frames (browsers extract <= 400x400 = 160k px).
+ * 2 MP gives >10x headroom while bounding RGBA decode RAM to ~8 MiB instead of ~400 MiB.
+ */
+const MAX_CLIENT_THUMBNAIL_PIXELS = 2_000_000;
 const THUMBNAIL_DIMENSION_PX = 400;
 const THUMBNAIL_WEBP_QUALITY = 78;
 const DEFAULT_MAX_QUEUE_SIZE = 500;
@@ -48,6 +53,7 @@ export class ThumbnailService {
   private readonly queue: ThumbnailJob[] = [];
   private readonly queuedIds = new Set<string>();
   private activeCount = 0;
+  private activeClientThumbnails = 0;
   private stopped = false;
   private idleWaiters: Array<() => void> = [];
 
@@ -113,10 +119,23 @@ export class ThumbnailService {
       throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
     }
 
+    const maxClientConcurrency = Math.max(2, this.maxConcurrency);
+    if (this.activeClientThumbnails >= maxClientConcurrency) {
+      throw new AppError(
+        "RATE_LIMITED",
+        429,
+        "Thumbnail processing is busy. Please try again shortly.",
+        {
+          retryAfterSec: 2,
+        },
+      );
+    }
+
+    this.activeClientThumbnails += 1;
     let webpBuffer: Buffer;
     try {
       webpBuffer = await sharp(params.sourceBytes, {
-        limitInputPixels: MAX_INPUT_PIXELS,
+        limitInputPixels: MAX_CLIENT_THUMBNAIL_PIXELS,
         sequentialRead: true,
         failOn: "error",
       })
@@ -129,6 +148,8 @@ export class ThumbnailService {
         .toBuffer();
     } catch {
       throw new AppError("VALIDATION_ERROR", 400, "Invalid thumbnail image.");
+    } finally {
+      this.activeClientThumbnails = Math.max(0, this.activeClientThumbnails - 1);
     }
 
     const webpUint8 = new Uint8Array(

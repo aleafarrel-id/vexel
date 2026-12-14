@@ -121,13 +121,19 @@ class BoundedSemaphore {
  * - Singleflight deduplication prevents duplicate R2/S3 range reads under concurrent load.
  * - Fail-fast bounded concurrency semaphore protects shared host RAM/CPU across replicas.
  */
+interface InFlightManifestEntry {
+  readonly promise: Promise<ParsedArchiveManifest>;
+  readonly controller: AbortController;
+  waiters: number;
+}
+
 export class ArchiveInspectorService {
   private readonly limits: ArchiveSecurityLimits;
   private readonly zipSemaphore: BoundedSemaphore;
   private readonly rarSemaphore: BoundedSemaphore;
   private readonly rarReader: ArchiveRarReader;
   private readonly cache = new Map<string, ManifestCacheEntry>();
-  private readonly inFlight = new Map<string, Promise<ParsedArchiveManifest>>();
+  private readonly inFlight = new Map<string, InFlightManifestEntry>();
   private readonly activeControllers = new Set<AbortController>();
   private readonly cacheMaxBytes: number;
   private readonly cacheMaxItems: number;
@@ -266,6 +272,51 @@ export class ArchiveInspectorService {
     this.cacheBytes += manifest.approxBytes;
   }
 
+  private awaitWithSignal(
+    entry: InFlightManifestEntry,
+    signal?: AbortSignal,
+  ): Promise<ParsedArchiveManifest> {
+    if (signal?.aborted) {
+      return Promise.reject(new DOMException("Archive inspection aborted.", "AbortError"));
+    }
+
+    entry.waiters += 1;
+    let released = false;
+    const releaseWaiter = (shouldAbortIfLast: boolean) => {
+      if (released) return;
+      released = true;
+      entry.waiters = Math.max(0, entry.waiters - 1);
+      if (shouldAbortIfLast && entry.waiters === 0) {
+        entry.controller.abort();
+      }
+    };
+
+    if (!signal) {
+      return entry.promise.finally(() => releaseWaiter(false));
+    }
+
+    return new Promise<ParsedArchiveManifest>((resolve, reject) => {
+      const onAbort = () => {
+        releaseWaiter(true);
+        reject(new DOMException("Archive inspection aborted.", "AbortError"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+
+      entry.promise.then(
+        (manifest) => {
+          signal.removeEventListener("abort", onAbort);
+          releaseWaiter(false);
+          resolve(manifest);
+        },
+        (err) => {
+          signal.removeEventListener("abort", onAbort);
+          releaseWaiter(false);
+          reject(err);
+        },
+      );
+    });
+  }
+
   private async resolveManifest(params: {
     readonly storageKey: string;
     readonly fileSize: number;
@@ -273,6 +324,10 @@ export class ArchiveInspectorService {
     readonly maxRarBytes?: number | undefined;
     readonly signal?: AbortSignal | undefined;
   }): Promise<ParsedArchiveManifest> {
+    if (params.signal?.aborted) {
+      throw new DOMException("Archive inspection aborted.", "AbortError");
+    }
+
     const cacheKey = `${params.storageKey}:${params.fileSize}`;
     const cached = this.getCachedManifest(cacheKey);
     if (cached) {
@@ -298,18 +353,17 @@ export class ArchiveInspectorService {
 
     const existingFlight = this.inFlight.get(cacheKey);
     if (existingFlight) {
-      return existingFlight;
+      return this.awaitWithSignal(existingFlight, params.signal);
     }
 
     const internalController = new AbortController();
     this.activeControllers.add(internalController);
 
     const flightPromise = (async (): Promise<ParsedArchiveManifest> => {
-      let releaseZip: (() => void) | null = await this.zipSemaphore.acquire(
-        internalController.signal,
-      );
+      let releaseZip: (() => void) | null = null;
       let releaseRar: (() => void) | null = null;
       try {
+        releaseZip = await this.zipSemaphore.acquire(internalController.signal);
         if (params.fileSize < 4) {
           throw new AppError("INVALID_ARCHIVE", 422, "This file is not a valid archive.");
         }
@@ -360,13 +414,23 @@ export class ArchiveInspectorService {
       } finally {
         releaseZip?.();
         releaseRar?.();
-        this.inFlight.delete(cacheKey);
+        if (this.inFlight.get(cacheKey)?.controller === internalController) {
+          this.inFlight.delete(cacheKey);
+        }
         this.activeControllers.delete(internalController);
       }
     })();
 
-    this.inFlight.set(cacheKey, flightPromise);
-    return flightPromise;
+    // Prevent unhandled rejection if all waiters abort before the background promise settles
+    flightPromise.catch(() => undefined);
+
+    const entry: InFlightManifestEntry = {
+      promise: flightPromise,
+      controller: internalController,
+      waiters: 0,
+    };
+    this.inFlight.set(cacheKey, entry);
+    return this.awaitWithSignal(entry, params.signal);
   }
 
   public async inspectArchive(params: {

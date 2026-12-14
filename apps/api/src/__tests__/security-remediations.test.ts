@@ -1246,4 +1246,88 @@ describe("Security Remediations: Rate Limiter Isolation & Proxy Header Hardening
       await removeWithRetry(tempDir);
     }
   });
+
+  it("rejects high-resolution pixel-bomb client thumbnails (> 2 MP) with 400 VALIDATION_ERROR (Plan 011)", async () => {
+    const { default: sharp } = await import("sharp");
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-thumb-pixel-cap-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      DATA_DIR: tempDir,
+      STORAGE_DRIVER: "local",
+    });
+    const db = await initializeDatabase(env);
+    const storage = new LocalDiskAdapter(tempDir);
+    const { app, thumbnailService } = createApp({ env, db, storage });
+
+    try {
+      const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          name: "Admin",
+          email: "admin@vexel.local",
+          password: "admin-strong-password",
+        }),
+      });
+      const cookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+      // Upload a dummy video file so we have a valid file node
+      const videoBytes = new TextEncoder().encode("dummy-video-bytes");
+      const initRes = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({
+          parentId: null,
+          fileName: "clip.mp4",
+          mimeType: "video/mp4",
+          totalSize: videoBytes.byteLength,
+        }),
+      });
+      const session = UploadSessionDtoSchema.parse(await initRes.json());
+      const partRes = await app.request(`${APP_ORIGIN}/api/uploads/${session.uploadId}/part/1`, {
+        method: "PUT",
+        headers: { Origin: APP_ORIGIN, Cookie: cookie },
+        body: videoBytes,
+      });
+      const part = (await partRes.json()) as { partNumber: number; etag: string };
+      const completeRes = await app.request(
+        `${APP_ORIGIN}/api/uploads/${session.uploadId}/complete`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+          body: JSON.stringify({ parts: [part] }),
+        },
+      );
+      const node = NodeEnvelopeSchema.parse(await completeRes.json()).node;
+
+      // 3000x3000 = 9 MP solid PNG (~30 KiB compressed, well below 512 KiB HTTP byte cap)
+      const pixelBombPng = await sharp({
+        create: { width: 3000, height: 3000, channels: 3, background: { r: 0, g: 0, b: 0 } },
+      })
+        .png({ compressionLevel: 9 })
+        .toBuffer();
+      expect(pixelBombPng.byteLength).toBeLessThan(512 * 1024);
+
+      const thumbRes = await app.request(`${APP_ORIGIN}/api/nodes/${node.id}/thumbnail`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "image/png",
+          Origin: APP_ORIGIN,
+          Cookie: cookie,
+        },
+        body: new Uint8Array(pixelBombPng),
+      });
+      expect(thumbRes.status).toBe(400);
+      const body = (await thumbRes.json()) as { error?: { code?: string } };
+      expect(body.error?.code).toBe("VALIDATION_ERROR");
+    } finally {
+      await thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
 });

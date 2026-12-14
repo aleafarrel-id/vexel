@@ -990,4 +990,139 @@ describe("Archive Preview & Single-File Streaming (360-degree Security, Durabili
     );
     expect(trashedExtract.status).toBe(404);
   });
+
+  it("recovers cleanly after singleflight 503 ARCHIVE_BUSY and isolates per-waiter AbortSignals (Plan 011)", async () => {
+    const zipA = buildCustomZip([{ name: "a.txt", data: new TextEncoder().encode("aaa") }]);
+    const zipB = buildCustomZip([{ name: "b.txt", data: new TextEncoder().encode("bbb") }]);
+    const zipC = buildCustomZip([{ name: "c.txt", data: new TextEncoder().encode("ccc") }]);
+
+    await storage.putStream({
+      key: "blobs/sf-a.zip",
+      contentLength: zipA.byteLength,
+      stream: new ReadableStream({
+        start(c) {
+          c.enqueue(zipA);
+          c.close();
+        },
+      }),
+    });
+    await storage.putStream({
+      key: "blobs/sf-b.zip",
+      contentLength: zipB.byteLength,
+      stream: new ReadableStream({
+        start(c) {
+          c.enqueue(zipB);
+          c.close();
+        },
+      }),
+    });
+    await storage.putStream({
+      key: "blobs/sf-c.zip",
+      contentLength: zipC.byteLength,
+      stream: new ReadableStream({
+        start(c) {
+          c.enqueue(zipC);
+          c.close();
+        },
+      }),
+    });
+
+    let releaseA!: () => void;
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    let aEnteredResolve!: () => void;
+    const aEntered = new Promise<void>((resolve) => {
+      aEnteredResolve = resolve;
+    });
+
+    let releaseC!: () => void;
+    const gateC = new Promise<void>((resolve) => {
+      releaseC = resolve;
+    });
+    let cEnteredResolve!: () => void;
+    const cEntered = new Promise<void>((resolve) => {
+      cEnteredResolve = resolve;
+    });
+
+    const gatedStorage: typeof storage = Object.assign(
+      Object.create(Object.getPrototypeOf(storage)),
+      storage,
+      {
+        async readRange(params: Parameters<typeof storage.readRange>[0]) {
+          if (params.key === "blobs/sf-a.zip" && params.range.start === 0) {
+            aEnteredResolve();
+            await gateA;
+          }
+          if (params.key === "blobs/sf-c.zip" && params.range.start === 0) {
+            cEnteredResolve();
+            await gateC;
+          }
+          return storage.readRange(params);
+        },
+      },
+    );
+
+    // zipConcurrency: 1, zipMaxQueue: 0 -> second concurrent archive fails fast with 503
+    const inspector = new ArchiveInspectorService(gatedStorage, {
+      zipConcurrency: 1,
+      zipMaxQueue: 0,
+    });
+
+    const flightA = inspector.inspectArchive({
+      nodeId: "node-a",
+      fileName: "a.zip",
+      storageKey: "blobs/sf-a.zip",
+      fileSize: zipA.byteLength,
+    });
+    await aEntered;
+
+    // Archive B hits 503 ARCHIVE_BUSY while slot is saturated
+    await expect(
+      inspector.inspectArchive({
+        nodeId: "node-b",
+        fileName: "b.zip",
+        storageKey: "blobs/sf-b.zip",
+        fileSize: zipB.byteLength,
+      }),
+    ).rejects.toMatchObject({ status: 503, code: "ARCHIVE_BUSY" });
+
+    // Release A, then retry B -> MUST succeed (not permanently poisoned in inFlight map!)
+    releaseA();
+    await flightA;
+
+    const previewB = await inspector.inspectArchive({
+      nodeId: "node-b",
+      fileName: "b.zip",
+      storageKey: "blobs/sf-b.zip",
+      fileSize: zipB.byteLength,
+    });
+    expect(previewB.entries.map((e) => e.path)).toEqual(["b.txt"]);
+
+    // Two waiters share singleflight on archive C; aborting waiter 1 must NOT kill waiter 2
+    const ac1 = new AbortController();
+    const ac2 = new AbortController();
+    const waiter1 = inspector.inspectArchive({
+      nodeId: "node-c",
+      fileName: "c.zip",
+      storageKey: "blobs/sf-c.zip",
+      fileSize: zipC.byteLength,
+      signal: ac1.signal,
+    });
+    await cEntered;
+    const waiter2 = inspector.inspectArchive({
+      nodeId: "node-c",
+      fileName: "c.zip",
+      storageKey: "blobs/sf-c.zip",
+      fileSize: zipC.byteLength,
+      signal: ac2.signal,
+    });
+
+    ac1.abort();
+    await expect(waiter1).rejects.toMatchObject({ name: "AbortError" });
+
+    releaseC();
+    const previewC = await waiter2;
+    expect(previewC.entries.map((e) => e.path)).toEqual(["c.txt"]);
+  });
 });
