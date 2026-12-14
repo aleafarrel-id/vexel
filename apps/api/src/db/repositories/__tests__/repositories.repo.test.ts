@@ -785,6 +785,32 @@ describe("PostgreSQL / Supabase Production Hardening", () => {
           .query("EXPLAIN QUERY PLAN SELECT id FROM nodes WHERE type = 'FILE' AND created_at >= ?")
           .all(1_700_000_000_000) as Array<{ detail: string }>;
         expect(activityPlan.some((r) => r.detail.includes("idx_nodes_file_created_at"))).toBe(true);
+
+        // Plan 010: Thumbnail recovery & queue queries MUST pick the aligned thumbnail partial
+        // indexes (never hijacked by idx_nodes_file_created_at)
+        const pendingThumbPlan = rawDb
+          .query(
+            "EXPLAIN QUERY PLAN SELECT id FROM nodes WHERE type = 'FILE' AND deleted_at IS NULL AND thumbnail_status = 'PENDING' AND created_at < ? ORDER BY created_at, id",
+          )
+          .all(1_700_000_000_000) as Array<{ detail: string }>;
+        expect(
+          pendingThumbPlan.some((r) => r.detail.includes("idx_nodes_pending_thumbnails")),
+        ).toBe(true);
+        expect(pendingThumbPlan.some((r) => r.detail.includes("idx_nodes_file_created_at"))).toBe(
+          false,
+        );
+
+        const processingThumbPlan = rawDb
+          .query(
+            "EXPLAIN QUERY PLAN SELECT id FROM nodes WHERE type = 'FILE' AND deleted_at IS NULL AND thumbnail_status = 'PROCESSING' AND thumbnail_locked_until < ?",
+          )
+          .all(1_700_000_000_000) as Array<{ detail: string }>;
+        expect(
+          processingThumbPlan.some((r) => r.detail.includes("idx_nodes_processing_thumbnails")),
+        ).toBe(true);
+        expect(
+          processingThumbPlan.some((r) => r.detail.includes("idx_nodes_file_created_at")),
+        ).toBe(false);
       } finally {
         rawDb.close();
       }

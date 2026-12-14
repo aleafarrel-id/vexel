@@ -29,6 +29,13 @@
       "when": 1797190000000,
       "tag": "0003_hot_path_partial_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797207704486,
+      "tag": "0004_align_thumbnail_partial_indexes",
+      "breakpoints": true
     }
   ]
 }

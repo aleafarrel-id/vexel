@@ -713,7 +713,8 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
       const limit = params.limit ?? 200;
       const pendingBeforeDate = toPgDate(params.pendingBeforeMs);
 
-      const failedRows = await db
+      // Split into two targeted partial-index updates matching SQLite parity.
+      const failedPendingRows = await db
         .update(nodesPg)
         .set({
           thumbnailStatus: "FAILED",
@@ -723,14 +724,25 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           and(
             eq(nodesPg.type, "FILE"),
             isNull(nodesPg.deletedAt),
+            eq(nodesPg.thumbnailStatus, "PENDING"),
             gte(nodesPg.thumbnailAttempts, maxAttempts),
-            or(
-              eq(nodesPg.thumbnailStatus, "PENDING"),
-              and(
-                eq(nodesPg.thumbnailStatus, "PROCESSING"),
-                or(isNull(nodesPg.thumbnailLockedUntil), lt(nodesPg.thumbnailLockedUntil, now)),
-              ),
-            ),
+          ),
+        )
+        .returning({ id: nodesPg.id });
+
+      const failedProcessingRows = await db
+        .update(nodesPg)
+        .set({
+          thumbnailStatus: "FAILED",
+          thumbnailLockedUntil: null,
+        })
+        .where(
+          and(
+            eq(nodesPg.type, "FILE"),
+            isNull(nodesPg.deletedAt),
+            eq(nodesPg.thumbnailStatus, "PROCESSING"),
+            gte(nodesPg.thumbnailAttempts, maxAttempts),
+            or(isNull(nodesPg.thumbnailLockedUntil), lt(nodesPg.thumbnailLockedUntil, now)),
           ),
         )
         .returning({ id: nodesPg.id });
@@ -798,7 +810,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         thumbnailLockedUntil: null,
       }));
 
-      return { requeued, failedCount: failedRows.length };
+      return { requeued, failedCount: failedPendingRows.length + failedProcessingRows.length };
     },
 
     async listExpiredTrashedRoots(cutoffMs, limit = 500) {
@@ -824,7 +836,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
             isNull(nodesPg.deletedAt),
           ),
         )
-        .orderBy(asc(nodesPg.updatedAt), asc(nodesPg.id))
+        .orderBy(asc(nodesPg.createdAt), asc(nodesPg.id))
         .limit(limit);
       return rows.map(mapPgNodeRow);
     },

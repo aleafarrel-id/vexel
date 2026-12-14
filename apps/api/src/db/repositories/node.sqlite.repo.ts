@@ -718,7 +718,9 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
       const maxAttempts = params.maxAttempts ?? 3;
       const limit = params.limit ?? 200;
 
-      const failedRows = await db
+      // Split into two targeted partial-index updates so SQLite uses
+      // idx_nodes_pending_thumbnails and idx_nodes_processing_thumbnails instead of an unindexed OR.
+      const failedPendingRows = await db
         .update(nodesSqlite)
         .set({
           thumbnailStatus: "FAILED",
@@ -728,17 +730,25 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
           and(
             eq(nodesSqlite.type, "FILE"),
             isNull(nodesSqlite.deletedAt),
+            eq(nodesSqlite.thumbnailStatus, "PENDING"),
             gte(nodesSqlite.thumbnailAttempts, maxAttempts),
-            or(
-              eq(nodesSqlite.thumbnailStatus, "PENDING"),
-              and(
-                eq(nodesSqlite.thumbnailStatus, "PROCESSING"),
-                or(
-                  isNull(nodesSqlite.thumbnailLockedUntil),
-                  lt(nodesSqlite.thumbnailLockedUntil, now),
-                ),
-              ),
-            ),
+          ),
+        )
+        .returning({ id: nodesSqlite.id });
+
+      const failedProcessingRows = await db
+        .update(nodesSqlite)
+        .set({
+          thumbnailStatus: "FAILED",
+          thumbnailLockedUntil: null,
+        })
+        .where(
+          and(
+            eq(nodesSqlite.type, "FILE"),
+            isNull(nodesSqlite.deletedAt),
+            eq(nodesSqlite.thumbnailStatus, "PROCESSING"),
+            gte(nodesSqlite.thumbnailAttempts, maxAttempts),
+            or(isNull(nodesSqlite.thumbnailLockedUntil), lt(nodesSqlite.thumbnailLockedUntil, now)),
           ),
         )
         .returning({ id: nodesSqlite.id });
@@ -810,7 +820,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
         thumbnailLockedUntil: null,
       }));
 
-      return { requeued, failedCount: failedRows.length };
+      return { requeued, failedCount: failedPendingRows.length + failedProcessingRows.length };
     },
 
     async listExpiredTrashedRoots(cutoffMs, limit = 500) {
@@ -836,7 +846,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
             isNull(nodesSqlite.deletedAt),
           ),
         )
-        .orderBy(asc(nodesSqlite.updatedAt), asc(nodesSqlite.id))
+        .orderBy(asc(nodesSqlite.createdAt), asc(nodesSqlite.id))
         .limit(limit);
     },
   };

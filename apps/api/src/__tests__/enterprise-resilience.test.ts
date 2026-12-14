@@ -379,7 +379,7 @@ describe("Enterprise Resilience, Online Backups, Crash Recovery & Compression", 
     try {
       const planPending = rawSqlite
         .query(
-          "EXPLAIN QUERY PLAN SELECT * FROM nodes WHERE type = 'FILE' AND thumbnail_status = 'PENDING' AND deleted_at IS NULL ORDER BY updated_at ASC LIMIT 500",
+          "EXPLAIN QUERY PLAN SELECT * FROM nodes WHERE type = 'FILE' AND thumbnail_status = 'PENDING' AND deleted_at IS NULL ORDER BY created_at ASC, id ASC LIMIT 500",
         )
         .all() as Array<{ detail: string }>;
       expect(planPending.some((r) => r.detail.includes("idx_nodes_pending_thumbnails"))).toBe(true);
