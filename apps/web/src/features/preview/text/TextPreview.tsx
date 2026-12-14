@@ -7,9 +7,18 @@ import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { type NodeDto, formatBytes } from "@vexel/shared/core";
-import { Suspense, lazy, useEffect, useMemo, useState } from "react";
-import { CloseIcon, DetailsPaneIcon, DownloadIcon, ErrorCircleIcon } from "../../../lib/icons";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { copyTextToClipboard } from "../../../lib/clipboard";
+import {
+  CheckCircleIcon,
+  CloseIcon,
+  CopyIcon,
+  DetailsPaneIcon,
+  DownloadIcon,
+  ErrorCircleIcon,
+} from "../../../lib/icons";
 import { useNodeMediaSource } from "../../../lib/media-source";
+import { useAppToast } from "../../../lib/toast";
 import { useDesktopTooltip } from "../../../lib/use-desktop-tooltip";
 import { PreviewLoadingBar } from "../PreviewLoadingBar";
 import { isMarkdownFile } from "./markdown-safety";
@@ -83,14 +92,17 @@ async function fetchBoundedText(
  */
 export function TextPreview({ node }: { readonly node: NodeDto }) {
   const mediaSource = useNodeMediaSource();
+  const showToast = useAppToast();
   const dt = useDesktopTooltip();
   const isCompact = useMediaQuery("(max-width: 639px)");
   const [content, setContent] = useState<string>("");
   const [highlightedHtml, setHighlightedHtml] = useState<string | null>(null);
   const [showMarkdownPreview, setShowMarkdownPreview] = useState(false);
   const [hasOpenedMarkdownPreview, setHasOpenedMarkdownPreview] = useState(false);
+  const [copiedJustNow, setCopiedJustNow] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const copiedTimerRef = useRef<number | null>(null);
 
   const isTruncated = node.size > MAX_TEXT_PREVIEW_BYTES;
   const contentUrl = mediaSource.getContentUrl(node.id, { proxy: true });
@@ -102,6 +114,46 @@ export function TextPreview({ node }: { readonly node: NodeDto }) {
     () => resolvePrismLanguage(node.name, node.mimeType),
     [node.mimeType, node.name],
   );
+  const lineCount = useMemo(
+    () => (content.length === 0 ? 0 : content.split(/\r\n|\r|\n/).length),
+    [content],
+  );
+
+  const clearCopiedTimer = useCallback(() => {
+    if (copiedTimerRef.current !== null) {
+      window.clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearCopiedTimer, [clearCopiedTimer]);
+
+  const handleCopyContent = useCallback(async () => {
+    if (content.length === 0) return;
+    const ok = await copyTextToClipboard(content);
+    if (ok) {
+      setCopiedJustNow(true);
+      clearCopiedTimer();
+      copiedTimerRef.current = window.setTimeout(() => {
+        setCopiedJustNow(false);
+        copiedTimerRef.current = null;
+      }, 1800);
+      showToast({
+        title: isTruncated ? "Preview text copied" : "Copied to clipboard",
+        description: isTruncated
+          ? `Copied the first ${formatBytes(MAX_TEXT_PREVIEW_BYTES)} shown in preview.`
+          : undefined,
+        uniqueID: "text-preview-copied",
+      });
+    } else {
+      showToast({
+        type: "error",
+        title: "Could not copy text",
+        description: "Select the text manually to copy it.",
+        uniqueID: "text-preview-copy-failed",
+      });
+    }
+  }, [clearCopiedTimer, content, isTruncated, showToast]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -109,6 +161,8 @@ export function TextPreview({ node }: { readonly node: NodeDto }) {
     setErrorMessage(null);
     setShowMarkdownPreview(false);
     setHasOpenedMarkdownPreview(false);
+    setCopiedJustNow(false);
+    clearCopiedTimer();
 
     void fetchBoundedText(contentUrl, node.size, controller.signal)
       .then((text) => {
@@ -123,7 +177,7 @@ export function TextPreview({ node }: { readonly node: NodeDto }) {
       });
 
     return () => controller.abort();
-  }, [contentUrl, node.size]);
+  }, [clearCopiedTimer, contentUrl, node.size]);
 
   useEffect(() => {
     setHighlightedHtml(null);
@@ -183,42 +237,54 @@ export function TextPreview({ node }: { readonly node: NodeDto }) {
       padding={isCompact ? 3 : 6}
       gap={3}
     >
-      {(isTruncated || isMarkdown) && (
-        <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
-          {isTruncated ? (
-            <Text type="supporting" hasTabularNumbers>
-              Showing the first {formatBytes(MAX_TEXT_PREVIEW_BYTES)} of {formatBytes(node.size)}.
-            </Text>
-          ) : (
-            <Text type="supporting" size="xsm">
-              Markdown source
-            </Text>
+      <HStack hAlign="between" vAlign="center" gap={2} wrap="wrap">
+        {isTruncated ? (
+          <Text type="supporting" size="xsm" hasTabularNumbers>
+            Showing the first {formatBytes(MAX_TEXT_PREVIEW_BYTES)} of {formatBytes(node.size)}.
+          </Text>
+        ) : content.length === 0 ? (
+          <Text type="supporting" size="xsm">
+            Empty file
+          </Text>
+        ) : (
+          <Text type="supporting" size="xsm" hasTabularNumbers>
+            {isMarkdown
+              ? `Markdown · ${lineCount.toLocaleString()} ${lineCount === 1 ? "line" : "lines"}`
+              : `${lineCount.toLocaleString()} ${lineCount === 1 ? "line" : "lines"}`}
+          </Text>
+        )}
+        <HStack vAlign="center" gap={2}>
+          {isTruncated && mediaSource.allowDownload && (
+            <Button
+              variant="secondary"
+              size="sm"
+              label="Download full file"
+              icon={<Icon icon={DownloadIcon} size="sm" />}
+              href={mediaSource.getDownloadUrl(node.id)}
+            />
           )}
-          <HStack vAlign="center" gap={2}>
-            {isTruncated && mediaSource.allowDownload && (
-              <Button
-                variant="secondary"
-                size="sm"
-                label="Download full file"
-                icon={<Icon icon={DownloadIcon} size="sm" />}
-                href={mediaSource.getDownloadUrl(node.id)}
-              />
-            )}
-            {isMarkdown && (
-              <Button
-                variant={showMarkdownPreview ? "secondary" : "ghost"}
-                size="sm"
-                label={showMarkdownPreview ? "Hide preview" : "Preview"}
-                icon={<Icon icon={DetailsPaneIcon} size="sm" />}
-                onClick={() => {
-                  setHasOpenedMarkdownPreview(true);
-                  setShowMarkdownPreview((v) => !v);
-                }}
-              />
-            )}
-          </HStack>
+          <Button
+            variant="secondary"
+            size="sm"
+            label={copiedJustNow ? "Copied" : "Copy"}
+            icon={<Icon icon={copiedJustNow ? CheckCircleIcon : CopyIcon} size="sm" />}
+            isDisabled={content.length === 0}
+            onClick={() => void handleCopyContent()}
+          />
+          {isMarkdown && (
+            <Button
+              variant={showMarkdownPreview ? "secondary" : "ghost"}
+              size="sm"
+              label={showMarkdownPreview ? "Hide preview" : "Preview"}
+              icon={<Icon icon={DetailsPaneIcon} size="sm" />}
+              onClick={() => {
+                setHasOpenedMarkdownPreview(true);
+                setShowMarkdownPreview((v) => !v);
+              }}
+            />
+          )}
         </HStack>
-      )}
+      </HStack>
       <HStack data-vexel-text-split="" width="100%" gap={0}>
         <Card data-vexel-text-preview-card="" variant="default" padding={0} width="100%">
           <pre data-vexel-text-preview-pre="">
