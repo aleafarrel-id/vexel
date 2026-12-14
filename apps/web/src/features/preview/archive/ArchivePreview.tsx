@@ -286,6 +286,20 @@ export function ArchivePreview({ node }: { readonly node: NodeDto }) {
     overscan: 10,
   });
 
+  // Reset scroll position when search filter changes so filtered results start at top.
+  useEffect(() => {
+    void searchQuery;
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [searchQuery]);
+
+  // Re-measure virtualized rows when responsive row height changes.
+  useEffect(() => {
+    void rowHeight;
+    rowVirtualizer.measure();
+  }, [rowHeight, rowVirtualizer]);
+
   if (isLoading) {
     return <PreviewLoadingBar label="Reading archive contents…" placement="center" />;
   }

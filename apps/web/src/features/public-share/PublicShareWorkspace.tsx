@@ -325,12 +325,16 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   const [hasMountedPreview, setHasMountedPreview] = useState(false);
   const hasUploadTasks = useUploadStore((s) => s.tasks.length > 0);
   const hasDownloadTasks = useDownloadStore((s) => s.tasks.length > 0);
+  const isDownloading = useDownloadStore((s) =>
+    s.tasks.some((task) => task.status === "preparing" || task.status === "downloading"),
+  );
   const hasActiveTransfers = hasUploadTasks || hasDownloadTasks;
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const nodesQuery = usePublicShareNodes(token, currentFolderId, true);
-  const { mutate: deleteGuestNodes } = useDeletePublicShareNode(token);
+  const { mutate: deleteGuestNodes, isPending: isDeletingGuestNodes } =
+    useDeletePublicShareNode(token);
 
   useEffect(() => {
     const err = nodesQuery.error;
@@ -687,8 +691,8 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                       selectedNodes={selection.selectedNodes}
                       allowDownload={info.allowDownload}
                       isEditor={isEditor}
-                      isDownloading={false}
-                      isDeleting={false}
+                      isDownloading={isDownloading}
+                      isDeleting={isDeletingGuestNodes}
                       onDownload={() => void handleDownloadTargets(selection.selectedNodes)}
                       onRename={() => {
                         const first = selection.selectedNodes[0];
@@ -800,7 +804,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                 : `${deletingNodes.length} selected items will be moved to the owner's Trash.`
             }
             confirmLabel="Delete"
-            isPending={false}
+            isPending={isDeletingGuestNodes}
             onCancel={() => setDeletingNodes([])}
             onConfirm={handleConfirmDelete}
           />

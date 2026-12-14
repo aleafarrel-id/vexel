@@ -242,12 +242,14 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
       if (
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
         target instanceof HTMLButtonElement ||
-        target?.isContentEditable
+        target?.isContentEditable ||
+        target?.closest('[role="slider"]')
       ) {
         return;
       }
@@ -382,6 +384,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
           onKeyDown={(e) => {
             if (e.key === "Enter" || e.code === "Space") {
               e.preventDefault();
+              e.stopPropagation();
               togglePlay();
             }
           }}

@@ -90,6 +90,40 @@ async function fetchNodesSearch(q: string): Promise<SearchNodesResponse> {
   return (await res.json()) as SearchNodesResponse;
 }
 
+const THUMBNAIL_POLL_MAX_DURATION_MS = 2 * 60 * 1000; // 2 minutes hard cap
+const thumbnailPollStartByKey = new Map<string, number>();
+
+/**
+ * Computes bounded exponential backoff polling (`2.5s -> 5s -> 10s`, capped at 2 min)
+ * while thumbnails are `PENDING` or `PROCESSING`, preventing indefinite background polling
+ * when workers are paused or stalled.
+ */
+export function resolveThumbnailPollInterval(
+  queryKeyHash: string,
+  hasPendingThumbnails: boolean,
+  now = Date.now(),
+): number | false {
+  if (!hasPendingThumbnails) {
+    thumbnailPollStartByKey.delete(queryKeyHash);
+    return false;
+  }
+  const startedAt = thumbnailPollStartByKey.get(queryKeyHash);
+  if (startedAt === undefined) {
+    if (thumbnailPollStartByKey.size > 100) {
+      thumbnailPollStartByKey.clear();
+    }
+    thumbnailPollStartByKey.set(queryKeyHash, now);
+    return 2_500;
+  }
+  const elapsed = now - startedAt;
+  if (elapsed >= THUMBNAIL_POLL_MAX_DURATION_MS) {
+    return false;
+  }
+  if (elapsed >= 45_000) return 10_000;
+  if (elapsed >= 15_000) return 5_000;
+  return 2_500;
+}
+
 export function infiniteNodesListOptions(params: ListNodesParams) {
   return infiniteQueryOptions({
     queryKey: [...nodeKeys.list(params), "infinite"] as const,
@@ -97,14 +131,16 @@ export function infiniteNodesListOptions(params: ListNodesParams) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
     staleTime: 15_000,
-    refetchInterval: (query) =>
-      query.state.data?.pages.some((page) =>
-        page.items.some(
-          (item) => item.thumbnailStatus === "PENDING" || item.thumbnailStatus === "PROCESSING",
+    refetchInterval: (query) => {
+      const hasPending = Boolean(
+        query.state.data?.pages.some((page) =>
+          page.items.some(
+            (item) => item.thumbnailStatus === "PENDING" || item.thumbnailStatus === "PROCESSING",
+          ),
         ),
-      )
-        ? 2500
-        : false,
+      );
+      return resolveThumbnailPollInterval(query.queryHash, hasPending);
+    },
   });
 }
 
@@ -122,12 +158,14 @@ export function useNodesSearch(query: string, enabled = true) {
     queryFn: () => fetchNodesSearch(trimmed),
     enabled: enabled && trimmed.length > 0,
     staleTime: 10_000,
-    refetchInterval: (q) =>
-      q.state.data?.items.some(
-        (item) => item.thumbnailStatus === "PENDING" || item.thumbnailStatus === "PROCESSING",
-      )
-        ? 2500
-        : false,
+    refetchInterval: (q) => {
+      const hasPending = Boolean(
+        q.state.data?.items.some(
+          (item) => item.thumbnailStatus === "PENDING" || item.thumbnailStatus === "PROCESSING",
+        ),
+      );
+      return resolveThumbnailPollInterval(q.queryHash, hasPending);
+    },
   });
 }
 

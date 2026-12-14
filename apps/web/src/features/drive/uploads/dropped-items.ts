@@ -16,24 +16,33 @@ async function readEntryTree(
   prefix = "",
 ): Promise<Array<{ file: File; relativePath: string }>> {
   if (entry.isFile && entry.file) {
-    const file = await new Promise<File>((resolve, reject) => {
-      entry.file?.(resolve, reject);
-    });
-    return [{ file, relativePath: `${prefix}${entry.name}` }];
+    try {
+      const file = await new Promise<File>((resolve, reject) => {
+        entry.file?.(resolve, reject);
+      });
+      return [{ file, relativePath: `${prefix}${entry.name}` }];
+    } catch {
+      // Skip unreadable file entry without aborting the rest of a dropped folder.
+      return [];
+    }
   }
   if (entry.isDirectory && entry.createReader) {
     const reader = entry.createReader();
     const collected: Array<{ file: File; relativePath: string }> = [];
     let batch: WebkitFileEntry[];
-    do {
-      batch = await new Promise<WebkitFileEntry[]>((resolve, reject) => {
-        reader.readEntries(resolve, reject);
-      });
-      for (const child of batch) {
-        const nested = await readEntryTree(child, `${prefix}${entry.name}/`);
-        collected.push(...nested);
-      }
-    } while (batch.length > 0);
+    try {
+      do {
+        batch = await new Promise<WebkitFileEntry[]>((resolve, reject) => {
+          reader.readEntries(resolve, reject);
+        });
+        for (const child of batch) {
+          const nested = await readEntryTree(child, `${prefix}${entry.name}/`);
+          collected.push(...nested);
+        }
+      } while (batch.length > 0);
+    } catch {
+      // Return any entries successfully collected before the directory read error.
+    }
     return collected;
   }
   return [];

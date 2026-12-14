@@ -55,7 +55,43 @@ export async function extractAudioMetadata(params: {
     });
 
     if (!res.ok) return empty;
-    const buffer = new Uint8Array(await res.arrayBuffer());
+
+    let buffer: Uint8Array;
+    if (res.body) {
+      const reader = res.body.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      try {
+        while (total < MAX_METADATA_PROBE_BYTES) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          const remaining = MAX_METADATA_PROBE_BYTES - total;
+          if (value.byteLength > remaining) {
+            chunks.push(value.subarray(0, remaining));
+            total += remaining;
+            await reader.cancel().catch(() => undefined);
+            break;
+          }
+          chunks.push(value);
+          total += value.byteLength;
+        }
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch {
+          // already released
+        }
+      }
+      buffer = new Uint8Array(total);
+      let offset = 0;
+      for (const chunk of chunks) {
+        buffer.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+    } else {
+      buffer = new Uint8Array(await res.arrayBuffer()).subarray(0, MAX_METADATA_PROBE_BYTES);
+    }
     if (params.signal.aborted || buffer.byteLength === 0) return empty;
 
     const parsed = await parseBuffer(

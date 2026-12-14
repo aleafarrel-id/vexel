@@ -187,12 +187,18 @@ export function DocxPreview({ node }: { readonly node: NodeDto }) {
     setZoomInput(`${initialPct}%`);
 
     return () => {
-      viewer.destroy();
       if (viewerRef.current === viewer) {
         viewerRef.current = null;
+        viewer.destroy();
       }
     };
   }, [docxDoc, viewportHostEl]);
+
+  useEffect(() => {
+    if (sidebarEl) {
+      sidebarEl.inert = !showThumbnails;
+    }
+  }, [sidebarEl, showThumbnails]);
 
   useEffect(() => {
     const onFullscreenChange = () => {

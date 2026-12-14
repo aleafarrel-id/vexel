@@ -171,6 +171,7 @@ const LANGUAGE_DEPS: Readonly<Record<string, readonly string[]>> = {
   sass: ["css"],
   less: ["css"],
   markdown: ["markup"],
+  json5: ["json"],
   c: ["clike"],
   cpp: ["c"],
   csharp: ["clike"],
@@ -253,12 +254,17 @@ const loadedLanguages = new Map<string, Promise<void>>();
 
 async function getPrismCore(): Promise<typeof PrismNamespace> {
   if (!prismCorePromise) {
-    prismCorePromise = import("prismjs").then((mod) => {
-      const prism = mod.default;
-      // Prism language components register onto globalThis.Prism on evaluation.
-      (globalThis as { Prism?: typeof PrismNamespace }).Prism = prism;
-      return prism;
-    });
+    prismCorePromise = import("prismjs")
+      .then((mod) => {
+        const prism = mod.default;
+        // Prism language components register onto globalThis.Prism on evaluation.
+        (globalThis as { Prism?: typeof PrismNamespace }).Prism = prism;
+        return prism;
+      })
+      .catch((err) => {
+        prismCorePromise = null;
+        throw err;
+      });
   }
   return prismCorePromise;
 }
@@ -279,7 +285,12 @@ async function ensureLanguageLoaded(language: string): Promise<void> {
     if (loader) {
       await loader();
     }
-  })();
+  })().catch((err) => {
+    if (loadedLanguages.get(language) === task) {
+      loadedLanguages.delete(language);
+    }
+    throw err;
+  });
 
   loadedLanguages.set(language, task);
   return task;

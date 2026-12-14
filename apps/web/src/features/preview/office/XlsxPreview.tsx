@@ -197,9 +197,9 @@ export function XlsxPreview({ node }: { readonly node: NodeDto }) {
 
     return () => {
       cancelled = true;
-      viewer.destroy();
       if (viewerRef.current === viewer) {
         viewerRef.current = null;
+        viewer.destroy();
       }
       canvas.remove();
     };

@@ -145,8 +145,14 @@ async function renderPdfFirstPageBlob(
   if (signal.aborted) return null;
 
   const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(bytes) });
-  const handleAbort = () => {
+  let taskDestroyed = false;
+  const destroyTaskOnce = () => {
+    if (taskDestroyed) return;
+    taskDestroyed = true;
     void loadingTask.destroy();
+  };
+  const handleAbort = () => {
+    destroyTaskOnce();
   };
   signal.addEventListener("abort", handleAbort, { once: true });
 
@@ -183,7 +189,7 @@ async function renderPdfFirstPageBlob(
     }
   } finally {
     signal.removeEventListener("abort", handleAbort);
-    void loadingTask.destroy();
+    destroyTaskOnce();
   }
 }
 

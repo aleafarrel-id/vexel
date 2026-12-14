@@ -465,6 +465,10 @@ export function DriveWorkspaceShell() {
       }
     : null;
 
+  const isDownloading = useDownloadStore((s) =>
+    s.tasks.some((task) => task.status === "preparing" || task.status === "downloading"),
+  );
+
   const detailsPaneSharedProps = {
     onClose: () => setIsDetailsOpen(false),
     selectedNodes: isDetailsOpen ? selection.selectedNodes : EMPTY_SELECTED_NODES,
@@ -474,7 +478,7 @@ export function DriveWorkspaceShell() {
     isTrashView,
     isStarredView: selectedId === "starred",
     isMutating: actions.isMutating,
-    isDownloading: false,
+    isDownloading,
     onOpenNode: (node: NodeDto) => {
       if (node.type === "FOLDER") {
         handleOpenFolder(node);
@@ -603,7 +607,7 @@ export function DriveWorkspaceShell() {
                           selectedNodes={selection.selectedNodes}
                           isTrashView={isTrashView}
                           isStarredView={selectedId === "starred"}
-                          isDownloading={false}
+                          isDownloading={isDownloading}
                           isMutating={actions.isMutating}
                           isDetailsOpen={isDetailsOpen}
                           onToggleDetails={() => setIsDetailsOpen((prev) => !prev)}

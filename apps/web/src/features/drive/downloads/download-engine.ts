@@ -69,7 +69,7 @@ function triggerBrowserBlobDownload(blob: Blob, fileName: string): void {
     anchor.click();
     anchor.remove();
   } finally {
-    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
   }
 }
 

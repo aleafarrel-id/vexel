@@ -195,14 +195,19 @@ export function PdfPreview({ node }: { readonly node: NodeDto }) {
         return loadingTask.promise;
       })
       .then(async (doc) => {
+        const destroyOnce = () => {
+          const task = activeTask;
+          activeTask = null;
+          if (task) void task.destroy();
+        };
         if (controller.signal.aborted) {
-          void activeTask?.destroy();
+          destroyOnce();
           return;
         }
         const firstPage = await doc.getPage(1);
         const vp = firstPage.getViewport({ scale: 1 });
         if (controller.signal.aborted) {
-          void activeTask?.destroy();
+          destroyOnce();
           return;
         }
         setBasePageSize({ width: vp.width, height: vp.height });
@@ -218,11 +223,19 @@ export function PdfPreview({ node }: { readonly node: NodeDto }) {
 
     return () => {
       controller.abort();
-      if (activeTask) {
-        void activeTask.destroy();
+      const task = activeTask;
+      activeTask = null;
+      if (task) {
+        void task.destroy();
       }
     };
   }, [contentUrl, node.size]);
+
+  useEffect(() => {
+    if (sidebarEl) {
+      sidebarEl.inert = !showThumbnails;
+    }
+  }, [sidebarEl, showThumbnails]);
 
   useEffect(() => {
     const onFullscreenChange = () => {

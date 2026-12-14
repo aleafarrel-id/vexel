@@ -413,10 +413,27 @@ export function useDriveKeyboardShortcuts(params: UseDriveKeyboardShortcutsParam
         case "navigate": {
           const targetNode = current.items[action.targetIndex];
           if (!targetNode) return;
+          if (
+            document.activeElement instanceof HTMLElement &&
+            document.activeElement.closest(CHECKBOX_FOCUS_SELECTOR) !== null
+          ) {
+            document.activeElement.blur();
+          }
           if (action.extend) {
             current.selection.toggleItem(targetNode.id, { shiftKey: true });
           } else {
             current.selection.setSelectedIds([targetNode.id]);
+          }
+          if (typeof window !== "undefined") {
+            const escapedId =
+              typeof CSS !== "undefined" && typeof CSS.escape === "function"
+                ? CSS.escape(targetNode.id)
+                : targetNode.id.replace(/["\\]/g, "\\$&");
+            window.requestAnimationFrame(() => {
+              document
+                .querySelector<HTMLElement>(`[data-vexel-node-id="${escapedId}"]`)
+                ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+            });
           }
           break;
         }

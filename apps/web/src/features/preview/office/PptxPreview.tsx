@@ -218,21 +218,46 @@ export function PptxPreview({ node }: { readonly node: NodeDto }) {
     setZoomInput(`${initialPct}%`);
 
     return () => {
-      viewer.destroy();
       if (viewerRef.current === viewer) {
         viewerRef.current = null;
+        viewer.destroy();
       }
     };
   }, [presentation, viewportHostEl]);
 
   useEffect(() => {
+    const unlockOrientation = () => {
+      try {
+        (
+          window.screen.orientation as ScreenOrientation & {
+            unlock?: () => void;
+          }
+        )?.unlock?.();
+      } catch {
+        // Orientation unlock not supported or not locked
+      }
+    };
     const onFullscreenChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const active = Boolean(document.fullscreenElement);
+      setIsFullscreen(active);
+      if (!active) {
+        unlockOrientation();
+        setIsLandscape(false);
+      }
       viewerRef.current?.relayout();
     };
     document.addEventListener("fullscreenchange", onFullscreenChange);
-    return () => document.removeEventListener("fullscreenchange", onFullscreenChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onFullscreenChange);
+      unlockOrientation();
+    };
   }, []);
+
+  useEffect(() => {
+    if (sidebarEl) {
+      sidebarEl.inert = !showThumbnails;
+    }
+  }, [sidebarEl, showThumbnails]);
 
   useEffect(() => {
     if (!showThumbnails || !sidebarEl) return;
