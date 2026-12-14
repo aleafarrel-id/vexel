@@ -5,11 +5,19 @@ import {
   type TouchEvent,
   memo,
   useCallback,
+  useEffect,
   useRef,
   useState,
 } from "react";
 import type { ContextMenuTargetKind } from "./context-menu-items";
 import type { DriveSelectionController } from "./use-drive-selection";
+
+const EDITABLE_CONTEXT_TARGET_SELECTOR =
+  'input, textarea, [contenteditable="true"], [contenteditable=""]';
+
+export function isEditableContextTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest(EDITABLE_CONTEXT_TARGET_SELECTOR));
+}
 
 export interface DriveContextMenuProps {
   readonly children: ReactNode;
@@ -58,7 +66,12 @@ export const DriveContextMenu = memo(function DriveContextMenu({
 
   const handleContextMenuCapture = useCallback(
     (event: MouseEvent<HTMLElement>) => {
-      if (isDisabled) return;
+      if (isDisabled) {
+        if (!isEditableContextTarget(event.target)) {
+          event.preventDefault();
+        }
+        return;
+      }
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest('thead, [role="menu"], [role="dialog"]')) {
         contextTargetRef.current = "canvas";
@@ -71,6 +84,21 @@ export const DriveContextMenu = memo(function DriveContextMenu({
     },
     [isDisabled, selectForContextAction],
   );
+
+  // While the custom context menu is open, prevent any right-click on the menu
+  // popover wrapper, tooltips, or surrounding workspace chrome from leaking the
+  // browser's native context menu on top of Vexel's menu.
+  useEffect(() => {
+    if (!isOpen) return;
+    const suppressNativeContextMenu = (event: globalThis.MouseEvent) => {
+      if (isEditableContextTarget(event.target)) return;
+      event.preventDefault();
+    };
+    document.addEventListener("contextmenu", suppressNativeContextMenu, { capture: true });
+    return () => {
+      document.removeEventListener("contextmenu", suppressNativeContextMenu, { capture: true });
+    };
+  }, [isOpen]);
 
   const handleTouchStartCapture = useCallback((event: TouchEvent<HTMLElement>) => {
     const target = event.target instanceof Element ? event.target : null;

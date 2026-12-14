@@ -5,16 +5,6 @@
 /* Bypass AppShell's rigid-body column translate and cloned DOM ghost snapshot on desktop sidebar toggle;
    animate sidebar width smoothly in CSS so right-aligned toolbar controls stay anchored.
    Keep --duration-medium intact below 1024px so the mobile slide-over Drawer animates smoothly. */
-[data-vexel-workspace-shell] {
-  user-select: none;
-  -webkit-user-select: none;
-}
-
-[data-vexel-workspace-shell] :is(input, textarea, [contenteditable="true"]) {
-  user-select: text;
-  -webkit-user-select: text;
-}
-
 [data-vexel-workspace-shell] [role="main"] {
   position: relative;
 }

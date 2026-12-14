@@ -1,6 +1,20 @@
 /* ==========================================================================
-   Global Scrollbar, Brand Primitives & View Transitions
+   Global Selection Policy, Scrollbar, Brand Primitives & View Transitions
    ========================================================================== */
+/* Prevent accidental browser text selection across application chrome and
+   portaled dialogs/previews, while keeping editable fields and document
+   preview surfaces (PDF, Office, Text/Code, Markdown) fully selectable. */
+html,
+body {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+:is(input, textarea, [contenteditable="true"], [contenteditable=""], [data-vexel-selectable]) {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
 /* Apply custom pill scrollbars only on fine-pointer desktops so touch devices
    and DevTools mobile emulation retain native overlay scrollbars and Astryx
    scrollEdgeFade masks never collide with classic scrollbar gutters. */

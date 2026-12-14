@@ -441,6 +441,8 @@
   overflow: hidden;
   contain: layout style;
   background-color: var(--color-background-body);
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 [data-vexel-office-scroll-host] ::selection {
@@ -455,6 +457,8 @@
   min-height: 0;
   overflow: hidden;
   background-color: #ffffff;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 [data-vexel-xlsx-sheet-title] {

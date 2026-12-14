@@ -33,7 +33,7 @@ import {
   useState,
 } from "react";
 import { FolderGlyph } from "../../components/FolderGlyph";
-import { DriveContextMenu } from "../drive/browser/DriveContextMenu";
+import { DriveContextMenu, isEditableContextTarget } from "../drive/browser/DriveContextMenu";
 import { buildPublicShareContextMenuItems } from "../drive/browser/context-menu-items";
 import "../../styles/features/share-workspace.css";
 import { MobileCreateFab } from "../../components/MobileCreateFab";
@@ -644,7 +644,17 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
           </LayoutHeader>
         }
         content={
-          <LayoutContent id="vexel-main-content" tabIndex={-1} padding={4} isScrollable={false}>
+          <LayoutContent
+            id="vexel-main-content"
+            tabIndex={-1}
+            padding={4}
+            isScrollable={false}
+            onContextMenu={(event) => {
+              if (!isEditableContextTarget(event.target)) {
+                event.preventDefault();
+              }
+            }}
+          >
             {info.type === "FILE" ? (
               <Center axis="both" height="100%" width="100%" padding={4}>
                 {sharedSingleFile ? (

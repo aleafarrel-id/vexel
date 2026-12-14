@@ -32,7 +32,7 @@ import { useDownloadStore } from "../../stores/download.store";
 import { useUploadStore } from "../../stores/upload.store";
 import { useViewStore } from "../../stores/view.store";
 import { DriveWorkspaceOverlays } from "./DriveWorkspaceOverlays";
-import { DriveContextMenu } from "./browser/DriveContextMenu";
+import { DriveContextMenu, isEditableContextTarget } from "./browser/DriveContextMenu";
 import { DriveDndProvider, loadDriveDndRuntimeIfDesktop } from "./browser/DriveDndPrimitives";
 import { DriveFileList } from "./browser/DriveFileList";
 import { DriveSelectionBar } from "./browser/DriveSelectionBar";
@@ -589,6 +589,11 @@ export function DriveWorkspaceShell() {
                 tabIndex={-1}
                 padding={isPhoneViewport ? 3 : 4}
                 isScrollable={false}
+                onContextMenu={(event) => {
+                  if (!isEditableContextTarget(event.target)) {
+                    event.preventDefault();
+                  }
+                }}
               >
                 {isNodeView ? (
                   <VStack
