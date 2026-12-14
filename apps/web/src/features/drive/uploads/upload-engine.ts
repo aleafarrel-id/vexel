@@ -365,6 +365,7 @@ async function runUploadTask(taskId: string): Promise<void> {
           },
           signal: controller.signal,
         });
+        if (controller.signal.aborted) return;
 
         completedMap.set(partNumber, uploadedPart);
         uploadedBytesSoFar += chunk.size;
@@ -413,6 +414,9 @@ async function runUploadTask(taskId: string): Promise<void> {
     if (controller.signal.aborted) {
       return;
     }
+    // Abort any sibling concurrent chunk workers immediately so they cannot overwrite
+    // the errored task's store state or race with a subsequent Retry.
+    controller.abort();
     const message =
       err instanceof ApiClientError && err.status === 429
         ? `Upload limit reached. Wait ${formatRetryWait(err.retryAfterSec)} and tap Retry.`

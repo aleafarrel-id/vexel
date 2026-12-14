@@ -118,6 +118,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
   }, []);
 
   useEffect(() => {
+    if (hasError) return;
     const el = videoRef.current;
     if (!el) return;
     const onEnterPiP = () => setIsPiPActive(true);
@@ -127,20 +128,15 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
     return () => {
       el.removeEventListener("enterpictureinpicture", onEnterPiP);
       el.removeEventListener("leavepictureinpicture", onLeavePiP);
+      if (typeof document !== "undefined" && document.pictureInPictureElement === el) {
+        void document.exitPictureInPicture().catch(() => {});
+      }
     };
-  }, []);
+  }, [hasError]);
 
-  // Exit Picture-in-Picture cleanly if the preview modal unmounts while PiP is open.
   useEffect(() => {
     return () => {
       clearHideTimer();
-      if (
-        typeof document !== "undefined" &&
-        document.pictureInPictureElement &&
-        document.pictureInPictureElement === videoRef.current
-      ) {
-        void document.exitPictureInPicture().catch(() => {});
-      }
     };
   }, [clearHideTimer]);
 
