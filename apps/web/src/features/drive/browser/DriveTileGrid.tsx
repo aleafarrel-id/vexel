@@ -43,6 +43,7 @@ export interface DriveTileGridProps {
   readonly items: readonly NodeDto[];
   readonly isTrashView: boolean;
   readonly isDndEnabled?: boolean | undefined;
+  readonly isSelectionEnabled?: boolean | undefined;
   readonly activeDragIds?: readonly string[] | undefined;
   readonly selection: DriveSelectionController;
   readonly onOpenFolder: (folder: NodeDto) => void;
@@ -58,6 +59,7 @@ const DriveTileCard = memo(function DriveTileCard({
   isTrashView,
   isDndEnabled,
   isDropDisabled,
+  isSelectionEnabled,
   isSelected,
   isCoarsePointer,
   hasSelectionRef,
@@ -70,6 +72,7 @@ const DriveTileCard = memo(function DriveTileCard({
   readonly isTrashView: boolean;
   readonly isDndEnabled: boolean;
   readonly isDropDisabled: boolean;
+  readonly isSelectionEnabled: boolean;
   readonly isSelected: boolean;
   readonly isCoarsePointer: boolean;
   readonly hasSelectionRef: RefObject<boolean>;
@@ -89,14 +92,14 @@ const DriveTileCard = memo(function DriveTileCard({
     if (event.target instanceof Element && event.target.closest(INTERACTIVE_TILE_TARGET_SELECTOR)) {
       return;
     }
-    if (isCoarsePointer && !hasSelectionRef.current) {
+    if (!isSelectionEnabled || (isCoarsePointer && !hasSelectionRef.current)) {
       if (!isTrashView) {
         if (isFolder) {
           onOpenFolder(node);
         } else {
           onOpenFile(node);
         }
-      } else {
+      } else if (isSelectionEnabled) {
         onToggleSelect(node.id);
       }
       return;
@@ -145,15 +148,17 @@ const DriveTileCard = memo(function DriveTileCard({
           hAlign="center"
           vAlign="center"
         >
-          <VStack data-vexel-tile-check="">
-            <CheckboxInput
-              size="sm"
-              label={`Select ${node.name}`}
-              isLabelHidden
-              value={isSelected}
-              onChange={(checked) => onSetSelected(node.id, checked)}
-            />
-          </VStack>
+          {isSelectionEnabled && (
+            <VStack data-vexel-tile-check="">
+              <CheckboxInput
+                size="sm"
+                label={`Select ${node.name}`}
+                isLabelHidden
+                value={isSelected}
+                onChange={(checked) => onSetSelected(node.id, checked)}
+              />
+            </VStack>
+          )}
           {!isTrashView && node.isStarred && (
             <VStack data-vexel-tile-star="" aria-hidden="true">
               <Icon icon={StarSolidIcon} color="accent" size="sm" />
@@ -218,6 +223,7 @@ export const DriveTileGrid = memo(function DriveTileGrid({
   items,
   isTrashView,
   isDndEnabled = false,
+  isSelectionEnabled = true,
   activeDragIds = EMPTY_DRAG_IDS,
   selection,
   onOpenFolder,
@@ -339,7 +345,8 @@ export const DriveTileGrid = memo(function DriveTileGrid({
               isTrashView={isTrashView}
               isDndEnabled={isDndEnabled}
               isDropDisabled={isTrashView || activeDragIdSet.has(node.id)}
-              isSelected={selection.isItemSelected(node.id)}
+              isSelectionEnabled={isSelectionEnabled}
+              isSelected={isSelectionEnabled && selection.isItemSelected(node.id)}
               isCoarsePointer={isCoarsePointer}
               hasSelectionRef={hasSelectionRef}
               onToggleSelect={selection.toggleItem}
@@ -380,7 +387,8 @@ export const DriveTileGrid = memo(function DriveTileGrid({
                     isTrashView={isTrashView}
                     isDndEnabled={isDndEnabled}
                     isDropDisabled={isTrashView || activeDragIdSet.has(node.id)}
-                    isSelected={selection.isItemSelected(node.id)}
+                    isSelectionEnabled={isSelectionEnabled}
+                    isSelected={isSelectionEnabled && selection.isItemSelected(node.id)}
                     isCoarsePointer={isCoarsePointer}
                     hasSelectionRef={hasSelectionRef}
                     onToggleSelect={selection.toggleItem}

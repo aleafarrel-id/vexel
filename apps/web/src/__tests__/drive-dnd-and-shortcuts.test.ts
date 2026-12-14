@@ -253,4 +253,85 @@ describe("resolveDriveShortcutAction (browser-safe shortcuts)", () => {
       resolveDriveShortcutAction({ ...baseKey, key: "F2" }, { ...baseCtx, isTrashView: true }),
     ).toBeNull();
   });
+
+  test("resolves smart Ctrl+Alt+D / Cmd+Option+D download shortcut while enforcing permissions", () => {
+    // Downloads selected item(s) on Windows/Linux (Ctrl+Alt+D) and macOS (Cmd+Option+D, even with Option-composed `∂`)
+    expect(
+      resolveDriveShortcutAction({ ...baseKey, key: "d", ctrlKey: true, altKey: true }, baseCtx),
+    ).toEqual({
+      type: "download",
+    });
+    expect(
+      resolveDriveShortcutAction(
+        { ...baseKey, key: "∂", code: "KeyD", metaKey: true, altKey: true },
+        baseCtx,
+      ),
+    ).toEqual({
+      type: "download",
+    });
+
+    // Plain Ctrl/Cmd+D is left untouched so browser bookmarking is never hijacked
+    expect(resolveDriveShortcutAction({ ...baseKey, key: "d", ctrlKey: true }, baseCtx)).toBeNull();
+    expect(resolveDriveShortcutAction({ ...baseKey, key: "d", metaKey: true }, baseCtx)).toBeNull();
+
+    // With nothing selected inside a folder, downloads the current folder
+    expect(
+      resolveDriveShortcutAction(
+        { ...baseKey, key: "d", ctrlKey: true, altKey: true },
+        { ...baseCtx, selectedNodes: [], canDownloadCurrentFolder: true },
+      ),
+    ).toEqual({ type: "download" });
+
+    // With nothing selected at root (no current folder), does not trigger
+    expect(
+      resolveDriveShortcutAction(
+        { ...baseKey, key: "d", ctrlKey: true, altKey: true },
+        { ...baseCtx, selectedNodes: [], canDownloadCurrentFolder: false },
+      ),
+    ).toBeNull();
+
+    // Strictly blocked when downloads are disallowed (e.g., Public Share allowDownload=false)
+    expect(
+      resolveDriveShortcutAction(
+        { ...baseKey, key: "d", ctrlKey: true, altKey: true },
+        { ...baseCtx, canDownload: false, canDownloadCurrentFolder: true },
+      ),
+    ).toBeNull();
+    expect(
+      resolveDriveShortcutAction(
+        { ...baseKey, key: "d", ctrlKey: true, altKey: true },
+        { ...baseCtx, selectedNodes: [], canDownload: false, canDownloadCurrentFolder: true },
+      ),
+    ).toBeNull();
+
+    // Blocked in Trash view, plain Alt+D (address bar), and Shift-modified combos
+    expect(
+      resolveDriveShortcutAction(
+        { ...baseKey, key: "d", ctrlKey: true, altKey: true },
+        { ...baseCtx, isTrashView: true },
+      ),
+    ).toBeNull();
+    expect(
+      resolveDriveShortcutAction(
+        { ...baseKey, key: "d", ctrlKey: true, altKey: true, shiftKey: true },
+        baseCtx,
+      ),
+    ).toBeNull();
+    expect(resolveDriveShortcutAction({ ...baseKey, key: "d", altKey: true }, baseCtx)).toBeNull();
+
+    // When item selection is disabled (e.g., view-only share with allowDownload=false),
+    // arrow/Enter selection shortcuts are disabled while workspace Refresh stays active.
+    expect(
+      resolveDriveShortcutAction(
+        { ...baseKey, key: "ArrowDown" },
+        { ...baseCtx, canNavigateSelection: false },
+      ),
+    ).toBeNull();
+    expect(
+      resolveDriveShortcutAction(
+        { ...baseKey, key: "r" },
+        { ...baseCtx, canNavigateSelection: false },
+      ),
+    ).toEqual({ type: "refresh" });
+  });
 });

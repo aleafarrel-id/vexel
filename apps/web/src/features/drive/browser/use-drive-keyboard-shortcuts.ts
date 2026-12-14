@@ -2,12 +2,15 @@ import type { NodeDto } from "@vexel/shared/core";
 import { useEffect, useRef } from "react";
 import {
   type DriveSelectionController,
+  blurFocusedRowControl,
   getActiveVerticalSelectionStride,
   resolveShiftArrowTargetIndex,
+  scrollNodeRowIntoView,
 } from "./use-drive-selection";
 
 export type DriveShortcutAction =
   | { readonly type: "open"; readonly node: NodeDto }
+  | { readonly type: "download" }
   | { readonly type: "rename"; readonly node: NodeDto }
   | { readonly type: "copy" }
   | { readonly type: "move" }
@@ -25,6 +28,7 @@ export type DriveShortcutAction =
 
 export interface ShortcutKeyInput {
   readonly key: string;
+  readonly code?: string | undefined;
   readonly ctrlKey: boolean;
   readonly metaKey: boolean;
   readonly altKey: boolean;
@@ -42,6 +46,13 @@ export interface DriveShortcutContext {
   readonly isTrashView: boolean;
   readonly canCreateFolder: boolean;
   readonly canSearch: boolean;
+  readonly canNavigateSelection?: boolean | undefined;
+  readonly canDownload?: boolean | undefined;
+  readonly canDownloadCurrentFolder?: boolean | undefined;
+  readonly canCopyMove?: boolean | undefined;
+  readonly canRename?: boolean | undefined;
+  readonly canDelete?: boolean | undefined;
+  readonly canStar?: boolean | undefined;
 }
 
 export interface DriveShortcutItem {
@@ -106,6 +117,12 @@ export const DRIVE_SHORTCUT_GROUPS: readonly DriveShortcutGroup[] = [
         label: "Open or preview",
         description: "Open a selected folder or preview a single selected file.",
         keys: [["Enter"], ["Space"]],
+      },
+      {
+        id: "download",
+        label: "Download",
+        description: "Download selected items, or the current folder when nothing is selected.",
+        keys: [["Ctrl / ⌘", "Alt / ⌥", "D"]],
       },
       {
         id: "rename",
@@ -234,15 +251,41 @@ export function resolveDriveShortcutAction(
   event: ShortcutKeyInput,
   ctx: DriveShortcutContext,
 ): DriveShortcutAction | null {
-  const { items, selectedNodes, isTrashView, canCreateFolder, canSearch } = ctx;
+  const {
+    items,
+    selectedNodes,
+    isTrashView,
+    canCreateFolder,
+    canSearch,
+    canNavigateSelection = true,
+    canDownload = true,
+    canDownloadCurrentFolder = false,
+    canCopyMove = true,
+    canRename = true,
+    canDelete = true,
+    canStar = true,
+  } = ctx;
   const selectedCount = selectedNodes.length;
   const singleSelected = selectedCount === 1 ? (selectedNodes[0] ?? null) : null;
 
-  // Browser-safe Ctrl/Cmd+C (Copy to) and Ctrl/Cmd+X (Move to) - never intercept
-  // DevTools (Ctrl+Shift+C), Alt combos, or native copying of highlighted page text.
+  // Browser-safe Ctrl+Alt+D / Cmd+Option+D (Download) — avoids Ctrl/Cmd+D browser bookmark conflict.
+  // Checks `event.code === "KeyD"` as well so macOS Option+D (`∂`) resolves reliably.
+  const isAccelAltOnly = (event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey;
+  if (isAccelAltOnly) {
+    const isKeyD = event.code === "KeyD" || event.key.toLowerCase() === "d";
+    if (isKeyD) {
+      if (!canDownload || isTrashView) return null;
+      if (selectedCount === 0 && !canDownloadCurrentFolder) return null;
+      return { type: "download" };
+    }
+    return null;
+  }
+
+  // Browser-safe Ctrl/Cmd+C (Copy to) and Ctrl/Cmd+X (Move to).
+  // Never intercept DevTools (Ctrl+Shift+C), Alt combos, or native copying of highlighted text.
   const isAccelOnly = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey;
   if (isAccelOnly) {
-    if (event.hasTextSelection || isTrashView || selectedCount === 0) return null;
+    if (!canCopyMove || event.hasTextSelection || isTrashView || selectedCount === 0) return null;
     const lowerKey = event.key.toLowerCase();
     if (lowerKey === "c") return { type: "copy" };
     if (lowerKey === "x") return { type: "move" };
@@ -256,6 +299,7 @@ export function resolveDriveShortcutAction(
   const isHorizontalArrow = event.key === "ArrowLeft" || event.key === "ArrowRight";
   const isVerticalArrow = event.key === "ArrowDown" || event.key === "ArrowUp";
   if (
+    canNavigateSelection &&
     items.length > 0 &&
     (isVerticalArrow ||
       (isHorizontalArrow && (!event.isInteractiveTarget || event.isCheckboxTarget)) ||
@@ -293,13 +337,13 @@ export function resolveDriveShortcutAction(
 
   // Rename single selected item
   if (event.key === "F2" && !event.shiftKey) {
-    if (isTrashView || !singleSelected) return null;
+    if (!canRename || isTrashView || !singleSelected) return null;
     return { type: "rename", node: singleSelected };
   }
 
   // Move to Trash or Permanent Delete (in Trash view)
   if ((event.key === "Delete" || event.key === "Backspace") && !event.shiftKey) {
-    if (selectedCount === 0) return null;
+    if (!canDelete || selectedCount === 0) return null;
     return isTrashView ? { type: "permanent-delete" } : { type: "trash" };
   }
 
@@ -311,7 +355,7 @@ export function resolveDriveShortcutAction(
 
   // Toggle Star (`s` / `S` without modifiers)
   if (event.key.toLowerCase() === "s" && !event.shiftKey) {
-    if (isTrashView || selectedCount === 0) return null;
+    if (!canStar || isTrashView || selectedCount === 0) return null;
     return { type: "toggle-star" };
   }
 
@@ -344,7 +388,15 @@ export interface UseDriveKeyboardShortcutsParams {
   readonly isTrashView: boolean;
   readonly canCreateFolder: boolean;
   readonly canSearch: boolean;
+  readonly canNavigateSelection?: boolean | undefined;
+  readonly canDownload?: boolean | undefined;
+  readonly canDownloadCurrentFolder?: boolean | undefined;
+  readonly canCopyMove?: boolean | undefined;
+  readonly canRename?: boolean | undefined;
+  readonly canDelete?: boolean | undefined;
+  readonly canStar?: boolean | undefined;
   readonly onOpenNode: (node: NodeDto) => void;
+  readonly onDownload?: (() => void) | undefined;
   readonly onRenameNode: (node: NodeDto) => void;
   readonly onCopySelected: () => void;
   readonly onMoveSelected: () => void;
@@ -385,6 +437,7 @@ export function useDriveKeyboardShortcuts(params: UseDriveKeyboardShortcutsParam
       const action = resolveDriveShortcutAction(
         {
           key: event.key,
+          code: event.code,
           ctrlKey: event.ctrlKey,
           metaKey: event.metaKey,
           altKey: event.altKey,
@@ -401,6 +454,13 @@ export function useDriveKeyboardShortcuts(params: UseDriveKeyboardShortcutsParam
           isTrashView: current.isTrashView,
           canCreateFolder: current.canCreateFolder,
           canSearch: current.canSearch,
+          canNavigateSelection: current.canNavigateSelection,
+          canDownload: current.canDownload,
+          canDownloadCurrentFolder: current.canDownloadCurrentFolder,
+          canCopyMove: current.canCopyMove,
+          canRename: current.canRename,
+          canDelete: current.canDelete,
+          canStar: current.canStar,
         },
       );
 
@@ -409,36 +469,26 @@ export function useDriveKeyboardShortcuts(params: UseDriveKeyboardShortcutsParam
       event.preventDefault();
       event.stopPropagation();
 
+      if (event.repeat && action.type !== "navigate") return;
+
       switch (action.type) {
         case "navigate": {
           const targetNode = current.items[action.targetIndex];
           if (!targetNode) return;
-          if (
-            document.activeElement instanceof HTMLElement &&
-            document.activeElement.closest(CHECKBOX_FOCUS_SELECTOR) !== null
-          ) {
-            document.activeElement.blur();
-          }
+          blurFocusedRowControl();
           if (action.extend) {
             current.selection.toggleItem(targetNode.id, { shiftKey: true });
           } else {
             current.selection.setSelectedIds([targetNode.id]);
           }
-          if (typeof window !== "undefined") {
-            const escapedId =
-              typeof CSS !== "undefined" && typeof CSS.escape === "function"
-                ? CSS.escape(targetNode.id)
-                : targetNode.id.replace(/["\\]/g, "\\$&");
-            window.requestAnimationFrame(() => {
-              document
-                .querySelector<HTMLElement>(`[data-vexel-node-id="${escapedId}"]`)
-                ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-            });
-          }
+          scrollNodeRowIntoView(targetNode.id);
           break;
         }
         case "open":
           current.onOpenNode(action.node);
+          break;
+        case "download":
+          current.onDownload?.();
           break;
         case "rename":
           current.onRenameNode(action.node);

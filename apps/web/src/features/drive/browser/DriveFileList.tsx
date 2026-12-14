@@ -76,6 +76,7 @@ export interface DriveFileListProps {
   readonly onShareNode?: ((node: NodeDto) => void) | undefined;
   readonly showSharingColumn?: boolean | undefined;
   readonly isDndEnabled?: boolean | undefined;
+  readonly isSelectionEnabled?: boolean | undefined;
   readonly activeDragIds?: readonly string[] | undefined;
   readonly hasNextPage?: boolean | undefined;
   readonly isFetchingNextPage?: boolean | undefined;
@@ -102,6 +103,7 @@ export const DriveFileList = memo(function DriveFileList({
   onShareNode,
   showSharingColumn,
   isDndEnabled = false,
+  isSelectionEnabled = true,
   activeDragIds = EMPTY_DRAG_IDS,
   hasNextPage = false,
   isFetchingNextPage = false,
@@ -378,14 +380,14 @@ export const DriveFileList = memo(function DriveFileList({
               if (target instanceof Element && target.closest(INTERACTIVE_ROW_TARGET_SELECTOR)) {
                 return;
               }
-              if (isCoarsePointer && !hasSelectionRef.current) {
+              if (!isSelectionEnabled || (isCoarsePointer && !hasSelectionRef.current)) {
                 if (!isTrashView) {
                   if (item.type === "FOLDER") {
                     onOpenFolder(item);
                   } else {
                     onOpenFile(item);
                   }
-                } else {
+                } else if (isSelectionEnabled) {
                   toggleRowSelection(item.id);
                 }
                 return;
@@ -399,7 +401,15 @@ export const DriveFileList = memo(function DriveFileList({
         };
       },
     }),
-    [isCoarsePointer, isDndEnabled, isTrashView, onOpenFile, onOpenFolder, toggleRowSelection],
+    [
+      isCoarsePointer,
+      isDndEnabled,
+      isSelectionEnabled,
+      isTrashView,
+      onOpenFile,
+      onOpenFolder,
+      toggleRowSelection,
+    ],
   );
 
   const virtualScrollPlugin = useMemo<TablePlugin<NodeDto>>(
@@ -459,7 +469,7 @@ export const DriveFileList = memo(function DriveFileList({
   const plugins = useMemo(
     () => ({
       ...(isPhoneViewport ? {} : { columnResize: columnResizePlugin }),
-      selection: selectionPlugin,
+      ...(isSelectionEnabled ? { selection: selectionPlugin } : {}),
       sort: sortPlugin,
       rowClick: rowClickPlugin,
       virtualScroll: virtualScrollPlugin,
@@ -467,6 +477,7 @@ export const DriveFileList = memo(function DriveFileList({
     [
       columnResizePlugin,
       isPhoneViewport,
+      isSelectionEnabled,
       rowClickPlugin,
       selectionPlugin,
       sortPlugin,
@@ -481,6 +492,7 @@ export const DriveFileList = memo(function DriveFileList({
       <DriveFileListSkeleton
         isTrashView={isTrashView}
         showSharingColumn={isSharingColumnVisible}
+        isSelectionEnabled={isSelectionEnabled}
         isPhoneViewport={isPhoneViewport}
       />
     );
@@ -530,6 +542,7 @@ export const DriveFileList = memo(function DriveFileList({
           items={items}
           isTrashView={isTrashView}
           isDndEnabled={isDndEnabled}
+          isSelectionEnabled={isSelectionEnabled}
           activeDragIds={activeDragIds}
           selection={selection}
           onOpenFolder={onOpenFolder}
@@ -546,6 +559,7 @@ export const DriveFileList = memo(function DriveFileList({
   return (
     <Card
       data-vexel-drive-table=""
+      data-has-selection={isSelectionEnabled ? "true" : "false"}
       variant="muted"
       padding={0}
       width="100%"

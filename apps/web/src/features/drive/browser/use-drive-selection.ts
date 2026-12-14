@@ -98,7 +98,7 @@ export function getActiveVerticalSelectionStride(): number {
 
 /**
  * Blurs any focused checkbox/button left inside a table row, tile card, or table header
- * so dismissed selections never leave stale focus rings or stuck hover-revealed controls.
+ * so dismissed selections or keyboard arrow moves never leave stale focus rings or stuck controls.
  */
 export function blurFocusedRowControl(): void {
   if (typeof document === "undefined") return;
@@ -109,13 +109,35 @@ export function blurFocusedRowControl(): void {
 }
 
 /**
+ * Smoothly keeps a keyboard-focused or Shift-extended Drive item visible inside its scroll container.
+ */
+export function scrollNodeRowIntoView(nodeId: string): void {
+  if (typeof window === "undefined" || typeof document === "undefined") return;
+  const escapedId =
+    typeof CSS !== "undefined" && typeof CSS.escape === "function"
+      ? CSS.escape(nodeId)
+      : nodeId.replace(/["\\]/g, "\\$&");
+  window.requestAnimationFrame(() => {
+    document
+      .querySelector<HTMLElement>(`[data-vexel-node-row="${escapedId}"]`)
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
+}
+
+export interface UseDriveSelectionOptions {
+  readonly isEnabled?: boolean | undefined;
+}
+
+/**
  * Manages single, multi, and Shift-range row selection for the active list,
  * automatically pruning stale IDs on navigation/refresh and binding
  * Escape (clear) and Ctrl/Cmd+A (select all) when no text input or dialog is active.
  */
 export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
   items: readonly T[],
+  options?: UseDriveSelectionOptions,
 ): DriveSelectionController<T> {
+  const isEnabled = options?.isEnabled ?? true;
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const anchorIdRef = useRef<string | null>(null);
   const focusIdRef = useRef<string | null>(null);
@@ -129,6 +151,11 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
   // Track Shift and Ctrl/Meta modifier state globally so CheckboxInput and Table
   // selection callbacks (which do not forward MouseEvent) also support Shift+Click ranges.
   useEffect(() => {
+    if (!isEnabled) {
+      shiftKeyDownRef.current = false;
+      ctrlMetaKeyDownRef.current = false;
+      return;
+    }
     const syncModifiers = (event: KeyboardEvent) => {
       shiftKeyDownRef.current = event.shiftKey;
       ctrlMetaKeyDownRef.current = event.ctrlKey || event.metaKey;
@@ -145,10 +172,16 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
       window.removeEventListener("keyup", syncModifiers, true);
       window.removeEventListener("blur", clearModifiers);
     };
-  }, []);
+  }, [isEnabled]);
 
-  // Prune selections that are no longer present after folder change or deletion.
+  // Clear selection when disabled, or prune stale IDs on folder change or deletion.
   useEffect(() => {
+    if (!isEnabled) {
+      anchorIdRef.current = null;
+      focusIdRef.current = null;
+      setSelectedIds((prev) => (prev.size === 0 ? prev : new Set()));
+      return;
+    }
     if (anchorIdRef.current && !itemIds.has(anchorIdRef.current)) {
       anchorIdRef.current = null;
     }
@@ -168,7 +201,7 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
       }
       return changed ? next : prev;
     });
-  }, [itemIds]);
+  }, [isEnabled, itemIds]);
 
   const clearSelection = useCallback(() => {
     setSelectedIds((prev) => (prev.size === 0 ? prev : new Set()));
@@ -202,6 +235,7 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
 
   const setItemSelected = useCallback(
     (id: string, selected: boolean, options?: DriveSelectionOptions) => {
+      if (!isEnabled) return;
       const useShift = options?.shiftKey ?? shiftKeyDownRef.current;
       const additive = options?.additive ?? ctrlMetaKeyDownRef.current;
       if (useShift && applyRangeSelection(id, additive)) {
@@ -221,11 +255,12 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
       anchorIdRef.current = id;
       focusIdRef.current = id;
     },
-    [applyRangeSelection],
+    [applyRangeSelection, isEnabled],
   );
 
   const toggleItem = useCallback(
     (id: string, options?: DriveSelectionOptions) => {
+      if (!isEnabled) return;
       const useShift = options?.shiftKey ?? shiftKeyDownRef.current;
       const additive = options?.additive ?? ctrlMetaKeyDownRef.current;
       if (useShift && applyRangeSelection(id, additive)) {
@@ -244,20 +279,24 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
       anchorIdRef.current = id;
       focusIdRef.current = id;
     },
-    [applyRangeSelection],
+    [applyRangeSelection, isEnabled],
   );
 
-  const setSelectedIdsDirect = useCallback((ids: Iterable<string>) => {
-    const next = new Set(ids);
-    setSelectedIds(next);
-    const first = next.values().next().value;
-    anchorIdRef.current = first ?? null;
-    focusIdRef.current = first ?? null;
-  }, []);
+  const setSelectedIdsDirect = useCallback(
+    (ids: Iterable<string>) => {
+      if (!isEnabled) return;
+      const next = new Set(ids);
+      setSelectedIds(next);
+      const first = next.values().next().value;
+      anchorIdRef.current = first ?? null;
+      focusIdRef.current = first ?? null;
+    },
+    [isEnabled],
+  );
 
   const setAllSelected = useCallback(
     (selected: boolean) => {
-      if (!selected) {
+      if (!isEnabled || !selected) {
         clearSelection();
         return;
       }
@@ -266,7 +305,7 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
       anchorIdRef.current = currentItems[0]?.id ?? null;
       focusIdRef.current = currentItems[currentItems.length - 1]?.id ?? null;
     },
-    [clearSelection],
+    [clearSelection, isEnabled],
   );
 
   const selectedNodes = useMemo(
@@ -279,6 +318,7 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
   const isIndeterminate = selectedCount > 0 && selectedCount < items.length;
 
   useEffect(() => {
+    if (!isEnabled) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return;
       if (hasOpenOverlay()) return;
@@ -295,6 +335,7 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
       ) {
         if (items.length === 0) return;
         event.preventDefault();
+        if (event.repeat) return;
         setAllSelected(!isAllSelected);
       } else if (
         event.shiftKey &&
@@ -321,7 +362,9 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
         const nextItem = currentItems[nextIdx];
         if (!nextItem) return;
         event.preventDefault();
+        blurFocusedRowControl();
         applyRangeSelection(nextItem.id, false);
+        scrollNodeRowIntoView(nextItem.id);
       }
     };
 
@@ -331,6 +374,7 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
     applyRangeSelection,
     clearSelection,
     isAllSelected,
+    isEnabled,
     items.length,
     selectedIds.size,
     setAllSelected,

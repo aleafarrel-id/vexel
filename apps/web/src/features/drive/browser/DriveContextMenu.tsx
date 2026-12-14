@@ -22,9 +22,13 @@ export function isEditableContextTarget(target: EventTarget | null): boolean {
 export interface DriveContextMenuProps {
   readonly children: ReactNode;
   readonly selection: DriveSelectionController;
+  readonly isSelectionEnabled?: boolean | undefined;
   readonly isDisabled?: boolean | undefined;
   readonly label?: string | undefined;
-  readonly getItems: (targetKind: ContextMenuTargetKind) => ContextMenuOption[];
+  readonly getItems: (
+    targetKind: ContextMenuTargetKind,
+    targetNodeId: string | null,
+  ) => ContextMenuOption[];
 }
 
 const EMPTY_MENU_ITEMS: ContextMenuOption[] = [];
@@ -36,32 +40,35 @@ const EMPTY_MENU_ITEMS: ContextMenuOption[] = [];
 export const DriveContextMenu = memo(function DriveContextMenu({
   children,
   selection,
+  isSelectionEnabled = true,
   isDisabled = false,
   label = "File actions",
   getItems,
 }: DriveContextMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [targetKind, setTargetKind] = useState<ContextMenuTargetKind>("canvas");
+  const [targetNodeId, setTargetNodeId] = useState<string | null>(null);
   const contextTargetRef = useRef<ContextMenuTargetKind | null>(null);
   const lastTouchNodeIdRef = useRef<string | null>(null);
 
   const selectForContextAction = useCallback(
     (nodeId: string | null) => {
+      setTargetNodeId(nodeId);
       if (nodeId) {
-        if (!selection.isItemSelected(nodeId)) {
+        if (isSelectionEnabled && !selection.isItemSelected(nodeId)) {
           selection.setSelectedIds([nodeId]);
         }
         contextTargetRef.current = "item";
         setTargetKind("item");
         return;
       }
-      if (selection.selectedCount > 0) {
+      if (isSelectionEnabled && selection.selectedCount > 0) {
         selection.clearSelection();
       }
       contextTargetRef.current = "canvas";
       setTargetKind("canvas");
     },
-    [selection],
+    [isSelectionEnabled, selection],
   );
 
   const handleContextMenuCapture = useCallback(
@@ -74,6 +81,7 @@ export const DriveContextMenu = memo(function DriveContextMenu({
       }
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest('thead, [role="menu"], [role="dialog"]')) {
+        setTargetNodeId(null);
         contextTargetRef.current = "canvas";
         setTargetKind("canvas");
         return;
@@ -112,6 +120,7 @@ export const DriveContextMenu = memo(function DriveContextMenu({
       if (!nextOpen) {
         contextTargetRef.current = null;
         lastTouchNodeIdRef.current = null;
+        setTargetNodeId(null);
         return;
       }
       // iOS Safari opens ContextMenu via long-press without firing a `contextmenu` event.
@@ -122,7 +131,7 @@ export const DriveContextMenu = memo(function DriveContextMenu({
     [selectForContextAction],
   );
 
-  const items = isOpen ? getItems(targetKind) : EMPTY_MENU_ITEMS;
+  const items = isOpen ? getItems(targetKind, targetNodeId) : EMPTY_MENU_ITEMS;
 
   return (
     <ContextMenu

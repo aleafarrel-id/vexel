@@ -40,20 +40,31 @@ export function DriveTileGridSkeleton() {
 export function DriveFileListSkeleton({
   isTrashView,
   showSharingColumn,
+  isSelectionEnabled = true,
   isPhoneViewport,
 }: {
   readonly isTrashView: boolean;
   readonly showSharingColumn: boolean;
+  readonly isSelectionEnabled?: boolean | undefined;
   readonly isPhoneViewport: boolean;
 }) {
   return (
-    <Card data-vexel-drive-table="" variant="muted" padding={0} width="100%" aria-busy="true">
+    <Card
+      data-vexel-drive-table=""
+      data-has-selection={isSelectionEnabled ? "true" : "false"}
+      variant="muted"
+      padding={0}
+      width="100%"
+      aria-busy="true"
+    >
       <Table density="spacious" dividers="rows" textOverflow="truncate">
         <TableHeader>
           <TableRow>
-            <TableHeaderCell>
-              <Skeleton width={16} height={16} radius={1} />
-            </TableHeaderCell>
+            {isSelectionEnabled && (
+              <TableHeaderCell>
+                <Skeleton width={16} height={16} radius={1} />
+              </TableHeaderCell>
+            )}
             <TableHeaderCell>
               <Skeleton width={16} height={16} />
             </TableHeaderCell>
@@ -70,9 +81,11 @@ export function DriveFileListSkeleton({
         <TableBody>
           {SKELETON_NAME_WIDTHS.map((nameWidth, rowIndex) => (
             <TableRow key={nameWidth}>
-              <TableCell>
-                <Skeleton width={16} height={16} index={rowIndex * 5} radius={1} />
-              </TableCell>
+              {isSelectionEnabled && (
+                <TableCell>
+                  <Skeleton width={16} height={16} index={rowIndex * 5} radius={1} />
+                </TableCell>
+              )}
               <TableCell>
                 <Skeleton width={24} height={24} index={rowIndex * 5 + 1} />
               </TableCell>

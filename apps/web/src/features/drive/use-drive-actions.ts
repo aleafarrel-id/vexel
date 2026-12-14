@@ -276,6 +276,18 @@ export function useDriveActions({
     }
   };
 
+  const handleDownloadFolder = async (folderId: string, folderName: string) => {
+    try {
+      await downloadNodesArchive([folderId], `${folderName}.zip`);
+    } catch (err) {
+      showToast({
+        type: "error",
+        title: "Unable to download",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
   const handleToggleStarSelected = () => {
     const targets = selection.selectedNodes;
     if (targets.length === 0) return;
@@ -522,6 +534,7 @@ export function useDriveActions({
     handleDragEnd,
     handleWorkspaceClickCapture,
     handleDownloadSelected,
+    handleDownloadFolder,
     handleToggleStarSelected,
     handleConfirmFolderPicker,
     handleRequestMoveSelectedToTrash,
