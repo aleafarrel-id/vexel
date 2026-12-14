@@ -17,6 +17,9 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 256
+    # Optional noisy-neighbor isolation when running multiple replicas on one host:
+    # mem_limit: 512m
+    # cpus: "1.0"
     tmpfs:
       - /tmp:size=256m,noexec,nosuid,nodev
     ports:
@@ -28,6 +31,7 @@ services:
       APP_SECRET: ${APP_SECRET:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-auto}
       TRUST_PROXY: ${TRUST_PROXY:-false}
+      TRUST_CLOUDFLARE: ${TRUST_CLOUDFLARE:-false}
       # Database (defaults to embedded SQLite WAL; set DB_DRIVER=postgres + DATABASE_URL for Supabase/Postgres)
       DB_DRIVER: ${DB_DRIVER:-sqlite}
       SQLITE_PATH: /data/db/vexel.sqlite
@@ -37,6 +41,7 @@ services:
       DATABASE_URL: ${DATABASE_URL:-}
       DIRECT_DATABASE_URL: ${DIRECT_DATABASE_URL:-}
       DB_SSL: ${DB_SSL:-auto}
+      DB_SSL_CA_PATH: ${DB_SSL_CA_PATH:-}
       DB_POOL_MAX: ${DB_POOL_MAX:-10}
       # Storage (defaults to local sharded disk; set STORAGE_DRIVER=s3 + S3_* for Cloudflare R2/S3/Supabase Storage)
       STORAGE_DRIVER: ${STORAGE_DRIVER:-local}

@@ -90,6 +90,9 @@ services:
     security_opt:
       - no-new-privileges:true
     pids_limit: 256
+    # Optional noisy-neighbor isolation when running multiple replicas on one host:
+    # mem_limit: 512m
+    # cpus: "1.0"
     tmpfs:
       - /tmp:size=256m,noexec,nosuid,nodev
     depends_on:
@@ -108,6 +111,7 @@ services:
       # Keep false when port 8080 is directly exposed; set true ONLY behind a trusted reverse proxy
       # (Caddy / Nginx / Traefik / Cloudflare) that strips & overwrites X-Forwarded-* headers.
       TRUST_PROXY: ${TRUST_PROXY:-false}
+      TRUST_CLOUDFLARE: ${TRUST_CLOUDFLARE:-false}
       DB_DRIVER: postgres
       DATABASE_URL: postgresql://${POSTGRES_USER:-vexel}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-vexel}
       # Optional: set to a direct (non-pooled) connection URL when using an external
@@ -115,8 +119,9 @@ services:
       # Drizzle can still run DDL migrations that require a non-pooled connection.
       DIRECT_DATABASE_URL: ${DIRECT_DATABASE_URL:-}
       DB_POOL_MAX: ${DB_POOL_MAX:-10}
-      # disable is safe ONLY on this private internal Docker bridge network; use require for external DBs.
+      # disable is safe ONLY on this private internal Docker bridge network; use auto/verify-full for external DBs.
       DB_SSL: ${DB_SSL:-disable}
+      DB_SSL_CA_PATH: ${DB_SSL_CA_PATH:-}
       STORAGE_DRIVER: s3
       S3_BUCKET: ${S3_BUCKET:-vexel}
       S3_REGION: ${S3_REGION:-us-east-1}
