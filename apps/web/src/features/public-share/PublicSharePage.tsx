@@ -25,7 +25,7 @@ export function PublicSharePage() {
     () => ({
       getContentUrl: (nodeId, options) => getPublicShareContentUrl(token, nodeId, options),
       getDownloadUrl: (nodeId) => getPublicShareDownloadUrl(token, nodeId),
-      getThumbnailUrl: (nodeId) => getPublicShareThumbnailUrl(token, nodeId),
+      getThumbnailUrl: (nodeId, version) => getPublicShareThumbnailUrl(token, nodeId, version),
       getArchivePreviewUrl: (nodeId) => getPublicShareArchivePreviewUrl(token, nodeId),
       getArchiveExtractUrl: (nodeId, entryPath) =>
         getPublicShareArchiveExtractUrl(token, nodeId, entryPath),

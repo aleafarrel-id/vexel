@@ -22,7 +22,7 @@ import {
 } from "react";
 import { MobileCreateFab } from "../../components/MobileCreateFab";
 import { ApiClientError } from "../../lib/api-client";
-import { authKeys, useLogout, useMe } from "../../lib/queries/auth.queries";
+import { authKeys, cleanupSessionCaches, useLogout, useMe } from "../../lib/queries/auth.queries";
 import { useInfiniteNodesList, useNodesSearch } from "../../lib/queries/nodes.queries";
 import { useSystemStatus, useSystemStorage } from "../../lib/queries/system.queries";
 import { queryClient } from "../../lib/query-client";
@@ -286,6 +286,7 @@ export function DriveWorkspaceShell() {
       sessionRedirectingRef.current = true;
       setIsSettingsOpen(false);
       setIsMobileNavOpen(false);
+      cleanupSessionCaches();
       void queryClient.cancelQueries();
       useAuthStore.getState().setUser(null);
       queryClient.setQueryData(authKeys.me(), null);

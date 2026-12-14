@@ -99,7 +99,14 @@ function getCachedClientThumbnailUrl(nodeId: string): string | null {
   return cached;
 }
 
+let cacheEpoch = 0;
+
 export function clearClientThumbnailCache(): void {
+  cacheEpoch += 1;
+  for (const task of inFlightCache.values()) {
+    task.controller.abort();
+  }
+  inFlightCache.clear();
   for (const url of objectUrlCache.values()) {
     URL.revokeObjectURL(url);
   }
@@ -160,8 +167,9 @@ function getOrCreateInFlightTask(params: {
   readonly expectedSize?: number | undefined;
 }): InFlightTask {
   const existing = inFlightCache.get(params.nodeId);
-  if (existing) return existing;
+  if (existing && !existing.controller.signal.aborted) return existing;
 
+  const myEpoch = cacheEpoch;
   const controller = new AbortController();
   const pool = params.kind === "video" ? videoPool : documentPool;
 
@@ -169,7 +177,7 @@ function getOrCreateInFlightTask(params: {
     let acquired = false;
     try {
       acquired = await acquirePoolSlot(pool, controller.signal);
-      if (!acquired) return null;
+      if (!acquired || myEpoch !== cacheEpoch) return null;
 
       const contentUrl = getNodeContentUrl(params.nodeId, { proxy: true });
       let resultBlob: Blob | null = null;
@@ -177,7 +185,7 @@ function getOrCreateInFlightTask(params: {
       if (params.kind === "video") {
         const { captureVideoPosterBlob } = await import("./media/video-thumbnail");
         resultBlob = await captureVideoPosterBlob(contentUrl, controller.signal);
-        if (controller.signal.aborted) return null;
+        if (controller.signal.aborted || myEpoch !== cacheEpoch) return null;
         if (!resultBlob || resultBlob.size === 0 || resultBlob.size > MAX_CLIENT_THUMBNAIL_BYTES) {
           sessionSkippedIds.add(params.nodeId);
           return null;
@@ -190,7 +198,7 @@ function getOrCreateInFlightTask(params: {
           expectedSize: params.expectedSize,
           signal: controller.signal,
         });
-        if (outcome.kind === "aborted" || controller.signal.aborted) {
+        if (outcome.kind === "aborted" || controller.signal.aborted || myEpoch !== cacheEpoch) {
           return null;
         }
         if (outcome.kind === "too-large" || outcome.kind === "transient-error") {
@@ -209,12 +217,18 @@ function getOrCreateInFlightTask(params: {
         resultBlob = outcome.blob;
       }
 
+      if (myEpoch !== cacheEpoch || controller.signal.aborted) {
+        return null;
+      }
+
       const objectUrl = URL.createObjectURL(resultBlob);
       setCachedClientThumbnailUrl(params.nodeId, objectUrl);
       void persistClientThumbnail(params.nodeId, resultBlob);
       return objectUrl;
     } finally {
-      inFlightCache.delete(params.nodeId);
+      if (inFlightCache.get(params.nodeId)?.controller === controller) {
+        inFlightCache.delete(params.nodeId);
+      }
       if (acquired) {
         releasePoolSlot(pool);
       }
@@ -256,6 +270,9 @@ export function requestClientThumbnail(params: {
     signal.removeEventListener("abort", cleanupSubscriber);
     entry.subscribers = Math.max(0, entry.subscribers - 1);
     if (entry.subscribers === 0) {
+      if (inFlightCache.get(nodeId) === entry) {
+        inFlightCache.delete(nodeId);
+      }
       entry.controller.abort();
     }
   };

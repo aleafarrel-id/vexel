@@ -335,7 +335,11 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   useEffect(() => {
     const err = nodesQuery.error;
     if (!(err instanceof ApiClientError)) return;
-    if (err.code === "SHARE_PASSWORD_REQUIRED" || err.code === "SHARE_EXPIRED") {
+    if (
+      err.code === "SHARE_PASSWORD_REQUIRED" ||
+      err.code === "SHARE_EXPIRED" ||
+      err.code === "SHARE_NOT_FOUND"
+    ) {
       void queryClient.invalidateQueries({ queryKey: publicShareKeys.info(token) });
       return;
     }

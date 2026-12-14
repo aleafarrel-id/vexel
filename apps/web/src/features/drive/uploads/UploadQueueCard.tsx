@@ -291,15 +291,21 @@ export function UploadQueueCard() {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [activeTotalCount]);
 
+  const hasLiveServerUpload = uploadTasks.some(
+    (task) => Boolean(task.uploadId) && task.status !== "completed",
+  );
+
   // Abort unfinished server upload sessions (including S3 multipart uploads) on actual tab close.
+  // Skip when `event.persisted` is true (bfcache navigation) so returning to the tab doesn't kill live uploads.
   useEffect(() => {
-    if (activeUploadCount + pausedCount === 0) return;
-    const handlePageHide = () => {
+    if (!hasLiveServerUpload && activeUploadCount + pausedCount === 0) return;
+    const handlePageHide = (event: PageTransitionEvent) => {
+      if (event.persisted) return;
       abortActiveUploadsOnPageHide();
     };
     window.addEventListener("pagehide", handlePageHide);
     return () => window.removeEventListener("pagehide", handlePageHide);
-  }, [activeUploadCount, pausedCount]);
+  }, [activeUploadCount, hasLiveServerUpload, pausedCount]);
 
   const hasTasks = uploadTasks.length > 0 || downloadTasks.length > 0;
 

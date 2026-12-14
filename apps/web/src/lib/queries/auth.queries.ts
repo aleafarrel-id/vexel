@@ -13,7 +13,7 @@ import { useAuthStore } from "../../stores/auth.store";
 import { apiClient, parseApiError } from "../api-client";
 import { systemKeys } from "./system.queries";
 
-function cleanupSessionCaches(): void {
+export function cleanupSessionCaches(): void {
   void import("../../features/drive/uploads/upload-engine")
     .then((mod) => mod.resetAllUploadTasks())
     .catch(() => undefined);
@@ -81,6 +81,7 @@ export function useLogin() {
       return data.user;
     },
     onSuccess: (user) => {
+      cleanupSessionCaches();
       clearPrivateQueries(queryClient);
       setUser(user);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), user);
@@ -124,6 +125,7 @@ export function useRegister() {
       return data.user;
     },
     onSuccess: (user) => {
+      cleanupSessionCaches();
       clearPrivateQueries(queryClient);
       setUser(user);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), user);

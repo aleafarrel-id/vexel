@@ -280,6 +280,7 @@ async function runUploadTask(taskId: string): Promise<void> {
         initialTask.folderSegments,
         initialTask.parentId,
         sharedFolderCache,
+        controller.signal,
       );
       if (controller.signal.aborted) return;
       useUploadStore.getState().updateTask(taskId, {
@@ -409,7 +410,7 @@ async function runUploadTask(taskId: string): Promise<void> {
       ]);
     }
   } catch (err) {
-    if (isAbortError(err)) {
+    if (isAbortError(err) || controller.signal.aborted) {
       return;
     }
     const message =
@@ -509,6 +510,7 @@ export function abortActiveUploadsOnPageHide(): void {
  * Aborts all active transfers and clears the upload queue (called on sign-out).
  */
 export function resetAllUploadTasks(): void {
+  uploadSessionEpoch += 1;
   const tasks = useUploadStore.getState().tasks;
   for (const task of tasks) {
     if (task.uploadId && task.status !== "completed") {
@@ -524,48 +526,83 @@ export function resetAllUploadTasks(): void {
   useUploadStore.getState().clearAll();
 }
 
+let uploadSessionEpoch = 0;
 const sharedFolderCache = new Map<string, string>();
 const inFlightFolderPromises = new Map<string, Promise<string | null>>();
+
+const MAX_FOLDER_LOOKUP_PAGES = 20;
 
 async function createOrLookupSingleFolder(
   parentId: string | null,
   segment: string,
+  signal?: AbortSignal,
 ): Promise<string> {
-  const res = await apiClient.api.nodes.folder.$post({
-    json: { parentId, name: segment },
-  });
+  if (signal?.aborted) {
+    throw new DOMException("Upload cancelled.", "AbortError");
+  }
+  const res = await apiClient.api.nodes.folder.$post(
+    {
+      json: { parentId, name: segment },
+    },
+    { init: signal ? { signal } : undefined },
+  );
   if (res.ok) {
     const data = (await res.json()) as { node: { id: string } };
     void queryClient.invalidateQueries({ queryKey: nodeKeys.all });
     return data.node.id;
   }
 
-  // Folder may already exist; look up matching child in parentId.
-  const listRes = await apiClient.api.nodes.$get({
-    query: parentId ? { parentId } : {},
-  });
-  if (!listRes.ok) {
-    throw await parseApiError(res, `Unable to create folder "${segment}".`);
+  // Folder may already exist; paginate through children of parentId to find it.
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_FOLDER_LOOKUP_PAGES; page += 1) {
+    if (signal?.aborted) {
+      throw new DOMException("Upload cancelled.", "AbortError");
+    }
+    const listRes = await apiClient.api.nodes.$get(
+      {
+        query: {
+          ...(parentId ? { parentId } : {}),
+          ...(cursor ? { cursor } : {}),
+          limit: "250",
+        },
+      },
+      { init: signal ? { signal } : undefined },
+    );
+    if (!listRes.ok) {
+      throw await parseApiError(res, `Unable to create folder "${segment}".`);
+    }
+    const listData = (await listRes.json()) as {
+      items: Array<{ id: string; name: string; type: string }>;
+      nextCursor?: string | null;
+    };
+    const match = listData.items.find(
+      (item) => item.type === "FOLDER" && item.name.toLowerCase() === segment.toLowerCase(),
+    );
+    if (match) {
+      return match.id;
+    }
+    if (!listData.nextCursor) {
+      break;
+    }
+    cursor = listData.nextCursor;
   }
-  const listData = (await listRes.json()) as {
-    items: Array<{ id: string; name: string; type: string }>;
-  };
-  const match = listData.items.find((item) => item.type === "FOLDER" && item.name === segment);
-  if (!match) {
-    throw await parseApiError(res, `Unable to create folder "${segment}".`);
-  }
-  return match.id;
+  throw await parseApiError(res, `Unable to create folder "${segment}".`);
 }
 
 async function ensureFolderPath(
   segments: readonly string[],
   rootParentId: string | null,
   cache: Map<string, string>,
+  signal?: AbortSignal,
 ): Promise<string | null> {
+  const myEpoch = uploadSessionEpoch;
   let parentId = rootParentId;
   let pathKey = rootParentId ?? "root";
 
   for (const segment of segments) {
+    if (signal?.aborted) {
+      throw new DOMException("Upload cancelled.", "AbortError");
+    }
     pathKey = `${pathKey}/${segment}`;
     const existing = cache.get(pathKey);
     if (existing) {
@@ -577,18 +614,25 @@ async function ensureFolderPath(
     if (!pending) {
       const capturedParentId = parentId;
       const capturedPathKey = pathKey;
-      pending = createOrLookupSingleFolder(capturedParentId, segment)
+      pending = createOrLookupSingleFolder(capturedParentId, segment, signal)
         .then((id) => {
-          cache.set(capturedPathKey, id);
+          if (myEpoch === uploadSessionEpoch) {
+            cache.set(capturedPathKey, id);
+          }
           return id;
         })
         .finally(() => {
-          inFlightFolderPromises.delete(capturedPathKey);
+          if (inFlightFolderPromises.get(capturedPathKey) === pending) {
+            inFlightFolderPromises.delete(capturedPathKey);
+          }
         });
       inFlightFolderPromises.set(pathKey, pending);
     }
 
     const resolvedId = await pending;
+    if (signal?.aborted) {
+      throw new DOMException("Upload cancelled.", "AbortError");
+    }
     if (!resolvedId) {
       throw new Error(`Unable to resolve folder "${segment}".`);
     }
