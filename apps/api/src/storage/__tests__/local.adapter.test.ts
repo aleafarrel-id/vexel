@@ -131,4 +131,43 @@ describe("LocalDiskAdapter (Sharded Blobs, Multipart & HTTP Range)", () => {
 
     await adapter.delete(key);
   });
+
+  it("lists stale local multipart upload directories via listStaleMultipartUploads and ignores fresh ones (Plan 012)", async () => {
+    const { utimes } = await import("node:fs/promises");
+    const { join } = await import("node:path");
+
+    const staleKey = `blobs/${Bun.randomUUIDv7()}`;
+    const freshKey = `blobs/${Bun.randomUUIDv7()}`;
+    const { providerUploadId: staleId } = await adapter.initMultipartUpload({
+      key: staleKey,
+      mimeType: "application/octet-stream",
+    });
+    const { providerUploadId: freshId } = await adapter.initMultipartUpload({
+      key: freshKey,
+      mimeType: "application/octet-stream",
+    });
+
+    const staleDir = join(tempDir, "tmp", "uploads", staleId);
+    const oldDate = new Date(Date.now() - 48 * 60 * 60 * 1000);
+    await utimes(staleDir, oldDate, oldDate);
+
+    const cutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+    const staleList = await adapter.listStaleMultipartUploads(cutoffMs);
+    expect(staleList.map((item) => item.providerUploadId)).toContain(staleId);
+    expect(staleList.map((item) => item.providerUploadId)).not.toContain(freshId);
+
+    // Abort using the returned key/providerUploadId must succeed cleanly
+    const staleItem = staleList.find((item) => item.providerUploadId === staleId);
+    expect(staleItem).toBeDefined();
+    if (staleItem) {
+      await adapter.abortMultipartUpload({
+        key: staleItem.key,
+        providerUploadId: staleItem.providerUploadId,
+      });
+    }
+    const afterAbort = await adapter.listStaleMultipartUploads(cutoffMs);
+    expect(afterAbort.map((item) => item.providerUploadId)).not.toContain(staleId);
+
+    await adapter.abortMultipartUpload({ key: freshKey, providerUploadId: freshId });
+  });
 });

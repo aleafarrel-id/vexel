@@ -1,11 +1,22 @@
 import { constants as fsConstants, mkdirSync } from "node:fs";
-import { access, stat as fsStat, mkdir, open, rename, rm, statfs, unlink } from "node:fs/promises";
+import {
+  access,
+  stat as fsStat,
+  mkdir,
+  open,
+  readdir,
+  rename,
+  rm,
+  statfs,
+  unlink,
+} from "node:fs/promises";
 import { dirname, resolve, sep } from "node:path";
 import { type DiskSpace, StorageKeySchema, UUID_V7_REGEX } from "@vexel/shared";
 import { AppError } from "../errors/app-error";
 import type {
   CompleteMultipartResult,
   PutStreamResult,
+  StaleMultipartUpload,
   StorageAdapter,
   StorageStat,
   StorageStreamResult,
@@ -404,5 +415,34 @@ export class LocalDiskAdapter implements StorageAdapter {
     this.resolveShardedPath(params.key);
     const dir = this.resolveUploadTempDir(params.providerUploadId);
     await rm(dir, { recursive: true, force: true });
+  }
+
+  public async listStaleMultipartUploads(cutoffMs: number): Promise<StaleMultipartUpload[]> {
+    let entries: import("node:fs").Dirent[];
+    try {
+      entries = await readdir(this.tmpUploadsDir, { withFileTypes: true });
+    } catch (err) {
+      if (isSystemErrorWithCode(err, "ENOENT")) return [];
+      throw err;
+    }
+
+    const stale: StaleMultipartUpload[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !UUID_V7_REGEX.test(entry.name)) continue;
+      const dirPath = resolve(this.tmpUploadsDir, entry.name);
+      try {
+        const info = await fsStat(dirPath);
+        if (info.mtimeMs < cutoffMs) {
+          stale.push({
+            key: `blobs/${entry.name}`,
+            providerUploadId: entry.name,
+          });
+        }
+      } catch (err) {
+        if (isSystemErrorWithCode(err, "ENOENT")) continue;
+        throw err;
+      }
+    }
+    return stale;
   }
 }

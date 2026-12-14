@@ -34,10 +34,25 @@ export interface FindUploadSessionScopedParams {
   readonly shareId?: string | null | undefined;
 }
 
+export interface ActiveUploadUsage {
+  readonly ownerCount: number;
+  readonly guestCount: number;
+  readonly totalPendingBytes: number;
+}
+
+export interface ActiveShareUploadRef {
+  readonly id: string;
+  readonly storageKey: string;
+  readonly providerUploadId: string | null;
+}
+
 export interface UploadSessionRepository {
   findActive(id: string): Promise<UploadSessionRow | null>;
   findActiveForOwner(id: string, ownerId: string): Promise<UploadSessionRow | null>;
   countActiveForOwner(ownerId: string, now?: number): Promise<number>;
+  getActiveUsageForOwner(ownerId: string, now?: number): Promise<ActiveUploadUsage>;
+  getTotalPendingBytes(now?: number): Promise<number>;
+  listActiveByShareId(shareId: string): Promise<ActiveShareUploadRef[]>;
   findByIdScoped(params: FindUploadSessionScopedParams): Promise<UploadSessionRow | null>;
   create(input: CreateUploadSessionInput): Promise<UploadSessionRow>;
   appendPart(id: string, partJson: string): Promise<void>;
@@ -102,6 +117,58 @@ export function createSqliteUploadSessionRepository(
           ),
         );
       return Number(row?.total ?? 0);
+    },
+
+    async getActiveUsageForOwner(ownerId, nowMs) {
+      const cutoff = nowMs ?? now();
+      const [row] = await db
+        .select({
+          ownerCount: sql<number>`COALESCE(SUM(CASE WHEN ${uploadSessionsSqlite.shareId} IS NULL THEN 1 ELSE 0 END), 0)`,
+          guestCount: sql<number>`COALESCE(SUM(CASE WHEN ${uploadSessionsSqlite.shareId} IS NOT NULL THEN 1 ELSE 0 END), 0)`,
+          totalPendingBytes: sql<number>`COALESCE(SUM(${uploadSessionsSqlite.totalSize}), 0)`,
+        })
+        .from(uploadSessionsSqlite)
+        .where(
+          and(
+            eq(uploadSessionsSqlite.ownerId, ownerId),
+            eq(uploadSessionsSqlite.status, "ACTIVE"),
+            gt(uploadSessionsSqlite.expiresAt, cutoff),
+          ),
+        );
+      return {
+        ownerCount: Number(row?.ownerCount ?? 0),
+        guestCount: Number(row?.guestCount ?? 0),
+        totalPendingBytes: Number(row?.totalPendingBytes ?? 0),
+      };
+    },
+
+    async getTotalPendingBytes(nowMs) {
+      const cutoff = nowMs ?? now();
+      const [row] = await db
+        .select({
+          totalPendingBytes: sql<number>`COALESCE(SUM(${uploadSessionsSqlite.totalSize}), 0)`,
+        })
+        .from(uploadSessionsSqlite)
+        .where(
+          and(
+            eq(uploadSessionsSqlite.status, "ACTIVE"),
+            gt(uploadSessionsSqlite.expiresAt, cutoff),
+          ),
+        );
+      return Number(row?.totalPendingBytes ?? 0);
+    },
+
+    async listActiveByShareId(shareId) {
+      return db
+        .select({
+          id: uploadSessionsSqlite.id,
+          storageKey: uploadSessionsSqlite.storageKey,
+          providerUploadId: uploadSessionsSqlite.providerUploadId,
+        })
+        .from(uploadSessionsSqlite)
+        .where(
+          and(eq(uploadSessionsSqlite.shareId, shareId), eq(uploadSessionsSqlite.status, "ACTIVE")),
+        );
     },
 
     async findByIdScoped(params) {
@@ -263,6 +330,51 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
           ),
         );
       return Number(row?.total ?? 0);
+    },
+
+    async getActiveUsageForOwner(ownerId, nowMs) {
+      const cutoff = toPgDate(nowMs ?? Date.now());
+      const [row] = await db
+        .select({
+          ownerCount: sql<number>`COALESCE(SUM(CASE WHEN ${uploadSessionsPg.shareId} IS NULL THEN 1 ELSE 0 END), 0)`,
+          guestCount: sql<number>`COALESCE(SUM(CASE WHEN ${uploadSessionsPg.shareId} IS NOT NULL THEN 1 ELSE 0 END), 0)`,
+          totalPendingBytes: sql<number>`COALESCE(SUM(${uploadSessionsPg.totalSize}), 0)`,
+        })
+        .from(uploadSessionsPg)
+        .where(
+          and(
+            eq(uploadSessionsPg.ownerId, ownerId),
+            eq(uploadSessionsPg.status, "ACTIVE"),
+            gt(uploadSessionsPg.expiresAt, cutoff),
+          ),
+        );
+      return {
+        ownerCount: Number(row?.ownerCount ?? 0),
+        guestCount: Number(row?.guestCount ?? 0),
+        totalPendingBytes: Number(row?.totalPendingBytes ?? 0),
+      };
+    },
+
+    async getTotalPendingBytes(nowMs) {
+      const cutoff = toPgDate(nowMs ?? Date.now());
+      const [row] = await db
+        .select({
+          totalPendingBytes: sql<number>`COALESCE(SUM(${uploadSessionsPg.totalSize}), 0)`,
+        })
+        .from(uploadSessionsPg)
+        .where(and(eq(uploadSessionsPg.status, "ACTIVE"), gt(uploadSessionsPg.expiresAt, cutoff)));
+      return Number(row?.totalPendingBytes ?? 0);
+    },
+
+    async listActiveByShareId(shareId) {
+      return db
+        .select({
+          id: uploadSessionsPg.id,
+          storageKey: uploadSessionsPg.storageKey,
+          providerUploadId: uploadSessionsPg.providerUploadId,
+        })
+        .from(uploadSessionsPg)
+        .where(and(eq(uploadSessionsPg.shareId, shareId), eq(uploadSessionsPg.status, "ACTIVE")));
     },
 
     async findByIdScoped(params) {

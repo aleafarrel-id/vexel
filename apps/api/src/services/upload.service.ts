@@ -16,8 +16,10 @@ import type { ThumbnailService } from "./thumbnail.service";
 // S3 hard cap is 10,000 parts per multipart upload
 const MAX_PARTS = 10_000;
 const PART_URL_TTL_SEC = 3600; // 1 hour
-/** Maximum concurrent unexpired ACTIVE upload sessions per owner (anti-disk-exhaustion). */
+/** Maximum concurrent unexpired ACTIVE private upload sessions per owner (anti-disk-exhaustion). */
 export const MAX_ACTIVE_UPLOAD_SESSIONS_PER_OWNER = 32;
+/** Isolated concurrent ACTIVE guest EDITOR share upload cap per owner (prevents guest lockout of owner). */
+export const MAX_ACTIVE_GUEST_UPLOAD_SESSIONS_PER_OWNER = 8;
 
 // ---------------------------------------------------------------------------
 // UploadService
@@ -33,8 +35,11 @@ export class UploadService {
   private async assertWithinWorkspacePlan(additionalBytes: number): Promise<void> {
     const planBytes = await this.repos.settings.get("storage_plan_bytes");
     if (planBytes <= 0) return;
-    const stats = await this.repos.users.getAdminStats();
-    if (stats.totalStorageUsed + additionalBytes > planBytes) {
+    const [stats, totalPendingBytes] = await Promise.all([
+      this.repos.users.getAdminStats(),
+      this.repos.uploadSessions.getTotalPendingBytes(),
+    ]);
+    if (stats.totalStorageUsed + totalPendingBytes + additionalBytes > planBytes) {
       throw new AppError(
         "QUOTA_EXCEEDED",
         413,
@@ -100,7 +105,11 @@ export class UploadService {
         "This account has been suspended. Contact your administrator.",
       );
     }
-    if (owner.storageQuota !== -1 && owner.storageUsed + input.totalSize > owner.storageQuota) {
+    const usage = await this.repos.uploadSessions.getActiveUsageForOwner(ownerId);
+    if (
+      owner.storageQuota !== -1 &&
+      owner.storageUsed + usage.totalPendingBytes + input.totalSize > owner.storageQuota
+    ) {
       throw new AppError(
         "QUOTA_EXCEEDED",
         413,
@@ -110,8 +119,15 @@ export class UploadService {
 
     await this.assertWithinWorkspacePlan(input.totalSize);
 
-    const activeCount = await this.repos.uploadSessions.countActiveForOwner(ownerId);
-    if (activeCount >= MAX_ACTIVE_UPLOAD_SESSIONS_PER_OWNER) {
+    if (shareCtx) {
+      if (usage.guestCount >= MAX_ACTIVE_GUEST_UPLOAD_SESSIONS_PER_OWNER) {
+        throw new AppError(
+          "RATE_LIMITED",
+          429,
+          "Too many guest uploads are currently in progress. Please wait for existing uploads to finish or cancel them.",
+        );
+      }
+    } else if (usage.ownerCount >= MAX_ACTIVE_UPLOAD_SESSIONS_PER_OWNER) {
       throw new AppError(
         "RATE_LIMITED",
         429,

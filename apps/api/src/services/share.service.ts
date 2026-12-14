@@ -325,9 +325,21 @@ export class ShareService {
   }
 
   async revokeShare(shareId: string, userId: string): Promise<void> {
+    const activeUploads = await this.repos.uploadSessions.listActiveByShareId(shareId);
     const deleted = await this.repos.shares.deleteById(shareId, userId);
     if (!deleted) {
       throw new AppError("SHARE_NOT_FOUND", 404, "Share link not found.");
+    }
+    // Best-effort abort of any multipart uploads tied to the revoked share (whose DB rows
+    // were removed via ON DELETE CASCADE) so local/S3 temp parts do not leak.
+    for (const upload of activeUploads) {
+      if (!upload.providerUploadId) continue;
+      await this.storage
+        .abortMultipartUpload({
+          key: upload.storageKey,
+          providerUploadId: upload.providerUploadId,
+        })
+        .catch(() => undefined);
     }
   }
 

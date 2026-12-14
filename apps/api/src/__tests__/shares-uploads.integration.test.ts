@@ -1084,4 +1084,110 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
     expect([stat1 !== null, stat2 !== null].filter(Boolean)).toHaveLength(1);
     expect((await db.repos.users.findById(bob.id))?.storageUsed).toBe(700);
   });
+
+  it("accounts for pending active upload bytes in quota, isolates guest session cap from owner, and aborts share uploads on revoke (Plan 012)", async () => {
+    await db.repos.settings.set("default_quota_bytes", 1000);
+    const { aliceCookie, bobCookie } = await seedAliceAndBob();
+
+    // 1. Quota-capped user (1000 B): init 700 B -> second 500 B while first is ACTIVE rejected with 413
+    const firstInit = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: bobCookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        parentId: null,
+        fileName: "pending-1.bin",
+        mimeType: "application/octet-stream",
+        totalSize: 700,
+      }),
+    });
+    expect(firstInit.status).toBe(201);
+
+    const secondInit = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: bobCookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        parentId: null,
+        fileName: "pending-2.bin",
+        mimeType: "application/octet-stream",
+        totalSize: 500,
+      }),
+    });
+    expect(secondInit.status).toBe(413);
+    expect(ErrorEnvelopeSchema.parse(await secondInit.json()).error.code).toBe("QUOTA_EXCEEDED");
+
+    // 2. Guest EDITOR opens 8 active sessions -> 9th guest session gets 429, but owner's private upload still succeeds (201)
+    const sharedFolder = await createFolder(aliceCookie, "GuestDrop");
+    const editorShare = ShareEnvelopeSchema.parse(
+      await (
+        await app.request(`${APP_ORIGIN}/api/shares`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Cookie: aliceCookie, Origin: APP_ORIGIN },
+          body: JSON.stringify({
+            nodeId: sharedFolder.id,
+            permission: "EDITOR",
+          }),
+        })
+      ).json(),
+    ).share;
+
+    const guestUploadIds: string[] = [];
+    for (let i = 0; i < 8; i += 1) {
+      const res = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          parentId: null,
+          fileName: `guest-${i}.bin`,
+          mimeType: "application/octet-stream",
+          totalSize: 64,
+          shareToken: editorShare.token,
+        }),
+      });
+      expect(res.status).toBe(201);
+      guestUploadIds.push(UploadSessionDtoSchema.parse(await res.json()).uploadId);
+    }
+
+    const ninthGuest = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        parentId: null,
+        fileName: "guest-overflow.bin",
+        mimeType: "application/octet-stream",
+        totalSize: 64,
+        shareToken: editorShare.token,
+      }),
+    });
+    expect(ninthGuest.status).toBe(429);
+
+    // Owner's own private upload MUST remain unaffected by guest saturation
+    const ownerPrivate = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: aliceCookie, Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        parentId: null,
+        fileName: "owner-private.bin",
+        mimeType: "application/octet-stream",
+        totalSize: 64,
+      }),
+    });
+    expect(ownerPrivate.status).toBe(201);
+
+    // 3. Revoking the share aborts & removes local tmp/uploads/<providerUploadId> dirs for its active guest uploads
+    const firstGuestId = guestUploadIds[0];
+    if (!firstGuestId) throw new Error("Expected guest upload ID");
+    const guestRow = await db.repos.uploadSessions.findActive(firstGuestId);
+    expect(guestRow?.providerUploadId).toBeTruthy();
+
+    const { existsSync } = await import("node:fs");
+    const uploadTempDir = join(tempDir, "tmp", "uploads", guestRow?.providerUploadId ?? "");
+    expect(existsSync(uploadTempDir)).toBe(true);
+
+    const revokeRes = await app.request(`${APP_ORIGIN}/api/shares/${editorShare.id}`, {
+      method: "DELETE",
+      headers: { Cookie: aliceCookie, Origin: APP_ORIGIN },
+    });
+    expect(revokeRes.status).toBe(200);
+    expect(existsSync(uploadTempDir)).toBe(false);
+  });
 });
