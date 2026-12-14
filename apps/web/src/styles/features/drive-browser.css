@@ -300,10 +300,11 @@
 
 [data-vexel-drive-table][data-has-selection="false"] thead th:first-child,
 [data-vexel-drive-table][data-has-selection="false"] tbody td:first-child {
-  width: var(--spacing-9);
-  min-width: var(--spacing-9);
-  max-width: var(--spacing-9);
-  padding-inline: var(--spacing-1);
+  width: calc(var(--spacing-9) + var(--spacing-3));
+  min-width: calc(var(--spacing-9) + var(--spacing-3));
+  max-width: calc(var(--spacing-9) + var(--spacing-3));
+  padding-inline-start: var(--spacing-4);
+  padding-inline-end: var(--spacing-1);
   text-align: center;
 }
 

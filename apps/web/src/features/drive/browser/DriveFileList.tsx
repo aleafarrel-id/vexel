@@ -290,6 +290,7 @@ export const DriveFileList = memo(function DriveFileList({
     isDndEnabled,
     isPhoneViewport,
     isSearchActive,
+    isSelectionEnabled,
     isSharingColumnVisible,
     isTrashView,
     onOpenFile,

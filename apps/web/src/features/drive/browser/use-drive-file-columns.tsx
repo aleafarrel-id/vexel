@@ -48,6 +48,7 @@ export interface UseDriveFileColumnsOptions {
   readonly isDndEnabled: boolean;
   readonly isPhoneViewport: boolean;
   readonly isSearchActive: boolean;
+  readonly isSelectionEnabled: boolean;
   readonly isSharingColumnVisible: boolean;
   readonly isTrashView: boolean;
   readonly onOpenFile: (file: NodeDto) => void;
@@ -65,6 +66,7 @@ export function useDriveFileColumns({
   isDndEnabled,
   isPhoneViewport,
   isSearchActive,
+  isSelectionEnabled,
   isSharingColumnVisible,
   isTrashView,
   onOpenFile,
@@ -77,7 +79,7 @@ export function useDriveFileColumns({
       {
         key: "type",
         header: <Icon icon={FileIcon} color="secondary" size="md" label="File type" />,
-        width: pixel(28),
+        width: pixel(isSelectionEnabled ? 28 : 48),
         align: "center",
         sortable: false,
         renderCell: (node) =>
@@ -224,6 +226,7 @@ export function useDriveFileColumns({
       isDndEnabled,
       isPhoneViewport,
       isSearchActive,
+      isSelectionEnabled,
       isSharingColumnVisible,
       isTrashView,
       onOpenFile,
