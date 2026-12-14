@@ -67,12 +67,32 @@ function decodeDosDateTime(dosTime: number, dosDate: number): string | null {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+// PKWARE APPNOTE.TXT Appendix D: IBM Code Page 437 upper-half mapping (0x80..0xFF)
+const CP437_HIGH_TABLE =
+  "ÇüéâäàåçêëèïîìÄÅ" +
+  "ÉæÆôöòûùÿÖÜ¢£¥₧ƒ" +
+  "áíóúñÑªº¿⌐¬½¼¡«»" +
+  "░▒▓│┤╡╢╖╕╣║╗╝╜╛┐" +
+  "└┴┬├─┼╞╟╚╔╩╦╠═╬╧" +
+  "╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +
+  "αßΓπΣσµτΦΘΩδ∞φε∩" +
+  "≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00A0";
+
+function decodeCp437(bytes: Uint8Array): string {
+  let out = "";
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    const byte = bytes[i] ?? 0;
+    out += byte < 0x80 ? String.fromCharCode(byte) : (CP437_HIGH_TABLE[byte - 0x80] ?? "?");
+  }
+  return out;
+}
+
 function decodeEntryName(bytes: Uint8Array, isUtf8: boolean): string {
   if (isUtf8) {
     return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
   }
-  // Safe single-byte fallback for legacy non-UTF-8 archives
-  return new TextDecoder("windows-1252", { fatal: false }).decode(bytes);
+  // Per PKWARE ZIP spec, entries without General Purpose Bit 11 use IBM CP437
+  return decodeCp437(bytes);
 }
 
 interface ExtraFieldOverrides {

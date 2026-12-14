@@ -20,6 +20,9 @@ const APP_ORIGIN = "http://localhost:8080";
 
 interface CustomZipEntry {
   readonly name: string;
+  readonly rawNameBytes?: Uint8Array;
+  readonly omitUtf8Flag?: boolean;
+  readonly useDataDescriptor?: boolean;
   readonly data: Uint8Array;
   readonly method?: 0 | 8;
   readonly generalPurposeBits?: number;
@@ -39,9 +42,11 @@ function buildCustomZip(entries: readonly CustomZipEntry[]): Uint8Array {
   let offset = 0;
 
   for (const entry of entries) {
-    const nameBytes = new TextEncoder().encode(entry.name);
+    const nameBytes = entry.rawNameBytes ?? new TextEncoder().encode(entry.name);
     const method = entry.method ?? 8;
-    const flags = (entry.generalPurposeBits ?? 0) | 0x0800; // UTF-8 flag
+    const utf8Bit = entry.omitUtf8Flag ? 0 : 0x0800;
+    const dataDescriptorBit = entry.useDataDescriptor ? 0x0008 : 0;
+    const flags = (entry.generalPurposeBits ?? 0) | utf8Bit | dataDescriptorBit;
     const compressed = method === 8 ? new Uint8Array(deflateRawSync(entry.data)) : entry.data;
     const declaredCompressedSize = entry.spoofedCompressedSize ?? compressed.byteLength;
     const declaredUncompressedSize = entry.spoofedUncompressedSize ?? entry.data.byteLength;
@@ -57,11 +62,22 @@ function buildCustomZip(entries: readonly CustomZipEntry[]): Uint8Array {
     lv.setUint16(10, 0, true);
     lv.setUint16(12, 0x5421, true); // 2022-01-01
     lv.setUint32(14, 0, true); // CRC32 omitted for test simplicity
-    lv.setUint32(18, declaredCompressedSize, true);
-    lv.setUint32(22, declaredUncompressedSize, true);
+    // Bit 3 (Data Descriptor): local header stores 0 for sizes; real sizes live in Central Directory + trailing descriptor
+    lv.setUint32(18, entry.useDataDescriptor ? 0 : declaredCompressedSize, true);
+    lv.setUint32(22, entry.useDataDescriptor ? 0 : declaredUncompressedSize, true);
     lv.setUint16(26, nameBytes.byteLength, true);
     lv.setUint16(28, 0, true);
     lfh.set(nameBytes, 30);
+
+    let dataDescriptor: Uint8Array | null = null;
+    if (entry.useDataDescriptor) {
+      dataDescriptor = new Uint8Array(16);
+      const dv = new DataView(dataDescriptor.buffer);
+      dv.setUint32(0, 0x08074b50, true); // Optional Data Descriptor signature
+      dv.setUint32(4, 0, true); // CRC32
+      dv.setUint32(8, declaredCompressedSize, true);
+      dv.setUint32(12, declaredUncompressedSize, true);
+    }
 
     // Central Directory File Header (46 bytes + name)
     const cdfh = new Uint8Array(46 + nameBytes.byteLength);
@@ -86,8 +102,11 @@ function buildCustomZip(entries: readonly CustomZipEntry[]): Uint8Array {
     cdfh.set(nameBytes, 46);
 
     localParts.push(lfh, compressed);
+    if (dataDescriptor) {
+      localParts.push(dataDescriptor);
+    }
     centralParts.push(cdfh);
-    offset += lfh.byteLength + compressed.byteLength;
+    offset += lfh.byteLength + compressed.byteLength + (dataDescriptor?.byteLength ?? 0);
   }
 
   const centralDirOffset = offset;
@@ -1124,5 +1143,109 @@ describe("Archive Preview & Single-File Streaming (360-degree Security, Durabili
     releaseC();
     const previewC = await waiter2;
     expect(previewC.entries.map((e) => e.path)).toEqual(["c.txt"]);
+  });
+
+  it("handles real-world ZIP edge cases: Data Descriptor (bit 3), legacy CP437 filenames, and macOS Unicode NFD", async () => {
+    // CP437 byte 0x82 = 'é' (distinct from Windows-1252 0x82 = '‚')
+    const cp437NameBytes = new Uint8Array([
+      ..."docs/caf".split("").map((c) => c.charCodeAt(0)),
+      0x82,
+      ...".txt".split("").map((c) => c.charCodeAt(0)),
+    ]);
+    const nfdName = "docs/cafe\u0301-nfd.txt"; // macOS NFD decomposed 'é'
+    const nfcName = "docs/caf\u00e9-nfd.txt"; // NFC composed 'é'
+
+    const edgeZip = buildCustomZip([
+      {
+        name: "streamed/report.txt",
+        data: new TextEncoder().encode("streamed-with-data-descriptor-deflate"),
+        method: 8,
+        useDataDescriptor: true,
+      },
+      {
+        name: "streamed/raw.txt",
+        data: new TextEncoder().encode("streamed-with-data-descriptor-store"),
+        method: 0,
+        useDataDescriptor: true,
+      },
+      {
+        name: "docs/cp437-placeholder.txt",
+        rawNameBytes: cp437NameBytes,
+        omitUtf8Flag: true,
+        data: new TextEncoder().encode("legacy-dos-cp437-payload"),
+        method: 8,
+      },
+      {
+        name: nfdName,
+        data: new TextEncoder().encode("macos-nfd-payload"),
+        method: 8,
+      },
+    ]);
+
+    await storage.putStream({
+      key: "blobs/edge-cases.zip",
+      contentLength: edgeZip.byteLength,
+      stream: new ReadableStream({
+        start(c) {
+          c.enqueue(edgeZip);
+          c.close();
+        },
+      }),
+    });
+    const inspector = new ArchiveInspectorService(storage);
+
+    const preview = await inspector.inspectArchive({
+      nodeId: "node-edge",
+      fileName: "edge-cases.zip",
+      storageKey: "blobs/edge-cases.zip",
+      fileSize: edgeZip.byteLength,
+    });
+
+    expect(preview.entries.map((e) => e.path)).toEqual([
+      "streamed/report.txt",
+      "streamed/raw.txt",
+      "docs/café.txt",
+      nfcName,
+    ]);
+
+    // Extract Data Descriptor (bit 3) DEFLATE & STORE entries
+    const ddDeflate = await inspector.extractArchiveEntry({
+      storageKey: "blobs/edge-cases.zip",
+      fileSize: edgeZip.byteLength,
+      entryPath: "streamed/report.txt",
+    });
+    expect(await new Response(ddDeflate.stream).text()).toBe(
+      "streamed-with-data-descriptor-deflate",
+    );
+
+    const ddStore = await inspector.extractArchiveEntry({
+      storageKey: "blobs/edge-cases.zip",
+      fileSize: edgeZip.byteLength,
+      entryPath: "streamed/raw.txt",
+    });
+    expect(await new Response(ddStore.stream).text()).toBe("streamed-with-data-descriptor-store");
+
+    // Extract CP437 entry by decoded Unicode path
+    const cp437Extracted = await inspector.extractArchiveEntry({
+      storageKey: "blobs/edge-cases.zip",
+      fileSize: edgeZip.byteLength,
+      entryPath: "docs/café.txt",
+    });
+    expect(await new Response(cp437Extracted.stream).text()).toBe("legacy-dos-cp437-payload");
+
+    // Extract macOS NFD entry using both NFC and NFD query forms
+    const nfcExtracted = await inspector.extractArchiveEntry({
+      storageKey: "blobs/edge-cases.zip",
+      fileSize: edgeZip.byteLength,
+      entryPath: nfcName,
+    });
+    expect(await new Response(nfcExtracted.stream).text()).toBe("macos-nfd-payload");
+
+    const nfdExtracted = await inspector.extractArchiveEntry({
+      storageKey: "blobs/edge-cases.zip",
+      fileSize: edgeZip.byteLength,
+      entryPath: nfdName,
+    });
+    expect(await new Response(nfdExtracted.stream).text()).toBe("macos-nfd-payload");
   });
 });

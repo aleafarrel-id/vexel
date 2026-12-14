@@ -68,4 +68,20 @@ describe("archive-tree virtual folder index", () => {
     const matches = filterArchiveFiles(index.allFiles, "guide");
     expect(matches.map((m) => m.entry.path)).toEqual(["docs/Guide.md"]);
   });
+
+  it("hides macOS __MACOSX resource fork metadata from the virtual folder tree", () => {
+    const index = buildArchiveFolderIndex([
+      makeEntry({ path: "__MACOSX", isDirectory: true }),
+      makeEntry({ path: "__MACOSX/._README.md", size: 212 }),
+      makeEntry({ path: "__MACOSX/docs/._Guide.md", size: 212 }),
+      makeEntry({ path: "README.md", size: 50 }),
+      makeEntry({ path: "docs/Guide.md", size: 100 }),
+    ]);
+
+    const rootRows = index.childrenByFolder.get("") ?? [];
+    expect(
+      rootRows.map((r) => (r.kind === "folder" ? `dir:${r.path}` : `file:${r.entry.path}`)),
+    ).toEqual(["dir:docs", "file:README.md"]);
+    expect(index.allFiles.map((f) => f.path)).toEqual(["docs/Guide.md", "README.md"]);
+  });
 });

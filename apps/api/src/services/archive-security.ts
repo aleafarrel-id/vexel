@@ -50,7 +50,7 @@ export function normalizeArchiveEntryPath(
     return null;
   }
 
-  let normalized = rawPath.replace(/\\/g, "/");
+  let normalized = rawPath.normalize("NFC").replace(/\\/g, "/");
   if (normalized.startsWith("/") || WINDOWS_DRIVE_PREFIX_REGEX.test(normalized)) {
     return null;
   }

@@ -70,6 +70,10 @@ export function buildArchiveFolderIndex(entries: readonly ArchiveEntryDto[]): Ar
   };
 
   for (const entry of entries) {
+    // Hide macOS Finder AppleDouble resource fork noise from the consumer file tree
+    if (entry.path === "__MACOSX" || entry.path.startsWith("__MACOSX/")) {
+      continue;
+    }
     if (entry.isDirectory) {
       ensureFolderChain(entry.path);
       continue;
