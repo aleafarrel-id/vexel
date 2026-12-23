@@ -30,6 +30,7 @@ import {
   createPgNodeRepository,
   createSqliteNodeRepository,
 } from "./repositories/node.repo";
+import { computeNaturalSortKey } from "./repositories/node.repo.types";
 import {
   type SessionRepository,
   createPgSessionRepository,
@@ -203,6 +204,9 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
     if (env.SQLITE_PATH !== ":memory:") {
       sqliteClient.exec("PRAGMA mmap_size = 67108864;");
     }
+    sqliteClient.function("natural_sort_key", (value: unknown) =>
+      computeNaturalSortKey(String(value ?? "")),
+    );
 
     const db = drizzleSqlite(sqliteClient);
     migrateSqlite(db, { migrationsFolder: SQLITE_MIGRATIONS_FOLDER });

@@ -178,6 +178,11 @@ export function getShareStateLabel(
   return { label: "Active", tone: "active" };
 }
 
+const shareNameCollator = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
 export function sortOwnerShares(
   shares: readonly ShareDto[],
   sortBy: ShareSortField,
@@ -189,7 +194,7 @@ export function sortOwnerShares(
     if (sortBy === "name") {
       const nameA = a.node?.name ?? "";
       const nameB = b.node?.name ?? "";
-      cmp = nameA.localeCompare(nameB, undefined, { sensitivity: "base" });
+      cmp = shareNameCollator.compare(nameA, nameB);
     } else if (sortBy === "downloads") {
       cmp = a.downloadCount - b.downloadCount;
     } else if (sortBy === "expiresAt") {

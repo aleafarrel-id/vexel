@@ -1,5 +1,19 @@
 import { type BreadcrumbItem, MAX_FOLDER_DEPTH, getPathDepth } from "@vexel/shared";
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import {
+  type SQL,
+  and,
+  asc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { nodesPg, usersPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
 import type { NodeRow } from "../schema/types";
@@ -17,6 +31,12 @@ import {
   summarizePermanentDeletion,
 } from "./node.repo.types";
 import { mapPgNodeRow, toPgDate } from "./pg-mappers";
+
+function pgNaturalSortSql(expr: SQL | typeof nodesPg.name): SQL<string> {
+  return sql<string>`COALESCE((SELECT string_agg(CASE WHEN m.match[1] ~ '^[0-9]+$' THEN CASE WHEN length(m.match[1]) < 20 THEN lpad(m.match[1], 20, '0') ELSE m.match[1] END ELSE LOWER(m.match[1]) END, '' ORDER BY m.ord) FROM regexp_matches(${expr}, '([0-9]+|[^0-9]+)', 'g') WITH ORDINALITY AS m(match, ord)), '')`;
+}
+
+const pgNaturalSortExpr = pgNaturalSortSql(nodesPg.name);
 
 export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
   return {
@@ -46,7 +66,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
             isNull(nodesPg.deletedAt),
           ),
         )
-        .orderBy(sql`${typeRankExpr} ASC`, sql`LOWER(${nodesPg.name}) ASC`, asc(nodesPg.id));
+        .orderBy(sql`${typeRankExpr} ASC`, sql`${pgNaturalSortExpr} ASC`, asc(nodesPg.id));
       return rows.map(mapPgNodeRow);
     },
 
@@ -93,7 +113,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
       const typeRankExpr = sql<number>`CASE WHEN ${nodesPg.type} = 'FOLDER' THEN 0 ELSE 1 END`;
       const sortExpr =
         params.sortBy === "name"
-          ? sql`LOWER(${nodesPg.name})`
+          ? pgNaturalSortExpr
           : params.sortBy === "size"
             ? sql`${nodesPg.size}`
             : sql`${nodesPg.updatedAt}`;
@@ -105,7 +125,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         const safeEpochMs = Number.isFinite(numericVal) ? numericVal : 0;
         const cursorValSql =
           params.sortBy === "name"
-            ? sql`LOWER(CAST(${String(cursor.v)} AS TEXT))`
+            ? pgNaturalSortSql(sql`CAST(${String(cursor.v)} AS TEXT)`)
             : params.sortBy === "size"
               ? sql`CAST(${safeEpochMs} AS BIGINT)`
               : sql`CAST(${new Date(safeEpochMs).toISOString()} AS TIMESTAMPTZ)`;
@@ -152,7 +172,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         .select()
         .from(nodesPg)
         .where(and(...conditions))
-        .orderBy(sql`${typeRankExpr} ASC`, sql`LOWER(${nodesPg.name}) ASC`, asc(nodesPg.id))
+        .orderBy(sql`${typeRankExpr} ASC`, sql`${pgNaturalSortExpr} ASC`, asc(nodesPg.id))
         .limit(params.limit);
       return rows.map(mapPgNodeRow);
     },

@@ -815,6 +815,87 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
         "READY",
       );
     });
+
+    it("sorts folder and file names naturally (Tugas 2 before Tugas 10) across cursor pagination, search, and shares", async () => {
+      const setup = await db.repos.users.createFirstAdminWithSession({
+        user: {
+          email: "natsort@vexel.local",
+          name: "Natural Sort Admin",
+          passwordHash: "hash",
+          role: "ADMIN",
+          storageQuota: -1,
+        },
+        session: { tokenHash: "s-natsort", expiresAt: Date.now() + 60_000 },
+      });
+      if (!setup.ok) throw new Error("setup failed");
+      const ownerId = setup.user.id;
+
+      const parentId = Bun.randomUUIDv7();
+      await db.repos.nodes.createFolderNode({
+        id: parentId,
+        ownerId,
+        parentId: null,
+        type: "FOLDER",
+        name: "Kuliah",
+        path: `/${parentId}/`,
+      });
+
+      const folderNames = ["Tugas 10", "Tugas 2", "Tugas 1", "UTS", "Tugas 9", "Tugas 11"];
+      for (const name of folderNames) {
+        const id = Bun.randomUUIDv7();
+        await db.repos.nodes.createFolderNode({
+          id,
+          ownerId,
+          parentId,
+          type: "FOLDER",
+          name,
+          path: `/${parentId}/${id}/`,
+        });
+      }
+
+      const expectedAsc = ["Tugas 1", "Tugas 2", "Tugas 9", "Tugas 10", "Tugas 11", "UTS"];
+      const paginatedAsc: string[] = [];
+      let cursor: string | undefined;
+      for (let guard = 0; guard < 10; guard += 1) {
+        const page = await db.repos.nodes.listNodes({
+          ownerId,
+          parentId,
+          sortBy: "name",
+          sortDir: "asc",
+          cursor,
+          limit: 2,
+        });
+        paginatedAsc.push(...page.items.map((n) => n.name));
+        if (!page.nextCursor) break;
+        cursor = page.nextCursor;
+      }
+      expect(paginatedAsc).toEqual(expectedAsc);
+
+      const descPage = await db.repos.nodes.listNodes({
+        ownerId,
+        parentId,
+        sortBy: "name",
+        sortDir: "desc",
+        limit: 10,
+      });
+      expect(descPage.items.map((n) => n.name)).toEqual([...expectedAsc].reverse());
+
+      const shareChildren = await db.repos.nodes.listChildrenForShare(ownerId, parentId);
+      expect(shareChildren.map((n) => n.name)).toEqual(expectedAsc);
+
+      const searched = await db.repos.nodes.searchActive({
+        ownerId,
+        query: "Tugas",
+        limit: 10,
+      });
+      expect(searched.map((n) => n.name)).toEqual([
+        "Tugas 1",
+        "Tugas 2",
+        "Tugas 9",
+        "Tugas 10",
+        "Tugas 11",
+      ]);
+    });
   },
 );
 

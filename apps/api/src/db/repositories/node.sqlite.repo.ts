@@ -10,6 +10,7 @@ import {
   type PermanentDeleteOutcome,
   TRASH_ROOT_ONLY_SQL,
   buildNextCursor,
+  computeNaturalSortKey,
   decodeCursor,
   deduplicateRootPaths,
   escapeLikePattern,
@@ -53,7 +54,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
         )
         .orderBy(
           sql`${typeRankExpr} ASC`,
-          sql`LOWER(${nodesSqlite.name}) ASC`,
+          sql`natural_sort_key(${nodesSqlite.name}) ASC`,
           asc(nodesSqlite.id),
         );
     },
@@ -100,7 +101,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
       const typeRankExpr = sql<number>`CASE WHEN ${nodesSqlite.type} = 'FOLDER' THEN 0 ELSE 1 END`;
       const sortExpr =
         params.sortBy === "name"
-          ? sql`LOWER(${nodesSqlite.name})`
+          ? sql`natural_sort_key(${nodesSqlite.name})`
           : params.sortBy === "size"
             ? sql`${nodesSqlite.size}`
             : sql`${nodesSqlite.updatedAt}`;
@@ -109,7 +110,9 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
       if (cursor) {
         const cmpOp = params.sortDir === "asc" ? sql`>` : sql`<`;
         const cursorValSql =
-          params.sortBy === "name" ? sql`LOWER(${String(cursor.v)})` : sql`${cursor.v}`;
+          params.sortBy === "name"
+            ? sql`${computeNaturalSortKey(String(cursor.v))}`
+            : sql`${cursor.v}`;
         conditions.push(
           sql`(
             (${typeRankExpr} > ${cursor.r})
@@ -152,7 +155,11 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
         .select()
         .from(nodesSqlite)
         .where(and(...conditions))
-        .orderBy(sql`${typeRankExpr} ASC`, sql`LOWER(${nodesSqlite.name}) ASC`, asc(nodesSqlite.id))
+        .orderBy(
+          sql`${typeRankExpr} ASC`,
+          sql`natural_sort_key(${nodesSqlite.name}) ASC`,
+          asc(nodesSqlite.id),
+        )
         .limit(params.limit);
     },
 

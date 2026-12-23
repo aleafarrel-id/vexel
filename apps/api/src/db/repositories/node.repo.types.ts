@@ -80,6 +80,29 @@ export function decodeCursor(raw: string | undefined, sortBy: NodeSortField): Cu
   }
 }
 
+const NATURAL_TOKEN_REGEX = /[0-9]+|[^0-9]+/g;
+const NATURAL_PAD_WIDTH = 20;
+
+/**
+ * Produces a deterministic case-insensitive natural sort key by zero-padding
+ * numeric runs to 20 digits so `Tugas 2` precedes `Tugas 10` in both SQL and cursors.
+ */
+export function computeNaturalSortKey(name: string): string {
+  const lower = name.toLowerCase();
+  const tokens = lower.match(NATURAL_TOKEN_REGEX);
+  if (!tokens) return "";
+  let result = "";
+  for (const token of tokens) {
+    const first = token.charCodeAt(0);
+    if (first >= 48 && first <= 57) {
+      result += token.length < NATURAL_PAD_WIDTH ? token.padStart(NATURAL_PAD_WIDTH, "0") : token;
+    } else {
+      result += token;
+    }
+  }
+  return result;
+}
+
 export function escapeLikePattern(input: string): string {
   return input.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }

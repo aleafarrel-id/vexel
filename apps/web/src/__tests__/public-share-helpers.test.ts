@@ -81,4 +81,29 @@ describe("public-share helpers", () => {
       "alpha.txt",
     ]);
   });
+
+  test("sortGuestNodes sorts numbered folders and files in natural order (1, 2, ..., 10)", () => {
+    const items: NodeDto[] = [
+      makeNode({ id: "1", name: "Tugas 10", type: "FOLDER" }),
+      makeNode({ id: "2", name: "Tugas 2", type: "FOLDER" }),
+      makeNode({ id: "3", name: "Tugas 1", type: "FOLDER" }),
+      makeNode({ id: "4", name: "UTS", type: "FOLDER" }),
+      makeNode({ id: "5", name: "Tugas 9", type: "FOLDER" }),
+    ];
+
+    expect(sortGuestNodes(items, "name", "asc").map((n) => n.name)).toEqual([
+      "Tugas 1",
+      "Tugas 2",
+      "Tugas 9",
+      "Tugas 10",
+      "UTS",
+    ]);
+    expect(sortGuestNodes(items, "name", "desc").map((n) => n.name)).toEqual([
+      "UTS",
+      "Tugas 10",
+      "Tugas 9",
+      "Tugas 2",
+      "Tugas 1",
+    ]);
+  });
 });

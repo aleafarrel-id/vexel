@@ -61,6 +61,11 @@ export function classifyPublicShareError(error: unknown): PublicShareErrorPresen
   };
 }
 
+const naturalNameCollator = new Intl.Collator(undefined, {
+  numeric: true,
+  sensitivity: "base",
+});
+
 /**
  * Sorts shared folder children cleanly with folders always grouped before files.
  */
@@ -77,7 +82,7 @@ export function sortGuestNodes(
 
     let cmp = 0;
     if (sortBy === "name") {
-      cmp = a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+      cmp = naturalNameCollator.compare(a.name, b.name);
     } else if (sortBy === "size") {
       cmp = a.size - b.size;
     } else {
