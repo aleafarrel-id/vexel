@@ -21,7 +21,7 @@
     "verify": "bun run lint && bun run typecheck && bun test && bun run build && bunx --cwd apps/web astryx doctor --built ."
   },
   "devDependencies": {
-    "@biomejs/biome": "1.9.4",
+    "@biomejs/biome": "2.6.11",
     "@types/bun": "^1.2.4",
     "typescript": "^5.8.2"
   },
