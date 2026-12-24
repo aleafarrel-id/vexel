@@ -1,12 +1,15 @@
 import { describe, expect, it } from "bun:test";
 import {
+  SearchNodesQuerySchema,
   StorageKeySchema,
+  hasUnpairedSurrogate,
   isClientThumbnailable,
   isWithinMaterializedPath,
   preserveFileExtension,
   resolveContentDisposition,
   resolveDocumentThumbnailKind,
   sanitizeNodeName,
+  sliceUtf16Safe,
   splitFileNameExtension,
 } from "../index";
 
@@ -89,7 +92,9 @@ describe("@vexel/shared security & domain helpers", () => {
     expect(preserveFileExtension("report.pdf", "quarterly.PDF")).toBe("quarterly.pdf");
     expect(preserveFileExtension("report.pdf", "quarterly.exe")).toBe("quarterly.exe.pdf");
     expect(preserveFileExtension("report.pdf", "quarterly...")).toBe("quarterly.pdf");
-    expect(preserveFileExtension("report.pdf", "...")).toBe("....pdf");
+    // Dots-only stem returns raw dots so sanitizeNodeName rejects trailing dots
+    expect(preserveFileExtension("report.pdf", "...")).toBe("...");
+    expect(sanitizeNodeName(preserveFileExtension("report.pdf", "...")).ok).toBe(false);
     expect(preserveFileExtension("README", "CHANGELOG")).toBe("CHANGELOG");
 
     // ReDoS regression: 50k dots followed by non-dot must resolve in linear time (no regex backtracking)
@@ -153,5 +158,46 @@ describe("@vexel/shared security & domain helpers", () => {
     expect(isClientThumbnailable("Letter.docx", null)).toBe(true);
     expect(isClientThumbnailable("notes.txt", "text/plain")).toBe(false);
     expect(isClientThumbnailable("song.mp3", "audio/mpeg")).toBe(false);
+  });
+
+  it("blocks BiDi RTLO spoofing, lone UTF-16 surrogates, C1 controls, trailing dots, and Windows-illegal names (Plan 019)", () => {
+    // Reject dangerous names
+    expect(sanitizeNodeName("invoice_\u202Efdp.exe").ok).toBe(false);
+    expect(sanitizeNodeName("doc\u2066hidden\u2069.pdf").ok).toBe(false);
+    expect(sanitizeNodeName("c1\u0085ctrl.txt").ok).toBe(false);
+    expect(sanitizeNodeName("lone\uD83Dsurrogate.txt").ok).toBe(false);
+    expect(sanitizeNodeName("CON").ok).toBe(false);
+    expect(sanitizeNodeName("nul.txt").ok).toBe(false);
+    expect(sanitizeNodeName("COM1.log").ok).toBe(false);
+    expect(sanitizeNodeName("LPT9").ok).toBe(false);
+    expect(sanitizeNodeName("folder.").ok).toBe(false);
+    expect(sanitizeNodeName("...").ok).toBe(false);
+    expect(sanitizeNodeName("C:evil.txt").ok).toBe(false);
+    expect(sanitizeNodeName("wild*card?.txt").ok).toBe(false);
+    expect(sanitizeNodeName('quote"name<>.txt').ok).toBe(false);
+
+    // Legitimate dotfiles, international names, and emoji remain accepted
+    expect(sanitizeNodeName(".env")).toEqual({ ok: true, name: ".env" });
+    expect(sanitizeNodeName(".gitignore")).toEqual({ ok: true, name: ".gitignore" });
+    expect(sanitizeNodeName("Laporan Keuangan (2026) — 日本語 🚀.pdf").ok).toBe(true);
+    expect(sanitizeNodeName("console.log").ok).toBe(true);
+
+    // Surrogate-safe slicing never splits emoji pairs
+    const emojiStem = `${"a".repeat(243)}😀`; // length 245 (243 + 2 UTF-16 code units)
+    const sliced = sliceUtf16Safe(emojiStem, 244);
+    expect(sliced).toBe("a".repeat(243));
+    expect(hasUnpairedSurrogate(sliced)).toBe(false);
+
+    // resolveContentDisposition survives legacy lone surrogates & BiDi without throwing URIError
+    const legacy = resolveContentDisposition({
+      mimeType: "text/plain",
+      fileName: "broken\uD83D_\u202Efdp.txt",
+    });
+    expect(legacy.contentDispositionHeader).toContain("filename*=");
+    expect(legacy.contentDispositionHeader).not.toContain("\u202E");
+
+    // SearchNodesQuerySchema normalizes macOS NFD to NFC
+    const parsedSearch = SearchNodesQuerySchema.parse({ q: "  Cafe\u0301  " });
+    expect(parsedSearch.q).toBe("Café");
   });
 });

@@ -1,3 +1,9 @@
+import { toWellFormedUtf16 } from "./sanitize";
+
+const HEADER_UNSAFE_UNICODE_REGEX =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional defensive stripping of control/BiDi chars in headers
+  /[\x00-\x1F\x7F\u0080-\u009F\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
 /**
  * Strict RFC 6838 MIME type token syntax (`type/subtype` without parameters or control chars).
  */
@@ -242,8 +248,9 @@ export function resolveContentDisposition(params: {
   const canServeInline = !params.forceDownload && SAFE_INLINE_MIME_TYPES.has(effectiveMime);
   const dispositionType = canServeInline ? "inline" : "attachment";
 
-  const asciiFallback = params.fileName.replace(/[^\x20-\x7E]|["\\]/g, "_");
-  const encodedUtf8 = encodeURIComponent(params.fileName);
+  const safeFileName = toWellFormedUtf16(params.fileName).replace(HEADER_UNSAFE_UNICODE_REGEX, "_");
+  const asciiFallback = safeFileName.replace(/[^\x20-\x7E]|["\\]/g, "_");
+  const encodedUtf8 = encodeURIComponent(safeFileName);
   const contentDispositionHeader = `${dispositionType}; filename="${asciiFallback}"; filename*=UTF-8''${encodedUtf8}`;
 
   // Allowlist normalization: all non-inline attachments are served as `application/octet-stream`

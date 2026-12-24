@@ -32,7 +32,11 @@ export const ListNodesQuerySchema = z.object({
 export type ListNodesQuery = z.infer<typeof ListNodesQuerySchema>;
 
 export const SearchNodesQuerySchema = z.object({
-  q: z.string().trim().min(1, "Search query is required.").max(255),
+  q: z
+    .string()
+    .trim()
+    .transform((v) => v.normalize("NFC"))
+    .pipe(z.string().min(1, "Search query is required.").max(255)),
   type: z.enum(NODE_TYPES).optional(),
   limit: z.coerce.number().int().min(1).max(100).default(50),
 });
