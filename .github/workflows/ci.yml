@@ -47,3 +47,55 @@ jobs:
 
       - name: Astryx design system doctor
         run: bunx --cwd apps/web astryx doctor --built .
+
+  real-infra-integration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17.4-alpine
+        env:
+          POSTGRES_USER: vexel
+          POSTGRES_PASSWORD: vexel_dev_password
+          POSTGRES_DB: vexel
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U vexel -d vexel"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      rustfs:
+        image: rustfs/rustfs:1.0.7
+        env:
+          RUSTFS_ADDRESS: ":9000"
+          RUSTFS_ACCESS_KEY: vexel_dev_s3_admin
+          RUSTFS_SECRET_KEY: vexel_dev_s3_secret_123
+        ports:
+          - 9000:9000
+        options: >-
+          --health-cmd="curl -sf http://127.0.0.1:9000/health || exit 1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: "1.4.5"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Run real PostgreSQL + S3 integration suite
+        env:
+          REAL_INFRA_TEST: "1"
+          REAL_DATABASE_URL: postgresql://vexel:vexel_dev_password@127.0.0.1:5432/vexel
+          REAL_S3_ENDPOINT: http://127.0.0.1:9000
+          REAL_S3_BUCKET: vexel-ci-test
+          REAL_S3_REGION: us-east-1
+          REAL_S3_ACCESS_KEY_ID: vexel_dev_s3_admin
+          REAL_S3_SECRET_ACCESS_KEY: vexel_dev_s3_secret_123
+        run: bun test apps/api/src/__tests__/real-infra.integration.test.ts
