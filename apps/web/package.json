@@ -21,7 +21,7 @@
     "@tanstack/react-virtual": "^3.13.0",
     "@vexel/shared": "workspace:*",
     "hono": "^4.7.4",
-    "mermaid": "^12.4.1",
+    "mermaid": "^13.0.0",
     "music-metadata": "^13.0.4",
     "pdfjs-dist": "^6.5.438",
     "prismjs": "^1.30.0",
