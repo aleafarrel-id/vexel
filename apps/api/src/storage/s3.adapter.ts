@@ -598,17 +598,38 @@ export class S3CompatibleAdapter implements StorageAdapter {
       throw new AppError("VALIDATION_ERROR", 400, "Invalid upload part number.");
     }
 
-    const res = await this.client.send(
-      new UploadPartCommand({
-        Bucket: this.bucket,
-        Key: objectKey,
-        UploadId: params.providerUploadId,
-        PartNumber: params.partNumber,
-        Body: params.data,
-        ContentLength: params.data.byteLength,
-      }),
-    );
-    if (!res.ETag) {
+    let etag: string | undefined;
+    try {
+      const res = await this.client.send(
+        new UploadPartCommand({
+          Bucket: this.bucket,
+          Key: objectKey,
+          UploadId: params.providerUploadId,
+          PartNumber: params.partNumber,
+          Body: params.data,
+          ContentLength: params.data.byteLength,
+        }),
+      );
+      etag = res.ETag;
+    } catch (err) {
+      const s3Err = err as {
+        name?: string;
+        Code?: string;
+        $metadata?: { httpStatusCode?: number };
+      };
+      const code = s3Err?.Code ?? s3Err?.name ?? "";
+      const statusCode = s3Err?.$metadata?.httpStatusCode;
+      if (code === "NoSuchUpload" || statusCode === 404) {
+        throw new AppError(
+          "UPLOAD_SESSION_NOT_FOUND",
+          404,
+          "Upload session has expired or was cancelled.",
+          { nonReopenable: true },
+        );
+      }
+      throw err;
+    }
+    if (!etag) {
       throw new AppError(
         "INTERNAL_ERROR",
         500,
@@ -618,7 +639,7 @@ export class S3CompatibleAdapter implements StorageAdapter {
 
     return {
       partNumber: params.partNumber,
-      etag: res.ETag,
+      etag,
       size: params.data.byteLength,
     };
   }
@@ -631,19 +652,45 @@ export class S3CompatibleAdapter implements StorageAdapter {
     const objectKey = this.resolveObjectKey(params.key);
     const sortedParts = [...params.parts].sort((a, b) => a.partNumber - b.partNumber);
 
-    await this.client.send(
-      new CompleteMultipartUploadCommand({
-        Bucket: this.bucket,
-        Key: objectKey,
-        UploadId: params.providerUploadId,
-        MultipartUpload: {
-          Parts: sortedParts.map((part) => ({
-            PartNumber: part.partNumber,
-            ETag: part.etag,
-          })),
-        },
-      }),
-    );
+    try {
+      await this.client.send(
+        new CompleteMultipartUploadCommand({
+          Bucket: this.bucket,
+          Key: objectKey,
+          UploadId: params.providerUploadId,
+          MultipartUpload: {
+            Parts: sortedParts.map((part) => ({
+              PartNumber: part.partNumber,
+              ETag: part.etag,
+            })),
+          },
+        }),
+      );
+    } catch (err) {
+      const s3Err = err as {
+        name?: string;
+        Code?: string;
+        $metadata?: { httpStatusCode?: number };
+      };
+      const code = s3Err?.Code ?? s3Err?.name ?? "";
+      const statusCode = s3Err?.$metadata?.httpStatusCode;
+      if (code === "NoSuchUpload" || statusCode === 404) {
+        throw new AppError(
+          "UPLOAD_SESSION_NOT_FOUND",
+          404,
+          "Upload session has expired or was already completed.",
+          { nonReopenable: true },
+        );
+      }
+      if (code === "InvalidPart" || code === "InvalidPartOrder" || code === "EntityTooSmall") {
+        throw new AppError(
+          "UPLOAD_PART_MISMATCH",
+          400,
+          "Uploaded parts are incomplete or mismatched. Please retry the upload.",
+        );
+      }
+      throw err;
+    }
 
     // Mandatory post-completion HeadObject verification prevents presigned upload quota bypass.
     // Once CompleteMultipartUploadCommand has succeeded, the multipart upload no longer exists on S3;

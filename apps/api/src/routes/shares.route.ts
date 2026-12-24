@@ -31,6 +31,7 @@ import {
 } from "../services/share.service";
 import type { HonoAppBindings } from "../types/context";
 import {
+  createArchiveExtractHeadResponse,
   createArchiveExtractResponse,
   createZipArchiveResponse,
   sendStreamOutcome,
@@ -264,6 +265,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           forceProxy,
           rangeHeader: c.req.header("range"),
           seekCookieValue: getCookie(c, shareSeekCookieName(ctx.share.id)),
+          headOnly: c.req.method === "HEAD",
         });
 
         if (seekCookieValue) {
@@ -308,6 +310,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           nodeId,
           c.req.header("if-none-match"),
           c.req.query("v"),
+          c.req.method === "HEAD",
         );
 
         return sendStreamOutcome(c, outcome);
@@ -346,6 +349,15 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           getUnlockCookie: (shareId) => getCookie(c, shareUnlockCookieName(shareId)),
           checkDownloadLimit: true,
         });
+        if (c.req.method === "HEAD") {
+          const meta = await shareService.headShareArchiveEntry(
+            ctx,
+            nodeId,
+            entryPath,
+            c.req.raw.signal,
+          );
+          return createArchiveExtractHeadResponse(meta.fileName, meta.declaredSize);
+        }
         const extracted = await shareService.extractShareArchiveEntry(
           ctx,
           nodeId,
@@ -372,7 +384,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           checkDownloadLimit: true,
         });
         const { stream, archiveFileName, estimatedBytes, fileCount } =
-          await shareService.createShareArchiveZipStream(ctx, nodeIds);
+          await shareService.createShareArchiveZipStream(ctx, nodeIds, c.req.raw.signal);
 
         return createZipArchiveResponse(stream, archiveFileName, {
           estimatedBytes,

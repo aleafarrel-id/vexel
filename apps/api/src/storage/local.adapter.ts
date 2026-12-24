@@ -334,7 +334,31 @@ export class LocalDiskAdapter implements StorageAdapter {
     hasher.update(params.data);
     const etag = `"${hasher.digest("hex")}"`;
 
-    await Bun.write(partPath, params.data);
+    // Write via unique temp file inside `dir` with `open("wx")` + atomic `rename()` so:
+    // 1. Concurrent abort/complete deleting `dir` fails with ENOENT instead of resurrecting `dir`.
+    // 2. Concurrent retries of the same part number never cause torn partial reads.
+    const tmpPartPath = resolve(dir, `.${partName}.${Bun.randomUUIDv7()}.tmp`);
+    let handle: Awaited<ReturnType<typeof open>> | null = null;
+    try {
+      handle = await open(tmpPartPath, "wx", 0o640);
+      await handle.write(params.data);
+      await handle.close();
+      handle = null;
+      await rename(tmpPartPath, partPath);
+    } catch (err) {
+      if (handle) {
+        await handle.close().catch(() => undefined);
+      }
+      await unlink(tmpPartPath).catch(() => undefined);
+      if (isSystemErrorWithCode(err, "ENOENT")) {
+        throw new AppError(
+          "UPLOAD_SESSION_NOT_FOUND",
+          404,
+          "Upload session has been aborted or expired.",
+        );
+      }
+      throw err;
+    }
 
     return {
       partNumber: params.partNumber,
@@ -356,7 +380,20 @@ export class LocalDiskAdapter implements StorageAdapter {
     const hasher = new Bun.CryptoHasher("sha256");
     let totalBytes = 0;
 
-    const outHandle = await open(assembledTmpPath, "w", 0o640);
+    let outHandle: Awaited<ReturnType<typeof open>>;
+    try {
+      outHandle = await open(assembledTmpPath, "w", 0o640);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException | null)?.code === "ENOENT") {
+        throw new AppError(
+          "UPLOAD_SESSION_NOT_FOUND",
+          404,
+          "Upload session has expired or was cancelled.",
+          { nonReopenable: true },
+        );
+      }
+      throw err;
+    }
     try {
       for (const part of sortedParts) {
         const partName = `part_${part.partNumber.toString().padStart(5, "0")}`;

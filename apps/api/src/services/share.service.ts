@@ -12,6 +12,7 @@ import type {
 import {
   MAX_FOLDER_DEPTH,
   getPathDepth,
+  isWithinMaterializedPath,
   preserveFileExtension,
   resolveContentDisposition,
   sanitizeNodeName,
@@ -31,7 +32,13 @@ import type {
   ArchiveInspectorService,
 } from "./archive-inspector.service";
 import type { StreamContentOutcome } from "./node.service";
-import { buildArchiveZipStream, parseHttpByteRange, toNodeDto } from "./node.service";
+import {
+  MAX_ARCHIVE_NODES,
+  buildArchiveZipStream,
+  parseHttpByteRange,
+  toNodeDto,
+  validateArchiveSubtreeLimits,
+} from "./node.service";
 
 // ---------------------------------------------------------------------------
 // Share unlock cookie helpers
@@ -155,7 +162,12 @@ export function assertNodeWithinShareScope(params: {
   const isWithinScope =
     targetNode.ownerId === rootNode.ownerId &&
     targetNode.deletedAt === null &&
-    (targetNode.id === rootNode.id || targetNode.path.startsWith(rootNode.path));
+    isWithinMaterializedPath({
+      rootId: rootNode.id,
+      rootPath: rootNode.path,
+      targetId: targetNode.id,
+      targetPath: targetNode.path,
+    });
 
   if (!isWithinScope) {
     throw new AppError(
@@ -327,11 +339,27 @@ export class ShareService {
     if (!row) {
       throw new AppError("SHARE_NOT_FOUND", 404, "Share link not found.");
     }
+
+    // When downgrading EDITOR -> VIEWER, abort any active guest upload sessions so their
+    // pending quota reservations and temporary multipart parts are released immediately.
+    if (existing.permission === "EDITOR" && row.permission === "VIEWER") {
+      const abortedUploads = await this.repos.uploadSessions.claimActiveByShareId(shareId);
+      for (const upload of abortedUploads) {
+        if (!upload.providerUploadId) continue;
+        await this.storage
+          .abortMultipartUpload({
+            key: upload.storageKey,
+            providerUploadId: upload.providerUploadId,
+          })
+          .catch(() => undefined);
+      }
+    }
+
     return toShareDto(row, targetNode);
   }
 
   async revokeShare(shareId: string, userId: string): Promise<void> {
-    const activeUploads = await this.repos.uploadSessions.listActiveByShareId(shareId);
+    const activeUploads = await this.repos.uploadSessions.claimActiveByShareId(shareId);
     const deleted = await this.repos.shares.deleteById(shareId, userId);
     if (!deleted) {
       throw new AppError("SHARE_NOT_FOUND", 404, "Share link not found.");
@@ -489,6 +517,14 @@ export class ShareService {
     if (share.expiresAt !== null && share.expiresAt <= Date.now()) {
       throw new AppError("SHARE_EXPIRED", 410, "This share link has expired.");
     }
+    const rootNode = await this.repos.nodes.findById(share.nodeId);
+    if (!rootNode || rootNode.deletedAt !== null) {
+      throw new AppError("SHARE_NOT_FOUND", 404, "The shared item is no longer available.");
+    }
+    const owner = await this.repos.users.findById(rootNode.ownerId);
+    if (!owner || !owner.isActive) {
+      throw new AppError("SHARE_NOT_FOUND", 404, "The shared item is no longer available.");
+    }
     if (!share.passwordHash) {
       throw new AppError("VALIDATION_ERROR", 400, "This share link is not password protected.");
     }
@@ -558,6 +594,7 @@ export class ShareService {
   async createShareArchiveZipStream(
     ctx: ShareAccessContext,
     nodeIds?: readonly string[] | undefined,
+    signal?: AbortSignal | undefined,
   ): Promise<{
     readonly stream: ReadableStream<Uint8Array>;
     readonly archiveFileName: string;
@@ -590,12 +627,18 @@ export class ShareService {
     const allSubtreeNodes = await this.repos.nodes.listActiveSubtreeNodes({
       ownerId: ctx.rootNode.ownerId,
       rootPaths: selectedRoots.map((n) => n.path),
+      limit: MAX_ARCHIVE_NODES + 1,
     });
 
-    const zipResult = buildArchiveZipStream({
+    // Validate archive count/size caps AND acquire ZIP concurrency slot BEFORE burning
+    // `maxDownloads`, so `503 ARCHIVE_BUSY` never consumes a share's remaining downloads.
+    validateArchiveSubtreeLimits(allSubtreeNodes);
+
+    const archive = buildArchiveZipStream({
       storage: this.storage,
       selectedRoots,
       allSubtreeNodes,
+      signal,
     });
 
     try {
@@ -608,11 +651,11 @@ export class ShareService {
         );
       }
     } catch (err) {
-      await zipResult.stream.cancel().catch(() => undefined);
+      await archive.stream.cancel().catch(() => undefined);
       throw err;
     }
 
-    return zipResult;
+    return archive;
   }
 
   async inspectShareArchive(
@@ -637,6 +680,39 @@ export class ShareService {
       fileName: node.name,
       storageKey: node.storageKey,
       fileSize: node.size,
+      maxExtractBytes: settings.archive_max_extract_bytes,
+      rarEnabled: settings.archive_rar_enabled,
+      maxRarBytes: settings.archive_rar_max_bytes,
+      signal,
+    });
+  }
+
+  async headShareArchiveEntry(
+    ctx: ShareAccessContext,
+    nodeId: string,
+    entryPath: string,
+    signal?: AbortSignal | undefined,
+  ): Promise<{ readonly fileName: string; readonly declaredSize: number }> {
+    if (!this.archiveInspector) {
+      throw new AppError("ARCHIVE_FORMAT_DISABLED", 501, "Archive preview is not enabled.");
+    }
+    if (!ctx.share.allowDownload) {
+      throw new AppError("FORBIDDEN", 403, "Downloading is not allowed for this share link.");
+    }
+    const node = await this.repos.nodes.findById(nodeId);
+    if (!node || node.deletedAt !== null) {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+    this.assertWithinScope({ targetNode: node, rootNode: ctx.rootNode, operation: "read" });
+    if (node.type !== "FILE" || !node.storageKey) {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+
+    const settings = await this.repos.settings.getAll();
+    return this.archiveInspector.headArchiveEntry({
+      storageKey: node.storageKey,
+      fileSize: node.size,
+      entryPath,
       maxExtractBytes: settings.archive_max_extract_bytes,
       rarEnabled: settings.archive_rar_enabled,
       maxRarBytes: settings.archive_rar_max_bytes,
@@ -701,6 +777,7 @@ export class ShareService {
       forceProxy?: boolean | undefined;
       rangeHeader?: string | undefined;
       seekCookieValue?: string | undefined;
+      headOnly?: boolean | undefined;
     },
   ): Promise<{
     readonly outcome: StreamContentOutcome;
@@ -743,8 +820,12 @@ export class ShareService {
       !params.forceDownload &&
       (node.size <= MAX_PUBLIC_PROXY_FULL_BYTES || isBoundedRangeProbe);
 
-    // Presigned redirect (S3 direct transfer)
+    // Presigned redirect (S3 direct transfer).
+    // NEVER mint a presigned GetObject URL on `HEAD`: doing so both bypasses `maxDownloads`
+    // (attacker extracts Location and GETs directly from S3) and breaks compliant clients
+    // following redirects with `HEAD` (S3 rejects HEAD on a GET-signed URL with 403).
     if (
+      !params.headOnly &&
       !allowProxyOnS3 &&
       this.storage.supportsPresignedUrls &&
       this.storage.getPresignedDownloadUrl
@@ -780,6 +861,37 @@ export class ShareService {
     }
 
     const parsedRange = parseHttpByteRange(params.rangeHeader, fileSize);
+    const etag = statEtag ?? computeStrongEtag(["file", node.storageKey, fileSize]);
+
+    if (params.headOnly) {
+      if (ctx.share.maxDownloads !== null && ctx.share.downloadCount >= ctx.share.maxDownloads) {
+        throw new AppError(
+          "SHARE_DOWNLOAD_LIMIT_REACHED",
+          410,
+          "This share link has reached its download limit.",
+        );
+      }
+      const contentLength = parsedRange ? parsedRange.end - parsedRange.start + 1 : fileSize;
+      const headers: Record<string, string> = {
+        "Content-Type": disposition.safeContentType,
+        "Content-Disposition": disposition.contentDispositionHeader,
+        "Accept-Ranges": "bytes",
+        "Content-Length": contentLength.toString(),
+        "Cache-Control": "private, no-store",
+        ETag: etag,
+        ...disposition.securityHeaders,
+      };
+      if (parsedRange) {
+        headers["Content-Range"] = `bytes ${parsedRange.start}-${parsedRange.end}/${fileSize}`;
+      }
+      return {
+        outcome: {
+          kind: "head",
+          status: parsedRange ? 206 : 200,
+          headers,
+        },
+      };
+    }
 
     // Prevent maxDownloads bypass via direct `Range: bytes=1-` requests:
     // uncounted mid-stream seeks (start > 0) require a signed seek cookie issued after
@@ -807,7 +919,6 @@ export class ShareService {
       range: parsedRange ?? undefined,
       knownSize: fileSize,
     });
-    const etag = statEtag ?? computeStrongEtag(["file", node.storageKey, fileSize]);
     const headers: Record<string, string> = {
       "Content-Type": disposition.safeContentType,
       "Content-Disposition": disposition.contentDispositionHeader,
@@ -836,6 +947,7 @@ export class ShareService {
     nodeId: string,
     ifNoneMatch?: string | undefined,
     requestedVersion?: string | undefined,
+    headOnly?: boolean | undefined,
   ): Promise<StreamContentOutcome> {
     const node = await this.repos.nodes.findById(nodeId);
     if (!node || node.deletedAt !== null) {
@@ -854,6 +966,7 @@ export class ShareService {
       thumbnailVersion: computeThumbnailVersion(node.thumbnailKey),
       requestedVersion,
       ifNoneMatch,
+      headOnly,
     });
     if (!outcome) throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
     return outcome;
@@ -896,25 +1009,35 @@ export class ShareService {
       );
     }
 
-    const conflict = await this.repos.nodes.hasActiveSiblingConflict({
-      ownerId: ctx.rootNode.ownerId,
-      parentId: targetParent.id,
-      name: sanitized.name,
-    });
-    if (conflict) {
-      throw new AppError("NAME_CONFLICT", 409, `An item named "${sanitized.name}" already exists.`);
-    }
-
     const folderId = Bun.randomUUIDv7();
-    const created = await this.repos.nodes.createFolderNode({
+    const outcome = await this.repos.nodes.createFolderAtomic({
       id: folderId,
       ownerId: ctx.rootNode.ownerId,
       parentId: targetParent.id,
-      type: "FOLDER",
       name: sanitized.name,
-      path: `${targetParent.path}${folderId}/`,
+      scopeRootId: ctx.rootNode.id,
     });
-    return toNodeDto(created);
+    if (!outcome.ok) {
+      if (outcome.reason === "OUT_OF_SHARE_SCOPE") {
+        throw new AppError(
+          "NODE_OUT_OF_SHARE_SCOPE",
+          403,
+          "The destination folder is outside the shared scope.",
+        );
+      }
+      if (outcome.reason === "PARENT_NOT_FOUND") {
+        throw new AppError("NODE_NOT_FOUND", 404, "Destination folder not found.");
+      }
+      if (outcome.reason === "MAX_DEPTH_EXCEEDED") {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          `Maximum folder nesting depth of ${MAX_FOLDER_DEPTH} exceeded.`,
+        );
+      }
+      throw new AppError("NAME_CONFLICT", 409, `An item named "${sanitized.name}" already exists.`);
+    }
+    return toNodeDto(outcome.node);
   }
 
   async renameGuestNode(
@@ -933,23 +1056,37 @@ export class ShareService {
     const sanitized = sanitizeNodeName(effectiveName);
     if (!sanitized.ok) throw new AppError("VALIDATION_ERROR", 400, sanitized.reason);
 
-    const conflict = await this.repos.nodes.hasActiveSiblingConflict({
-      ownerId: ctx.rootNode.ownerId,
-      parentId: node.parentId,
-      name: sanitized.name,
-      excludeNodeId: nodeId,
-    });
-    if (conflict) {
-      throw new AppError("NAME_CONFLICT", 409, `An item named "${sanitized.name}" already exists.`);
-    }
-
-    const updated = await this.repos.nodes.renameNode({
+    const outcome = await this.repos.nodes.renameNodeAtomic({
       ownerId: ctx.rootNode.ownerId,
       nodeId,
       newName: sanitized.name,
+      scopeRootId: ctx.rootNode.id,
     });
-    if (!updated) throw new AppError("NODE_NOT_FOUND", 404, "Item not found.");
-    return toNodeDto(updated);
+    if (!outcome.ok) {
+      if (outcome.reason === "SHARE_ROOT_IMMUTABLE") {
+        throw new AppError(
+          "SHARE_ROOT_IMMUTABLE",
+          403,
+          "The shared root item cannot be renamed by guests.",
+        );
+      }
+      if (outcome.reason === "OUT_OF_SHARE_SCOPE") {
+        throw new AppError(
+          "NODE_OUT_OF_SHARE_SCOPE",
+          403,
+          "The requested item is outside the shared scope.",
+        );
+      }
+      if (outcome.reason === "NAME_CONFLICT") {
+        throw new AppError(
+          "NAME_CONFLICT",
+          409,
+          `An item named "${sanitized.name}" already exists.`,
+        );
+      }
+      throw new AppError("NODE_NOT_FOUND", 404, "Item not found.");
+    }
+    return toNodeDto(outcome.node);
   }
 
   async deleteGuestNode(ctx: ShareAccessContext, nodeId: string): Promise<void> {
@@ -961,7 +1098,28 @@ export class ShareService {
 
     await this.repos.nodes.trashSubtrees({
       ownerId: ctx.rootNode.ownerId,
+      nodeIds: [nodeId],
       rootPaths: [node.path],
+      scopeRootId: ctx.rootNode.id,
     });
+
+    // Abort any active uploads targeting the trashed folder or nested shares inside it.
+    const trashed = await this.repos.nodes.findByIdForOwner(ctx.rootNode.ownerId, nodeId);
+    if (trashed && trashed.deletedAt !== null) {
+      const abortedUploads = await this.repos.uploadSessions.claimActiveForNodeSubtrees(
+        ctx.rootNode.ownerId,
+        [trashed.path],
+        { onlyTrashed: true },
+      );
+      for (const upload of abortedUploads) {
+        if (!upload.providerUploadId) continue;
+        await this.storage
+          .abortMultipartUpload({
+            key: upload.storageKey,
+            providerUploadId: upload.providerUploadId,
+          })
+          .catch(() => undefined);
+      }
+    }
   }
 }

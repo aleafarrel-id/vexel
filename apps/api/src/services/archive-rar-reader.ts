@@ -233,8 +233,11 @@ export function parse7zSltOutput(
     const attrs = block.Attributes ?? "";
     const isSymlink =
       Boolean(block["Symbolic Link"]) ||
+      Boolean(block["Hard Link"]) ||
       attrs.toLowerCase().includes("symbolic") ||
-      /^l[rwx-]{9}/.test(attrs) ||
+      /(?:^|\s)l[rwx-]{9}/.test(attrs) ||
+      /(?:^|\s)L[A-Z_]*\b/.test(attrs) ||
+      /\b[D_]*L\b/.test(attrs) ||
       /\bl\b/.test(attrs);
     const isDirectory =
       !isSymlink &&
@@ -267,10 +270,6 @@ export function parse7zSltOutput(
     const extractable =
       !isDirectory && !isSymlink && !isEncrypted && !suspiciousRatio && isSafe7zEntryArg(rawPath);
 
-    if (!isDirectory && !isSymlink) {
-      totalUncompressedSize += size;
-    }
-
     const dto: ArchiveEntryDto = {
       path: normalized.path,
       name: normalized.name,
@@ -284,12 +283,29 @@ export function parse7zSltOutput(
       lastModified: parse7zTimestamp(block.Modified),
     };
 
-    if (!entriesByPath.has(dto.path)) {
-      const parsed: ParsedRarEntry = { dto, rawPath };
-      entriesByPath.set(dto.path, parsed);
-      entries.push(parsed);
-      approxBytes += dto.path.length * 2 + rawPath.length * 2 + 192;
+    const existing = entriesByPath.get(dto.path);
+    if (existing) {
+      // RAR supports duplicate/versioned entry paths; `7zz e -so` concatenates all matching
+      // entries back-to-back into stdout, so mark duplicate paths non-extractable.
+      if (existing.dto.extractable) {
+        const updated: ParsedRarEntry = {
+          ...existing,
+          dto: { ...existing.dto, extractable: false },
+        };
+        entriesByPath.set(dto.path, updated);
+        const idx = entries.indexOf(existing);
+        if (idx >= 0) entries[idx] = updated;
+      }
+      return;
     }
+
+    if (!isDirectory && !isSymlink) {
+      totalUncompressedSize += size;
+    }
+    const parsed: ParsedRarEntry = { dto, rawPath };
+    entriesByPath.set(dto.path, parsed);
+    entries.push(parsed);
+    approxBytes += dto.path.length * 2 + rawPath.length * 2 + 192;
   };
 
   for (let i = startIdx; i < lines.length; i += 1) {

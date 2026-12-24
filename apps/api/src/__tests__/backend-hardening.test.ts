@@ -753,4 +753,525 @@ describe("Multi-Container DB Rate Limiting & Anti-Lockout Hardening", () => {
       await removeWithRetry(tempDir);
     }
   });
+
+  it("closes Plan 018: concurrent same-name folder create, mid-upload depth exceed cleanup, trash-only permanent delete & resilient deleteMany", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-plan018-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      DATA_DIR: tempDir,
+      STORAGE_DRIVER: "local",
+    });
+    const db = await initializeDatabase(env);
+    const backingStorage = new LocalDiskAdapter(join(tempDir, "blobs"));
+    let failDeleteMany = false;
+    const flakyStorage: StorageAdapter = {
+      ...backingStorage,
+      supportsPresignedUrls: backingStorage.supportsPresignedUrls,
+      putStream: (p) => backingStorage.putStream(p),
+      getStream: (p) => backingStorage.getStream(p),
+      readRange: (p) => backingStorage.readRange(p),
+      stat: (k) => backingStorage.stat(k),
+      delete: (k) => backingStorage.delete(k),
+      deleteMany: async (keys) => {
+        if (failDeleteMany) {
+          throw new Error("Simulated transient S3 DeleteObjects error");
+        }
+        return backingStorage.deleteMany(keys);
+      },
+      initMultipartUpload: (p) => backingStorage.initMultipartUpload(p),
+      uploadPart: (p) => backingStorage.uploadPart(p),
+      completeMultipartUpload: (p) => backingStorage.completeMultipartUpload(p),
+      abortMultipartUpload: (p) => backingStorage.abortMultipartUpload(p),
+      ping: () => backingStorage.ping(),
+      getDiskSpace: () => backingStorage.getDiskSpace(),
+    };
+    const { app, thumbnailService } = createApp({ env, db, storage: flakyStorage });
+
+    try {
+      const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          name: "Admin",
+          email: "admin-p18@vexel.local",
+          password: "admin-strong-password",
+        }),
+      });
+      expect(setupRes.status).toBe(201);
+      const cookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+      // 1. Concurrent same-name folder creation returns exactly [201, 409] (zero duplicates, zero 500s)
+      const [c1, c2] = await Promise.all([
+        app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+          body: JSON.stringify({ parentId: null, name: "Café" }),
+        }),
+        app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+          body: JSON.stringify({ parentId: null, name: "CAFÉ" }),
+        }),
+      ]);
+      expect([c1.status, c2.status].sort((a, b) => a - b)).toEqual([201, 409]);
+
+      // 2. Upload init at depth 49 -> parent moved to depth 50 mid-upload -> complete returns 400 & deletes orphan blob
+      const owner = await db.repos.users.findByEmail("admin-p18@vexel.local");
+      if (!owner) throw new Error("Expected admin");
+      let chainParentId: string | null = null;
+      let chainParentPath = "/";
+      for (let d = 1; d <= 49; d += 1) {
+        const id = Bun.randomUUIDv7();
+        const path = `${chainParentPath}${id}/`;
+        await db.repos.nodes.createFolderNode({
+          id,
+          ownerId: owner.id,
+          parentId: chainParentId,
+          type: "FOLDER",
+          name: `D${d}`,
+          path,
+        });
+        chainParentId = id;
+        chainParentPath = path;
+      }
+      const uploadTargetRes = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ parentId: null, name: "MovableTarget" }),
+      });
+      expect(uploadTargetRes.status).toBe(201);
+      const { node: movableTarget } = (await uploadTargetRes.json()) as { node: { id: string } };
+
+      const initRes = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({
+          parentId: movableTarget.id,
+          fileName: "too-deep.txt",
+          mimeType: "text/plain",
+          totalSize: 5,
+        }),
+      });
+      expect(initRes.status).toBe(201);
+      const { uploadId } = (await initRes.json()) as { uploadId: string };
+      const sessionBefore = await db.repos.uploadSessions.findActive(uploadId);
+      if (!sessionBefore) throw new Error("Expected upload session");
+
+      const partRes = await app.request(`${APP_ORIGIN}/api/uploads/${uploadId}/part/1`, {
+        method: "PUT",
+        headers: { Origin: APP_ORIGIN, Cookie: cookie },
+        body: "hello",
+      });
+      expect(partRes.status).toBe(200);
+      const { etag } = (await partRes.json()) as { etag: string };
+
+      // Move movableTarget under D49 (now at depth 50 -> any child would be depth 51!)
+      const moveDeepRes = await app.request(`${APP_ORIGIN}/api/nodes/move`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ nodeIds: [movableTarget.id], targetParentId: chainParentId }),
+      });
+      expect(moveDeepRes.status).toBe(200);
+
+      const completeDeepRes = await app.request(`${APP_ORIGIN}/api/uploads/${uploadId}/complete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ parts: [{ partNumber: 1, etag }] }),
+      });
+      expect(completeDeepRes.status).toBe(400);
+      expect(await backingStorage.stat(sessionBefore.storageKey)).toBeNull();
+
+      // 3. Permanent delete on active node rejected (400); after trash, post-commit deleteMany error does not return 500
+      const activeFileRes = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({
+          parentId: null,
+          fileName: "del-test.txt",
+          mimeType: "text/plain",
+          totalSize: 4,
+        }),
+      });
+      const { uploadId: delUploadId } = (await activeFileRes.json()) as { uploadId: string };
+      const delPart = await app.request(`${APP_ORIGIN}/api/uploads/${delUploadId}/part/1`, {
+        method: "PUT",
+        headers: { Origin: APP_ORIGIN, Cookie: cookie },
+        body: "test",
+      });
+      const { etag: delEtag } = (await delPart.json()) as { etag: string };
+      const delComp = await app.request(`${APP_ORIGIN}/api/uploads/${delUploadId}/complete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ parts: [{ partNumber: 1, etag: delEtag }] }),
+      });
+      expect(delComp.status).toBe(201);
+      const { node: delFile } = (await delComp.json()) as { node: { id: string } };
+
+      const directPerm = await app.request(`${APP_ORIGIN}/api/nodes/permanent`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ nodeIds: [delFile.id] }),
+      });
+      expect(directPerm.status).toBe(400);
+
+      await app.request(`${APP_ORIGIN}/api/nodes/trash`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ nodeIds: [delFile.id] }),
+      });
+
+      failDeleteMany = true;
+      const permWithFlakyStorage = await app.request(`${APP_ORIGIN}/api/nodes/permanent`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ nodeIds: [delFile.id] }),
+      });
+      expect(permWithFlakyStorage.status).toBe(200);
+      const permBody = (await permWithFlakyStorage.json()) as {
+        deletedCount: number;
+        freedBytes: number;
+      };
+      expect(permBody.deletedCount).toBe(1);
+      expect(permBody.freedBytes).toBe(4);
+    } finally {
+      await thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
+
+  it("closes Plan 019: surrogate-safe emoji copy/download, mid-copy partial rollback, and NFD search matching", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-plan019-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      DATA_DIR: tempDir,
+      STORAGE_DRIVER: "local",
+    });
+    const db = await initializeDatabase(env);
+    const backingStorage = new LocalDiskAdapter(join(tempDir, "blobs"));
+    let failOnPutStreamCallNumber: number | null = null;
+    let putStreamCallCount = 0;
+    const controllableStorage: StorageAdapter = {
+      ...backingStorage,
+      supportsPresignedUrls: backingStorage.supportsPresignedUrls,
+      putStream: async (p) => {
+        putStreamCallCount += 1;
+        if (
+          failOnPutStreamCallNumber !== null &&
+          putStreamCallCount === failOnPutStreamCallNumber
+        ) {
+          throw new Error("Simulated mid-copy storage failure");
+        }
+        return backingStorage.putStream(p);
+      },
+      getStream: (p) => backingStorage.getStream(p),
+      readRange: (p) => backingStorage.readRange(p),
+      stat: (k) => backingStorage.stat(k),
+      delete: (k) => backingStorage.delete(k),
+      deleteMany: (ks) => backingStorage.deleteMany(ks),
+      initMultipartUpload: (p) => backingStorage.initMultipartUpload(p),
+      uploadPart: (p) => backingStorage.uploadPart(p),
+      completeMultipartUpload: (p) => backingStorage.completeMultipartUpload(p),
+      abortMultipartUpload: (p) => backingStorage.abortMultipartUpload(p),
+      ping: () => backingStorage.ping(),
+      getDiskSpace: () => backingStorage.getDiskSpace(),
+    };
+    const { app, thumbnailService } = createApp({ env, db, storage: controllableStorage });
+
+    try {
+      const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          name: "Admin",
+          email: "admin-p19@vexel.local",
+          password: "admin-strong-password",
+        }),
+      });
+      const cookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+      const owner = await db.repos.users.findByEmail("admin-p19@vexel.local");
+      if (!owner) throw new Error("Expected admin");
+
+      // 1. Copy a 249-code-unit emoji filename into the same folder -> surrogate-safe truncation + download 200
+      const emojiFileName = `${"a".repeat(243)}😀.txt`;
+      const emojiId = Bun.randomUUIDv7();
+      const emojiKey = `blobs/${emojiId}`;
+      await backingStorage.putStream({
+        key: emojiKey,
+        stream: new ReadableStream({
+          start(c) {
+            c.enqueue(new TextEncoder().encode("emoji-ok"));
+            c.close();
+          },
+        }),
+        contentLength: 8,
+        mimeType: "text/plain",
+      });
+      const insEmoji = await db.repos.nodes.insertFileNodeWithQuota({
+        id: emojiId,
+        ownerId: owner.id,
+        parentId: null,
+        type: "FILE",
+        name: emojiFileName,
+        path: `/${emojiId}/`,
+        size: 8,
+        mimeType: "text/plain",
+        storageKey: emojiKey,
+      });
+      expect(insEmoji.ok).toBe(true);
+
+      const copyEmojiRes = await app.request(`${APP_ORIGIN}/api/nodes/copy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ nodeIds: [emojiId], targetParentId: null }),
+      });
+      expect(copyEmojiRes.status).toBe(201);
+      const { nodes: copiedEmojiNodes } = (await copyEmojiRes.json()) as {
+        nodes: Array<{ id: string; name: string }>;
+      };
+      const copiedEmoji = copiedEmojiNodes[0];
+      if (!copiedEmoji) throw new Error("Expected copied emoji node");
+
+      // Must download with 200 (never 500 URIError!)
+      const dlEmoji = await app.request(`${APP_ORIGIN}/api/nodes/${copiedEmoji.id}/content`, {
+        headers: { Cookie: cookie },
+      });
+      expect(dlEmoji.status).toBe(200);
+      expect(await dlEmoji.text()).toBe("emoji-ok");
+
+      // 2. NFD search query ("Cafe\u0301") matches NFC stored folder ("Café")
+      const cafeFolder = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ parentId: null, name: "Café Notes" }),
+      });
+      expect(cafeFolder.status).toBe(201);
+
+      const nfdSearch = await app.request(
+        `${APP_ORIGIN}/api/nodes/search?q=${encodeURIComponent("Cafe\u0301")}`,
+        { headers: { Cookie: cookie } },
+      );
+      expect(nfdSearch.status).toBe(200);
+      const searchBody = (await nfdSearch.json()) as { items: Array<{ name: string }> };
+      expect(searchBody.items.some((i) => i.name === "Café Notes")).toBe(true);
+
+      // 3. Mid-copy failure rolls back created folder, earlier copied files, blobs, and storage_used
+      const srcFolderRes = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ parentId: null, name: "SourceBatch" }),
+      });
+      const { node: srcFolder } = (await srcFolderRes.json()) as { node: { id: string } };
+      for (const fname of ["f1.txt", "f2.txt"]) {
+        const fid = Bun.randomUUIDv7();
+        const fkey = `blobs/${fid}`;
+        await backingStorage.putStream({
+          key: fkey,
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue(new TextEncoder().encode("1234567890"));
+              c.close();
+            },
+          }),
+          contentLength: 10,
+          mimeType: "text/plain",
+        });
+        await db.repos.nodes.insertFileNodeWithQuota({
+          id: fid,
+          ownerId: owner.id,
+          parentId: srcFolder.id,
+          type: "FILE",
+          name: fname,
+          path: `/${srcFolder.id}/${fid}/`,
+          size: 10,
+          mimeType: "text/plain",
+          storageKey: fkey,
+        });
+      }
+
+      const usageBeforeFailedCopy = (await db.repos.users.findById(owner.id))?.storageUsed ?? 0;
+      putStreamCallCount = 0;
+      failOnPutStreamCallNumber = 2; // succeed on f1.txt, fail on f2.txt
+
+      const failedCopyRes = await app.request(`${APP_ORIGIN}/api/nodes/copy`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: cookie },
+        body: JSON.stringify({ nodeIds: [srcFolder.id], targetParentId: null }),
+      });
+      expect(failedCopyRes.status).toBe(500);
+      failOnPutStreamCallNumber = null;
+
+      // Partial folder "SourceBatch (copy)" must have been rolled back & storage_used restored
+      const siblingsAfterRollback = await db.repos.nodes.listActiveSiblingNames(owner.id, null);
+      expect(
+        siblingsAfterRollback.some((n) => n.includes("(copy)") && n.startsWith("SourceBatch")),
+      ).toBe(false);
+      expect((await db.repos.users.findById(owner.id))?.storageUsed).toBe(usageBeforeFailedCopy);
+    } finally {
+      await thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
+
+  it("closes Plan 020: batch ZIP case-insensitive/file-vs-dir dedup & empty folders, RFC 9110 Range, and LocalDisk uploadPart anti-resurrection", async () => {
+    const { unzipSync } = await import("fflate");
+    const { buildArchiveZipStream, parseHttpByteRange } = await import("../services/archive-zip");
+
+    // 1. RFC 9110 Range: multi-range returns null (200 OK full content); uppercase BYTES= works
+    expect(parseHttpByteRange("bytes=0-10, 20-30", 100)).toBeNull();
+    expect(parseHttpByteRange("BYTES=0-3", 100)).toEqual({ start: 0, end: 3 });
+
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-plan020-"));
+    const storage = new LocalDiskAdapter(join(tempDir, "blobs"));
+    try {
+      // 2. LocalDisk uploadPart after abortMultipartUpload returns 404 and does NOT recreate temp dir
+      const init = await storage.initMultipartUpload({
+        key: `blobs/${Bun.randomUUIDv7()}`,
+        mimeType: "application/octet-stream",
+      });
+      await storage.abortMultipartUpload({
+        key: `blobs/${Bun.randomUUIDv7()}`,
+        providerUploadId: init.providerUploadId,
+      });
+      await expect(
+        storage.uploadPart({
+          key: `blobs/${Bun.randomUUIDv7()}`,
+          providerUploadId: init.providerUploadId,
+          partNumber: 1,
+          data: new Uint8Array([1, 2, 3]),
+        }),
+      ).rejects.toMatchObject({ status: 404, code: "UPLOAD_SESSION_NOT_FOUND" });
+
+      // 3. Batch ZIP: case-insensitive collision (Notes.txt vs notes.txt), file-vs-dir collision (docs vs docs/a.txt), & empty folder
+      const now = Date.now();
+      const putText = async (text: string) => {
+        const id = Bun.randomUUIDv7();
+        const key = `blobs/${id}`;
+        const bytes = new TextEncoder().encode(text);
+        await storage.putStream({
+          key,
+          contentLength: bytes.byteLength,
+          mimeType: "text/plain",
+          stream: new ReadableStream({
+            start(c) {
+              c.enqueue(bytes);
+              c.close();
+            },
+          }),
+        });
+        return { id, key, size: bytes.byteLength };
+      };
+
+      const ownerId = Bun.randomUUIDv7();
+      const parentA = Bun.randomUUIDv7();
+      const parentB = Bun.randomUUIDv7();
+      const f1 = await putText("upper");
+      const f2 = await putText("lower");
+      const fDocs = await putText("plain-docs-file");
+      const dirDocsId = Bun.randomUUIDv7();
+      const fInsideDocs = await putText("nested-a");
+      const emptyDirId = Bun.randomUUIDv7();
+
+      const makeNode = (overrides: Partial<import("../db/schema/types").NodeRow>) => ({
+        id: Bun.randomUUIDv7(),
+        ownerId,
+        parentId: null,
+        type: "FILE" as const,
+        name: "file",
+        path: "/",
+        size: 0,
+        mimeType: "text/plain",
+        storageKey: null,
+        thumbnailKey: null,
+        thumbnailStatus: "NONE" as const,
+        thumbnailLockedUntil: null,
+        thumbnailAttempts: 0,
+        checksumSha256: null,
+        isStarred: false,
+        deletedAt: null,
+        createdAt: now,
+        updatedAt: now,
+        ...overrides,
+      });
+
+      const n1 = makeNode({
+        id: f1.id,
+        parentId: parentA,
+        name: "Notes.txt",
+        path: `/${parentA}/${f1.id}/`,
+        size: f1.size,
+        storageKey: f1.key,
+      });
+      const n2 = makeNode({
+        id: f2.id,
+        parentId: parentB,
+        name: "notes.txt",
+        path: `/${parentB}/${f2.id}/`,
+        size: f2.size,
+        storageKey: f2.key,
+      });
+      const nFileDocs = makeNode({
+        id: fDocs.id,
+        parentId: parentA,
+        name: "docs",
+        path: `/${parentA}/${fDocs.id}/`,
+        size: fDocs.size,
+        storageKey: fDocs.key,
+      });
+      const nDirDocs = makeNode({
+        id: dirDocsId,
+        parentId: parentB,
+        type: "FOLDER",
+        name: "docs",
+        path: `/${parentB}/${dirDocsId}/`,
+        mimeType: null,
+      });
+      const nInsideDocs = makeNode({
+        id: fInsideDocs.id,
+        parentId: dirDocsId,
+        name: "a.txt",
+        path: `/${parentB}/${dirDocsId}/${fInsideDocs.id}/`,
+        size: fInsideDocs.size,
+        storageKey: fInsideDocs.key,
+      });
+      const nEmptyDir = makeNode({
+        id: emptyDirId,
+        parentId: null,
+        type: "FOLDER",
+        name: "EmptyDir",
+        path: `/${emptyDirId}/`,
+        mimeType: null,
+      });
+
+      const { stream } = buildArchiveZipStream({
+        storage,
+        selectedRoots: [n1, n2, nFileDocs, nDirDocs, nEmptyDir],
+        allSubtreeNodes: [n1, n2, nFileDocs, nDirDocs, nInsideDocs, nEmptyDir],
+      });
+
+      const zipBuf = new Uint8Array(await new Response(stream).arrayBuffer());
+      const entries = unzipSync(zipBuf);
+      const entryNames = Object.keys(entries).sort();
+
+      expect(entryNames).toContain("Notes.txt");
+      expect(entryNames).toContain("notes (2).txt");
+      expect(entryNames).toContain("docs");
+      expect(entryNames).toContain("docs (2)/a.txt");
+      expect(entryNames).toContain("EmptyDir/");
+      // All non-directory entry names must be case-insensitively unique
+      const lowerSet = new Set(entryNames.map((n) => n.toLowerCase()));
+      expect(lowerSet.size).toBe(entryNames.length);
+    } finally {
+      await removeWithRetry(tempDir);
+    }
+  });
 });

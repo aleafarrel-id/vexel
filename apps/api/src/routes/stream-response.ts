@@ -14,6 +14,11 @@ export type HttpStreamOutcome =
       readonly headers: Record<string, string>;
     }
   | {
+      readonly kind: "head";
+      readonly status: 200 | 206;
+      readonly headers: Record<string, string>;
+    }
+  | {
       readonly kind: "not-modified";
       readonly headers: Record<string, string>;
     };
@@ -33,6 +38,23 @@ export function sendStreamOutcome(c: Context, outcome: HttpStreamOutcome): Respo
   if (outcome.kind === "not-modified") {
     return new Response(null, {
       status: 304,
+      headers: outcome.headers,
+    });
+  }
+
+  if (outcome.kind === "head") {
+    return new Response(null, {
+      status: outcome.status,
+      headers: outcome.headers,
+    });
+  }
+
+  // Defense-in-depth: if a HEAD request still produced a stream outcome (e.g. thumbnail),
+  // immediately cancel the stream so Hono's HEAD wrapper never leaks an unread body.
+  if (c.req.method === "HEAD") {
+    void outcome.stream.cancel().catch(() => undefined);
+    return new Response(null, {
+      status: outcome.status,
       headers: outcome.headers,
     });
   }
@@ -109,5 +131,36 @@ export function createArchiveExtractResponse(
       "Content-Security-Policy": "default-src 'none'; sandbox",
       "Cache-Control": "private, no-store",
     },
+  });
+}
+
+/**
+ * Returns the exact sandboxed attachment headers for a `HEAD /archive-extract`
+ * probe without opening an extraction stream or holding a semaphore slot.
+ */
+export function createArchiveExtractHeadResponse(
+  fileName: string,
+  declaredSize?: number | undefined,
+): Response {
+  const disposition = resolveContentDisposition({
+    mimeType: "application/octet-stream",
+    fileName,
+    forceDownload: true,
+  });
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/octet-stream",
+    "Content-Disposition": disposition.contentDispositionHeader,
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; sandbox",
+    "Cache-Control": "private, no-store",
+  };
+  if (typeof declaredSize === "number" && Number.isFinite(declaredSize) && declaredSize >= 0) {
+    headers["Content-Length"] = String(Math.floor(declaredSize));
+  }
+
+  return new Response(null, {
+    status: 200,
+    headers,
   });
 }

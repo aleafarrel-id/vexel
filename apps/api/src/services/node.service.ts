@@ -16,6 +16,7 @@ import {
   resolveContentDisposition,
   sanitizeNodeName,
 } from "@vexel/shared";
+import pino, { type Logger } from "pino";
 import type { Repositories } from "../db";
 import type { SubtreeMoveItem } from "../db/repositories/node.repo";
 import type { NodeRow } from "../db/schema/types";
@@ -36,8 +37,10 @@ import type {
 import {
   type ArchiveZipStreamResult,
   MAX_ARCHIVE_FILES,
+  MAX_ARCHIVE_NODES,
   buildArchiveZipStream,
   parseHttpByteRange,
+  validateArchiveSubtreeLimits,
 } from "./archive-zip";
 import { MAX_COPY_NODES, copyNodesSubtree } from "./node-copy";
 import type { ThumbnailService } from "./thumbnail.service";
@@ -45,9 +48,11 @@ import type { ThumbnailService } from "./thumbnail.service";
 export {
   type ArchiveZipStreamResult,
   MAX_ARCHIVE_FILES,
+  MAX_ARCHIVE_NODES,
   MAX_COPY_NODES,
   buildArchiveZipStream,
   parseHttpByteRange,
+  validateArchiveSubtreeLimits,
 };
 
 export function toNodeDto(row: NodeRow, options?: { readonly isShared?: boolean }): NodeDto {
@@ -78,6 +83,7 @@ export class NodeService {
   private readonly repos: Repositories;
   private readonly storage: StorageAdapter;
   private readonly thumbnailService?: ThumbnailService | undefined;
+  private readonly logger: Logger;
 
   constructor(
     repos: Repositories,
@@ -85,10 +91,17 @@ export class NodeService {
     thumbnailService?: ThumbnailService | undefined,
     private readonly thumbnailCache?: ThumbnailCache | undefined,
     private readonly archiveInspector?: ArchiveInspectorService | undefined,
+    logger?: Logger | undefined,
   ) {
     this.repos = repos;
     this.storage = storage;
     this.thumbnailService = thumbnailService;
+    this.logger =
+      logger ??
+      pino({
+        name: "vexel-node-service",
+        level: process.env.NODE_ENV === "test" ? "silent" : "info",
+      });
   }
 
   private async mapActiveNodesWithShareState(
@@ -177,29 +190,27 @@ export class NodeService {
       throw new AppError("VALIDATION_ERROR", 400, sanitized.reason);
     }
 
-    let parentPath = "/";
-    if (input.parentId !== null) {
-      const parent = await this.repos.nodes.findByIdForOwner(ownerId, input.parentId);
-      if (!parent || parent.deletedAt !== null || parent.type !== "FOLDER") {
-        throw new AppError("NODE_NOT_FOUND", 404, "Destination folder was not found.");
-      }
-      parentPath = parent.path;
-    }
-
-    if (getPathDepth(parentPath) + 1 > MAX_FOLDER_DEPTH) {
-      throw new AppError(
-        "VALIDATION_ERROR",
-        400,
-        `Maximum folder nesting depth of ${MAX_FOLDER_DEPTH} exceeded.`,
-      );
-    }
-
-    const conflict = await this.repos.nodes.hasActiveSiblingConflict({
+    const folderId = Bun.randomUUIDv7();
+    const outcome = await this.repos.nodes.createFolderAtomic({
+      id: folderId,
       ownerId,
       parentId: input.parentId,
       name: sanitized.name,
     });
-    if (conflict) {
+    if (!outcome.ok) {
+      if (outcome.reason === "PARENT_NOT_FOUND") {
+        throw new AppError("NODE_NOT_FOUND", 404, "Destination folder was not found.");
+      }
+      if (outcome.reason === "MAX_DEPTH_EXCEEDED") {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          `Maximum folder nesting depth of ${MAX_FOLDER_DEPTH} exceeded.`,
+        );
+      }
+      if (outcome.reason === "OUT_OF_SHARE_SCOPE") {
+        throw new AppError("NODE_OUT_OF_SHARE_SCOPE", 403, "Destination folder is out of scope.");
+      }
       throw new AppError(
         "NAME_CONFLICT",
         409,
@@ -207,18 +218,8 @@ export class NodeService {
       );
     }
 
-    const folderId = Bun.randomUUIDv7();
-    const created = await this.repos.nodes.createFolderNode({
-      id: folderId,
-      ownerId,
-      parentId: input.parentId,
-      type: "FOLDER",
-      name: sanitized.name,
-      path: `${parentPath}${folderId}/`,
-    });
-
-    const [dto] = await this.mapActiveNodesWithShareState(ownerId, [created]);
-    return dto ?? toNodeDto(created);
+    const [dto] = await this.mapActiveNodesWithShareState(ownerId, [outcome.node]);
+    return dto ?? toNodeDto(outcome.node);
   }
 
   public async renameNode(ownerId: string, nodeId: string, rawName: string): Promise<NodeDto> {
@@ -234,31 +235,24 @@ export class NodeService {
       throw new AppError("VALIDATION_ERROR", 400, sanitized.reason);
     }
 
-    const conflict = await this.repos.nodes.hasActiveSiblingConflict({
-      ownerId,
-      parentId: existing.parentId,
-      name: sanitized.name,
-      excludeNodeId: nodeId,
-    });
-    if (conflict) {
-      throw new AppError(
-        "NAME_CONFLICT",
-        409,
-        `An item named "${sanitized.name}" already exists in this folder.`,
-      );
-    }
-
-    const updated = await this.repos.nodes.renameNode({
+    const outcome = await this.repos.nodes.renameNodeAtomic({
       ownerId,
       nodeId,
       newName: sanitized.name,
     });
-    if (!updated) {
+    if (!outcome.ok) {
+      if (outcome.reason === "NAME_CONFLICT") {
+        throw new AppError(
+          "NAME_CONFLICT",
+          409,
+          `An item named "${sanitized.name}" already exists in this folder.`,
+        );
+      }
       throw new AppError("NODE_NOT_FOUND", 404, "Item not found.");
     }
 
-    const [dto] = await this.mapActiveNodesWithShareState(ownerId, [updated]);
-    return dto ?? toNodeDto(updated);
+    const [dto] = await this.mapActiveNodesWithShareState(ownerId, [outcome.node]);
+    return dto ?? toNodeDto(outcome.node);
   }
 
   public async setStarred(ownerId: string, nodeId: string, isStarred: boolean): Promise<NodeDto> {
@@ -393,6 +387,13 @@ export class NodeService {
 
     const moveOutcome = await this.repos.nodes.moveSubtrees({ ownerId, moves });
     if (!moveOutcome.ok) {
+      if (moveOutcome.reason === "MAX_DEPTH_EXCEEDED") {
+        throw new AppError(
+          "VALIDATION_ERROR",
+          400,
+          `Folder nesting cannot exceed ${MAX_FOLDER_DEPTH} levels.`,
+        );
+      }
       if (moveOutcome.reason === "INVALID_NODE_MOVE") {
         throw new AppError(
           "INVALID_NODE_MOVE",
@@ -429,6 +430,52 @@ export class NodeService {
     });
   }
 
+  private async abortStorageUploads(
+    uploads: ReadonlyArray<{
+      readonly storageKey: string;
+      readonly providerUploadId: string | null;
+    }>,
+  ): Promise<void> {
+    for (const upload of uploads) {
+      if (!upload.providerUploadId) continue;
+      await this.storage
+        .abortMultipartUpload({
+          key: upload.storageKey,
+          providerUploadId: upload.providerUploadId,
+        })
+        .catch(() => undefined);
+    }
+  }
+
+  private async cleanupDeletedBlobs(blobKeys: readonly string[]): Promise<void> {
+    if (blobKeys.length === 0) return;
+
+    const BATCH_SIZE = 500;
+    for (let i = 0; i < blobKeys.length; i += BATCH_SIZE) {
+      const batch = blobKeys.slice(i, i + BATCH_SIZE);
+      try {
+        await this.storage.deleteMany(batch);
+      } catch (err) {
+        this.logger.error(
+          {
+            err,
+            failedKeyCount: batch.length,
+            sampleKeys: batch.slice(0, 5),
+          },
+          "Post-commit storage blob deletion failed; continuing remaining cleanup",
+        );
+      }
+    }
+
+    if (this.thumbnailCache) {
+      await Promise.all(
+        blobKeys
+          .filter((key) => key.startsWith("thumbs/"))
+          .map((key) => this.thumbnailCache?.delete(key).catch(() => undefined)),
+      );
+    }
+  }
+
   public async trashNodes(
     ownerId: string,
     nodeIds: readonly string[],
@@ -438,10 +485,21 @@ export class NodeService {
     if (nodes.length !== uniqueIds.length) {
       throw new AppError("NODE_NOT_FOUND", 404, "One or more selected items were not found.");
     }
+    const rootPaths = nodes.map((n) => n.path);
     const trashedCount = await this.repos.nodes.trashSubtrees({
       ownerId,
-      rootPaths: nodes.map((n) => n.path),
+      nodeIds: uniqueIds,
+      rootPaths,
     });
+    // Re-read fresh post-trash paths so folders moved concurrently right before trash still abort active uploads.
+    const trashedRows = await this.repos.nodes.findManyByIdsForOwner(ownerId, uniqueIds);
+    const freshTrashedPaths = trashedRows.filter((r) => r.deletedAt !== null).map((r) => r.path);
+    const abortedUploads = await this.repos.uploadSessions.claimActiveForNodeSubtrees(
+      ownerId,
+      freshTrashedPaths,
+      { onlyTrashed: true },
+    );
+    await this.abortStorageUploads(abortedUploads);
     return { trashedCount };
   }
 
@@ -471,22 +529,39 @@ export class NodeService {
     if (nodes.length !== uniqueIds.length) {
       throw new AppError("NODE_NOT_FOUND", 404, "One or more selected items were not found.");
     }
+    if (nodes.some((n) => n.deletedAt === null)) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        "Only items in Trash can be permanently deleted.",
+      );
+    }
+
+    const rootPaths = nodes.map((n) => n.path);
+    // Claim active upload sessions ONLY for still-trashed subtrees BEFORE permanentlyDeleteSubtrees
+    // cascades shares -> upload_sessions (never aborting uploads in a concurrently restored folder).
+    const abortedUploads = await this.repos.uploadSessions.claimActiveForNodeSubtrees(
+      ownerId,
+      rootPaths,
+      { onlyTrashed: true },
+    );
 
     const outcome = await this.repos.nodes.permanentlyDeleteSubtrees({
       ownerId,
-      rootPaths: nodes.map((n) => n.path),
+      nodeIds: uniqueIds,
+      rootPaths,
+      requireTrashed: true,
     });
-
-    if (outcome.blobKeysToDelete.length > 0) {
-      await this.storage.deleteMany(outcome.blobKeysToDelete);
-      if (this.thumbnailCache) {
-        await Promise.all(
-          outcome.blobKeysToDelete
-            .filter((key) => key.startsWith("thumbs/"))
-            .map((key) => this.thumbnailCache?.delete(key).catch(() => undefined)),
-        );
-      }
+    if (outcome.rejectedNotTrashed) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        400,
+        "Only items in Trash can be permanently deleted.",
+      );
     }
+
+    await this.abortStorageUploads(abortedUploads);
+    await this.cleanupDeletedBlobs(outcome.blobKeysToDelete);
 
     return {
       deletedCount: outcome.deletedCount,
@@ -495,18 +570,11 @@ export class NodeService {
   }
 
   public async emptyTrash(ownerId: string): Promise<{ deletedCount: number; freedBytes: number }> {
+    // Claim active upload sessions BEFORE permanentlyDeleteAllTrashed cascades shares -> upload_sessions
+    const abortedUploads = await this.repos.uploadSessions.claimActiveForAllTrashed(ownerId);
     const outcome = await this.repos.nodes.permanentlyDeleteAllTrashed(ownerId);
-
-    if (outcome.blobKeysToDelete.length > 0) {
-      await this.storage.deleteMany(outcome.blobKeysToDelete);
-      if (this.thumbnailCache) {
-        await Promise.all(
-          outcome.blobKeysToDelete
-            .filter((key) => key.startsWith("thumbs/"))
-            .map((key) => this.thumbnailCache?.delete(key).catch(() => undefined)),
-        );
-      }
-    }
+    await this.abortStorageUploads(abortedUploads);
+    await this.cleanupDeletedBlobs(outcome.blobKeysToDelete);
 
     return {
       deletedCount: outcome.deletedCount,
@@ -521,15 +589,18 @@ export class NodeService {
     forceProxy?: boolean | undefined;
     rangeHeader?: string | undefined;
     ifNoneMatch?: string | undefined;
+    headOnly?: boolean | undefined;
   }): Promise<StreamContentOutcome> {
     const node = await this.repos.nodes.findByIdForOwner(params.ownerId, params.nodeId);
     if (!node || node.deletedAt !== null || node.type !== "FILE" || !node.storageKey) {
       throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
     }
 
-    // Cloud direct-transfer mode (R2 / AWS S3 / Supabase Storage): offload bandwidth via short-lived Presigned GET
+    // Cloud direct-transfer mode (R2 / AWS S3 / Supabase Storage): offload bandwidth via short-lived Presigned GET.
+    // Never redirect HEAD requests to a GET-signed URL (S3 rejects HEAD on GET signatures with 403).
     if (
       !params.forceProxy &&
+      !params.headOnly &&
       this.storage.supportsPresignedUrls &&
       this.storage.getPresignedDownloadUrl
     ) {
@@ -574,16 +645,37 @@ export class NodeService {
     }
 
     const parsedRange = parseHttpByteRange(params.rangeHeader, fileSize);
-    const streamResult = await this.storage.getStream({
-      key: node.storageKey,
-      range: parsedRange ?? undefined,
-      knownSize: fileSize,
-    });
-
     const disposition = resolveContentDisposition({
       mimeType: node.mimeType,
       fileName: node.name,
       forceDownload: params.forceDownload,
+    });
+
+    if (params.headOnly) {
+      const contentLength = parsedRange ? parsedRange.end - parsedRange.start + 1 : fileSize;
+      const headers: Record<string, string> = {
+        "Content-Type": disposition.safeContentType,
+        "Content-Disposition": disposition.contentDispositionHeader,
+        "Accept-Ranges": "bytes",
+        "Content-Length": contentLength.toString(),
+        "Cache-Control": "private, no-cache",
+        ETag: etag,
+        ...disposition.securityHeaders,
+      };
+      if (parsedRange) {
+        headers["Content-Range"] = `bytes ${parsedRange.start}-${parsedRange.end}/${fileSize}`;
+      }
+      return {
+        kind: "head",
+        status: parsedRange ? 206 : 200,
+        headers,
+      };
+    }
+
+    const streamResult = await this.storage.getStream({
+      key: node.storageKey,
+      range: parsedRange ?? undefined,
+      knownSize: fileSize,
     });
 
     const headers: Record<string, string> = {
@@ -747,6 +839,7 @@ export class NodeService {
     nodeId: string,
     ifNoneMatch?: string | undefined,
     requestedVersion?: string | undefined,
+    headOnly?: boolean | undefined,
   ): Promise<StreamContentOutcome> {
     const node = await this.repos.nodes.findByIdForOwner(ownerId, nodeId);
     if (
@@ -766,6 +859,7 @@ export class NodeService {
       thumbnailVersion: computeThumbnailVersion(node.thumbnailKey),
       requestedVersion,
       ifNoneMatch,
+      headOnly,
     });
     if (!outcome) {
       throw new AppError("NODE_NOT_FOUND", 404, "Thumbnail not available.");
@@ -780,6 +874,7 @@ export class NodeService {
   public async createArchiveZipStream(params: {
     ownerId: string;
     nodeIds: readonly string[];
+    signal?: AbortSignal | undefined;
   }): Promise<ArchiveZipStreamResult> {
     const uniqueIds = [...new Set(params.nodeIds)];
     const selectedRoots = await this.repos.nodes.findManyByIdsForOwner(params.ownerId, uniqueIds);
@@ -795,12 +890,14 @@ export class NodeService {
     const allSubtreeNodes = await this.repos.nodes.listActiveSubtreeNodes({
       ownerId: params.ownerId,
       rootPaths: selectedRoots.map((n) => n.path),
+      limit: MAX_ARCHIVE_NODES + 1,
     });
 
     return buildArchiveZipStream({
       storage: this.storage,
       selectedRoots,
       allSubtreeNodes,
+      signal: params.signal,
     });
   }
 
@@ -822,6 +919,31 @@ export class NodeService {
       fileName: node.name,
       storageKey: node.storageKey,
       fileSize: node.size,
+      maxExtractBytes: settings.archive_max_extract_bytes,
+      rarEnabled: settings.archive_rar_enabled,
+      maxRarBytes: settings.archive_rar_max_bytes,
+      signal: params.signal,
+    });
+  }
+
+  public async headArchiveEntryForOwner(params: {
+    readonly ownerId: string;
+    readonly nodeId: string;
+    readonly entryPath: string;
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<{ readonly fileName: string; readonly declaredSize: number }> {
+    if (!this.archiveInspector) {
+      throw new AppError("ARCHIVE_FORMAT_DISABLED", 501, "Archive preview is not enabled.");
+    }
+    const node = await this.repos.nodes.findByIdForOwner(params.ownerId, params.nodeId);
+    if (!node || node.deletedAt !== null || node.type !== "FILE" || !node.storageKey) {
+      throw new AppError("NODE_NOT_FOUND", 404, "File not found.");
+    }
+    const settings = await this.repos.settings.getAll();
+    return this.archiveInspector.headArchiveEntry({
+      storageKey: node.storageKey,
+      fileSize: node.size,
+      entryPath: params.entryPath,
       maxExtractBytes: settings.archive_max_extract_bytes,
       rarEnabled: settings.archive_rar_enabled,
       maxRarBytes: settings.archive_rar_max_bytes,

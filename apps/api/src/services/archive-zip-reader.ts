@@ -316,7 +316,7 @@ export async function inspectZipArchive(params: {
 
   while (cursor + 46 <= cdBytes.byteLength) {
     if (cdView.getUint32(cursor, true) !== CENTRAL_DIR_HEADER_SIGNATURE) {
-      break;
+      throw new AppError("INVALID_ARCHIVE", 422, "Corrupted ZIP central directory header.");
     }
 
     if (entries.length >= limits.maxEntries) {
@@ -392,10 +392,6 @@ export async function inspectZipArchive(params: {
       !suspiciousRatio &&
       offsetValid;
 
-    if (!isDirectory && !isSymlink) {
-      totalUncompressedSize += resolved.uncompressedSize;
-    }
-
     const dto: ArchiveEntryDto = {
       path: normalized.path,
       name: normalized.name,
@@ -415,8 +411,12 @@ export async function inspectZipArchive(params: {
       compressionMethod,
     };
 
-    // Keep first safe entry if duplicate paths exist in a crafted archive
+    // Keep first safe entry if duplicate paths exist in a crafted archive, and only
+    // accumulate uncompressed size once per unique entry path.
     if (!entriesByPath.has(dto.path)) {
+      if (!isDirectory && !isSymlink) {
+        totalUncompressedSize += resolved.uncompressedSize;
+      }
       entriesByPath.set(dto.path, parsedEntry);
       entries.push(parsedEntry);
       approxBytes += dto.path.length * 2 + 192;

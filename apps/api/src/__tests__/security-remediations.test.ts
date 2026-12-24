@@ -616,7 +616,22 @@ describe("Security Audit Remediations (VEX-SEC-014..020)", () => {
       expect(partRes.status).toBe(200);
       const part = UploadedPartDtoSchema.parse(await partRes.json());
 
-      // Owner permanently deletes SubFolder -> PG ON DELETE SET NULL clears upload_sessions.parent_id
+      // Direct permanent delete on an active (non-trashed) folder is rejected (400 VALIDATION_ERROR)
+      const activeDelRes = await app.request(`${APP_ORIGIN}/api/nodes/permanent`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({ nodeIds: [subFolder.id] }),
+      });
+      expect(activeDelRes.status).toBe(400);
+
+      // Owner trashes then permanently deletes SubFolder -> upload session aborted & folder gone
+      const trashRes = await app.request(`${APP_ORIGIN}/api/nodes/trash`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({ nodeIds: [subFolder.id] }),
+      });
+      expect(trashRes.status).toBe(200);
+
       const delRes = await app.request(`${APP_ORIGIN}/api/nodes/permanent`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
@@ -1415,6 +1430,285 @@ describe("Security Remediations: Rate Limiter Isolation & Proxy Header Hardening
       expect(tooDeepRes.status).toBe(400);
       const deepBody = (await tooDeepRes.json()) as { error?: { code?: string } };
       expect(deepBody.error?.code).toBe("VALIDATION_ERROR");
+    } finally {
+      await thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
+
+  it("closes Plan 017: HEAD maxDownloads preservation, guest pending-quota isolation, downgrade/trash upload abort & trashed share unlock block", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-plan017-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      DATA_DIR: tempDir,
+      STORAGE_DRIVER: "local",
+    });
+    const db = await initializeDatabase(env);
+    const storage = new LocalDiskAdapter(join(tempDir, "blobs"));
+    const { app, thumbnailService } = createApp({ env, db, storage });
+
+    try {
+      // Bootstrap admin + regular owner with tight 10 KiB quota
+      const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          name: "Admin",
+          email: "admin-p17@vexel.local",
+          password: "admin-strong-password",
+        }),
+      });
+      expect(setupRes.status).toBe(201);
+      const adminCookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+      const adminUser = await db.repos.users.findByEmail("admin-p17@vexel.local");
+      if (!adminUser) throw new Error("Expected admin user");
+      await db.repos.users.updateUserAdmin({ userId: adminUser.id, storageQuota: 10_000 });
+      await db.repos.settings.set("storage_plan_bytes", 10_000);
+
+      // Create shared folder
+      const folderRes = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({ parentId: null, name: "SharedDrop" }),
+      });
+      expect(folderRes.status).toBe(201);
+      const { node: folder } = (await folderRes.json()) as { node: { id: string } };
+
+      // 1. Upload a small file & verify HEAD on /api/s/:token/nodes/:id/content does NOT burn maxDownloads: 1
+      const initFile = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({
+          parentId: folder.id,
+          fileName: "doc.txt",
+          mimeType: "text/plain",
+          totalSize: 12,
+        }),
+      });
+      expect(initFile.status).toBe(201);
+      const { uploadId: fileUploadId } = (await initFile.json()) as { uploadId: string };
+      const partRes = await app.request(`${APP_ORIGIN}/api/uploads/${fileUploadId}/part/1`, {
+        method: "PUT",
+        headers: { Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: "hello world!",
+      });
+      expect(partRes.status).toBe(200);
+      const { etag } = (await partRes.json()) as { etag: string };
+      const compRes = await app.request(`${APP_ORIGIN}/api/uploads/${fileUploadId}/complete`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({ parts: [{ partNumber: 1, etag }] }),
+      });
+      expect(compRes.status).toBe(201);
+      const { node: uploadedFile } = (await compRes.json()) as { node: { id: string } };
+
+      const fileShareRes = await app.request(`${APP_ORIGIN}/api/shares`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({
+          nodeId: uploadedFile.id,
+          permission: "VIEWER",
+          allowDownload: true,
+          maxDownloads: 1,
+        }),
+      });
+      expect(fileShareRes.status).toBe(201);
+      const { share: fileShare } = (await fileShareRes.json()) as { share: { token: string } };
+
+      // Send 3 HEAD requests before GET
+      for (let i = 0; i < 3; i += 1) {
+        const headRes = await app.request(
+          `${APP_ORIGIN}/api/s/${fileShare.token}/nodes/${uploadedFile.id}/content?download=1`,
+          { method: "HEAD" },
+        );
+        expect(headRes.status).toBe(200);
+        expect(headRes.headers.get("content-length")).toBe("12");
+      }
+      // First real GET succeeds, second hits 410
+      const get1 = await app.request(
+        `${APP_ORIGIN}/api/s/${fileShare.token}/nodes/${uploadedFile.id}/content?download=1`,
+      );
+      expect(get1.status).toBe(200);
+      expect(await get1.text()).toBe("hello world!");
+      const get2 = await app.request(
+        `${APP_ORIGIN}/api/s/${fileShare.token}/nodes/${uploadedFile.id}/content?download=1`,
+      );
+      expect(get2.status).toBe(410);
+
+      // 2. Guest EDITOR share: guest reserves almost entire 10 KiB owner & workspace quota via fake initUpload
+      const editorShareRes = await app.request(`${APP_ORIGIN}/api/shares`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({
+          nodeId: folder.id,
+          permission: "EDITOR",
+          allowDownload: true,
+        }),
+      });
+      expect(editorShareRes.status).toBe(201);
+      const { share: editorShare } = (await editorShareRes.json()) as {
+        share: { id: string; token: string };
+      };
+
+      const guestInit1 = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: APP_ORIGIN,
+        },
+        body: JSON.stringify({
+          parentId: null,
+          shareToken: editorShare.token,
+          fileName: "guest-big-1.bin",
+          mimeType: "application/octet-stream",
+          totalSize: 5_000,
+        }),
+      });
+      expect(guestInit1.status).toBe(201);
+
+      const guestInit2 = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: APP_ORIGIN,
+        },
+        body: JSON.stringify({
+          parentId: null,
+          shareToken: editorShare.token,
+          fileName: "guest-big-2.bin",
+          mimeType: "application/octet-stream",
+          totalSize: 4_900,
+        }),
+      });
+      expect(guestInit2.status).toBe(201);
+
+      // Guest trying to reserve beyond quota is still blocked (413)
+      const guestOverQuota = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: APP_ORIGIN,
+        },
+        body: JSON.stringify({
+          parentId: null,
+          shareToken: editorShare.token,
+          fileName: "guest-overflow.bin",
+          mimeType: "application/octet-stream",
+          totalSize: 200,
+        }),
+      });
+      expect(guestOverQuota.status).toBe(413);
+
+      // CRITICAL: Owner's own upload MUST NOT be locked out by guest's fake pending reservations!
+      const ownerInit = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({
+          parentId: null,
+          fileName: "owner-important.bin",
+          mimeType: "application/octet-stream",
+          totalSize: 4_000,
+        }),
+      });
+      expect(ownerInit.status).toBe(201);
+      const { uploadId: ownerUploadId } = (await ownerInit.json()) as { uploadId: string };
+      await app.request(`${APP_ORIGIN}/api/uploads/${ownerUploadId}`, {
+        method: "DELETE",
+        headers: { Origin: APP_ORIGIN, Cookie: adminCookie },
+      });
+
+      // 3. Downgrading EDITOR -> VIEWER immediately aborts active guest upload sessions
+      const usageBeforeDowngrade = await db.repos.uploadSessions.getActiveUsageForOwner(
+        adminUser.id,
+      );
+      expect(usageBeforeDowngrade.guestCount).toBe(2);
+
+      const downgradeRes = await app.request(`${APP_ORIGIN}/api/shares/${editorShare.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({ permission: "VIEWER" }),
+      });
+      expect(downgradeRes.status).toBe(200);
+
+      const usageAfterDowngrade = await db.repos.uploadSessions.getActiveUsageForOwner(
+        adminUser.id,
+      );
+      expect(usageAfterDowngrade.guestCount).toBe(0);
+      expect(usageAfterDowngrade.guestPendingBytes).toBe(0);
+
+      // 4. Trashing a folder immediately aborts active upload sessions targeting that folder
+      const targetUploadRes = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({
+          parentId: folder.id,
+          fileName: "pending-in-folder.bin",
+          mimeType: "application/octet-stream",
+          totalSize: 1_000,
+        }),
+      });
+      expect(targetUploadRes.status).toBe(201);
+      expect((await db.repos.uploadSessions.getActiveUsageForOwner(adminUser.id)).ownerCount).toBe(
+        1,
+      );
+
+      // Also create a password-protected share on `folder` to verify unlockShare after trashing
+      const pwShareRes = await app.request(`${APP_ORIGIN}/api/shares`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({
+          nodeId: folder.id,
+          permission: "VIEWER",
+          allowDownload: true,
+          password: "secret-share-password",
+        }),
+      });
+      expect(pwShareRes.status).toBe(201);
+      const { share: pwShare } = (await pwShareRes.json()) as { share: { token: string } };
+
+      // Trash the folder
+      const trashRes = await app.request(`${APP_ORIGIN}/api/nodes/trash`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({ nodeIds: [folder.id] }),
+      });
+      expect(trashRes.status).toBe(200);
+
+      // Active upload targeting trashed folder must be aborted immediately
+      expect((await db.repos.uploadSessions.getActiveUsageForOwner(adminUser.id)).ownerCount).toBe(
+        0,
+      );
+
+      // 5. unlockShare MUST reject trashed share (404, no cookie even with valid password)
+      const unlockTrashed = await app.request(`${APP_ORIGIN}/api/s/${pwShare.token}/unlock`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({ password: "secret-share-password" }),
+      });
+      expect(unlockTrashed.status).toBe(404);
+      expect(unlockTrashed.headers.get("set-cookie")).toBeNull();
+
+      // Restore folder -> unlock succeeds (200 + Set-Cookie)
+      const restoreRes = await app.request(`${APP_ORIGIN}/api/nodes/restore`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: adminCookie },
+        body: JSON.stringify({ nodeIds: [folder.id] }),
+      });
+      expect(restoreRes.status).toBe(200);
+
+      const unlockRestored = await app.request(`${APP_ORIGIN}/api/s/${pwShare.token}/unlock`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({ password: "secret-share-password" }),
+      });
+      expect(unlockRestored.status).toBe(200);
+      expect(unlockRestored.headers.get("set-cookie")).toContain("vexel_share_");
     } finally {
       await thumbnailService.stop();
       await db.close();

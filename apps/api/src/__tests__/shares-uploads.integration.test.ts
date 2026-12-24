@@ -1006,12 +1006,44 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
     expect(deletedKeys[0]).toStartWith("blobs/");
   });
 
-  it("prevents concurrent upload completion TOCTOU quota race and cleans up rejected orphaned blob", async () => {
+  it("prevents concurrent upload init and completion TOCTOU quota races and cleans up rejected orphaned blob", async () => {
     await db.repos.settings.set("default_quota_bytes", 1000);
     const { bob, bobCookie } = await seedAliceAndBob();
     expect(bob.storageQuota).toBe(1000);
 
-    // Initialize two 700-byte uploads simultaneously (both pass early /init check: 0 + 700 <= 1000)
+    // 1. Atomic /init reservation blocks two simultaneous 700-byte inits on a 1000-byte quota
+    const [raceInit1, raceInit2] = await Promise.all([
+      app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: bobCookie, Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          parentId: null,
+          fileName: "init-race-a.bin",
+          mimeType: "application/octet-stream",
+          totalSize: 700,
+        }),
+      }),
+      app.request(`${APP_ORIGIN}/api/uploads/init`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Cookie: bobCookie, Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          parentId: null,
+          fileName: "init-race-b.bin",
+          mimeType: "application/octet-stream",
+          totalSize: 700,
+        }),
+      }),
+    ]);
+    expect([raceInit1.status, raceInit2.status].sort((a, b) => a - b)).toEqual([201, 413]);
+    const winnerRes = raceInit1.status === 201 ? raceInit1 : raceInit2;
+    const winnerSession = UploadSessionDtoSchema.parse(await winnerRes.json());
+    await app.request(`${APP_ORIGIN}/api/uploads/${winnerSession.uploadId}`, {
+      method: "DELETE",
+      headers: { Cookie: bobCookie, Origin: APP_ORIGIN },
+    });
+
+    // 2. Initialize two 500-byte uploads (500 + 500 <= 1000), then lower quota to 700 mid-flight
+    //    to exercise the atomic /complete quota race and orphan blob cleanup.
     const [init1, init2] = await Promise.all([
       app.request(`${APP_ORIGIN}/api/uploads/init`, {
         method: "POST",
@@ -1020,7 +1052,7 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
           parentId: null,
           fileName: "race-a.bin",
           mimeType: "application/octet-stream",
-          totalSize: 700,
+          totalSize: 500,
         }),
       }),
       app.request(`${APP_ORIGIN}/api/uploads/init`, {
@@ -1030,7 +1062,7 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
           parentId: null,
           fileName: "race-b.bin",
           mimeType: "application/octet-stream",
-          totalSize: 700,
+          totalSize: 500,
         }),
       }),
     ]);
@@ -1039,7 +1071,9 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
     const s1 = UploadSessionDtoSchema.parse(await init1.json());
     const s2 = UploadSessionDtoSchema.parse(await init2.json());
 
-    const payload = new Uint8Array(700).fill(0x5a);
+    await db.repos.users.updateUserAdmin({ userId: bob.id, storageQuota: 700 });
+
+    const payload = new Uint8Array(500).fill(0x5a);
     const [p1Res, p2Res] = await Promise.all([
       app.request(`${APP_ORIGIN}/api/uploads/${s1.uploadId}/part/1`, {
         method: "PUT",
@@ -1082,7 +1116,7 @@ describe("Share Capability Links, Anti-IDOR Penetration & Resumable Multipart Up
       storage.stat(row2Before.storageKey),
     ]);
     expect([stat1 !== null, stat2 !== null].filter(Boolean)).toHaveLength(1);
-    expect((await db.repos.users.findById(bob.id))?.storageUsed).toBe(700);
+    expect((await db.repos.users.findById(bob.id))?.storageUsed).toBe(500);
   });
 
   it("accounts for pending active upload bytes in quota, isolates guest session cap from owner, and aborts share uploads on revoke (Plan 012)", async () => {

@@ -541,4 +541,61 @@ describe("Phase 2 Hardened RAR4/RAR5 Reader & Multi-Container Staging Security",
       else process.env.S3_SECRET_ACCESS_KEY = prevS3Secret;
     }
   });
+
+  it("blocks mixed-attribute RAR symlinks/hardlinks and marks duplicate RAR paths non-extractable (Plan 020)", () => {
+    const sltOutput = [
+      "----------",
+      "Path = mixed-symlink.txt",
+      "Folder = -",
+      "Size = 12",
+      "Packed Size = 12",
+      "Attributes = L_ lrwxrwxrwx",
+      "",
+      "Path = win-reparse.txt",
+      "Folder = -",
+      "Size = 12",
+      "Packed Size = 12",
+      "Attributes = LA",
+      "",
+      "Path = hardlink.txt",
+      "Folder = -",
+      "Size = 12",
+      "Packed Size = 12",
+      "Attributes = A",
+      "Hard Link = target.txt",
+      "",
+      "Path = versioned.txt",
+      "Folder = -",
+      "Size = 100",
+      "Packed Size = 80",
+      "Attributes = A",
+      "",
+      "Path = versioned.txt",
+      "Folder = -",
+      "Size = 200",
+      "Packed Size = 150",
+      "Attributes = A",
+      "",
+      "Path = normal.txt",
+      "Folder = -",
+      "Size = 50",
+      "Packed Size = 40",
+      "Attributes = _ -rw-r--r--",
+      "",
+    ].join("\n");
+
+    const parsed = parse7zSltOutput(sltOutput, DEFAULT_ARCHIVE_SECURITY_LIMITS, 4096);
+    expect(parsed.entriesByPath.get("mixed-symlink.txt")?.dto.isSymlink).toBe(true);
+    expect(parsed.entriesByPath.get("mixed-symlink.txt")?.dto.extractable).toBe(false);
+    expect(parsed.entriesByPath.get("win-reparse.txt")?.dto.isSymlink).toBe(true);
+    expect(parsed.entriesByPath.get("win-reparse.txt")?.dto.extractable).toBe(false);
+    expect(parsed.entriesByPath.get("hardlink.txt")?.dto.isSymlink).toBe(true);
+    expect(parsed.entriesByPath.get("hardlink.txt")?.dto.extractable).toBe(false);
+
+    // Duplicate RAR path must be marked non-extractable (prevents 7zz -so concatenation) and size not double-counted
+    expect(parsed.entriesByPath.get("versioned.txt")?.dto.extractable).toBe(false);
+    expect(parsed.entriesByPath.get("normal.txt")?.dto.isSymlink).toBe(false);
+    expect(parsed.entriesByPath.get("normal.txt")?.dto.extractable).toBe(true);
+    expect(parsed.totalUncompressedSize).toBe(150); // 100 (versioned v1) + 50 (normal)
+  });
 });

@@ -189,6 +189,7 @@ export async function resolveThumbnailOutcome(params: {
   /** Legacy fallback if thumbnailVersion is omitted. */
   readonly updatedAt?: string | number | undefined;
   readonly ifNoneMatch?: string | undefined;
+  readonly headOnly?: boolean | undefined;
 }): Promise<HttpStreamOutcome | null> {
   const activeVersion = params.thumbnailVersion ?? computeThumbnailVersion(params.thumbnailKey);
   const etag = computeStrongEtag([
@@ -209,6 +210,36 @@ export async function resolveThumbnailOutcome(params: {
 
   if (matchesIfNoneMatch(params.ifNoneMatch, etag)) {
     return { kind: "not-modified", headers: baseHeaders };
+  }
+
+  // HEAD requests must never download full S3 objects or open local file streams.
+  if (params.headOnly) {
+    if (params.storage.supportsPresignedUrls && params.cache) {
+      const cached = await params.cache.get(params.thumbnailKey);
+      if (cached) {
+        void cached.stream.cancel().catch(() => undefined);
+        return {
+          kind: "head",
+          status: 200,
+          headers: {
+            "Content-Type": "image/webp",
+            "Content-Length": cached.size.toString(),
+            ...baseHeaders,
+          },
+        };
+      }
+    }
+    const stat = await params.storage.stat(params.thumbnailKey);
+    if (!stat) return null;
+    return {
+      kind: "head",
+      status: 200,
+      headers: {
+        "Content-Type": "image/webp",
+        "Content-Length": stat.size.toString(),
+        ...baseHeaders,
+      },
+    };
   }
 
   // S3/R2 path: serve via bounded in-memory LRU cache to avoid repeated R2 Class B reads.

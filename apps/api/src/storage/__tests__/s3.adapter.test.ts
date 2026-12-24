@@ -137,8 +137,19 @@ function startInMemoryS3Server(bucketName: string) {
       // Multipart complete: POST /<bucket>/<key>?uploadId=ID
       if (req.method === "POST" && url.searchParams.has("uploadId")) {
         const uploadId = url.searchParams.get("uploadId") ?? "";
+        if (uploadId === "invalid-part-test-id") {
+          return new Response(
+            "<Error><Code>InvalidPart</Code><Message>One or more of the specified parts could not be found.</Message></Error>",
+            { status: 400, headers: { "Content-Type": "application/xml" } },
+          );
+        }
         const session = uploads.get(uploadId);
-        if (!session) return new Response(null, { status: 404 });
+        if (!session) {
+          return new Response(
+            "<Error><Code>NoSuchUpload</Code><Message>The specified upload does not exist.</Message></Error>",
+            { status: 404, headers: { "Content-Type": "application/xml" } },
+          );
+        }
         const ordered = [...session.parts.entries()].sort((a, b) => a[0] - b[0]);
         const totalLength = ordered.reduce((acc, [, buf]) => acc + buf.byteLength, 0);
         const combined = new Uint8Array(totalLength);
@@ -459,5 +470,31 @@ describe("S3CompatibleAdapter (R2 / AWS S3 / Supabase / MinIO Protocol)", () => 
     const stored = s3Server.objects.get(`tenant-alpha/${key}`);
     expect(stored).toBeDefined();
     expect(stored?.contentType).toBe("application/octet-stream");
+  });
+
+  it("maps NoSuchUpload and InvalidPart on completeMultipartUpload cleanly without 500s (Plan 020)", async () => {
+    const key = `blobs/${Bun.randomUUIDv7()}`;
+    await expect(
+      adapter.completeMultipartUpload({
+        key,
+        providerUploadId: "nonexistent-upload-id-xyz",
+        parts: [{ partNumber: 1, etag: '"fake"' }],
+      }),
+    ).rejects.toMatchObject({
+      status: 404,
+      code: "UPLOAD_SESSION_NOT_FOUND",
+      details: { nonReopenable: true },
+    });
+
+    await expect(
+      adapter.completeMultipartUpload({
+        key,
+        providerUploadId: "invalid-part-test-id",
+        parts: [{ partNumber: 1, etag: '"mismatch"' }],
+      }),
+    ).rejects.toMatchObject({
+      status: 400,
+      code: "UPLOAD_PART_MISMATCH",
+    });
   });
 });

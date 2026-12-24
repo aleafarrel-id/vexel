@@ -186,6 +186,14 @@ export class ThumbnailService {
     }
 
     await this.cache?.put(thumbKey, webpUint8).catch(() => undefined);
+    // Guard against concurrent client thumbnail uploads racing on different content hashes:
+    // if a newer write already superseded `thumbKey`, delete our losing blob immediately.
+    const latestNode = await this.repos.nodes.findByIdForOwner(params.ownerId, params.nodeId);
+    if (latestNode?.thumbnailKey && latestNode.thumbnailKey !== thumbKey) {
+      await this.cache?.delete(thumbKey).catch(() => undefined);
+      await this.storage.delete(thumbKey).catch(() => undefined);
+      return { thumbnailStatus: "READY", thumbnailKey: latestNode.thumbnailKey };
+    }
     if (existingNode.thumbnailKey && existingNode.thumbnailKey !== thumbKey) {
       await this.cache?.delete(existingNode.thumbnailKey).catch(() => undefined);
       await this.storage.delete(existingNode.thumbnailKey).catch(() => undefined);
@@ -372,13 +380,22 @@ export class ThumbnailService {
         await this.cache?.put(thumbKey, webpUint8).catch(() => undefined);
       }
     } catch (err) {
-      const nextStatus = claimedAttempts >= MAX_THUMBNAIL_ATTEMPTS ? "FAILED" : "PENDING";
+      const msg = err instanceof Error ? err.message : String(err);
+      const isDeterministicDecodeFailure =
+        /input buffer|unsupported image format|corrupt|premature end|pixel limit|exceeds pixel limit|vips|bad seek|exceeded maximum allowed/i.test(
+          msg,
+        );
+      const nextStatus =
+        isDeterministicDecodeFailure || claimedAttempts >= MAX_THUMBNAIL_ATTEMPTS
+          ? "FAILED"
+          : "PENDING";
       this.logger.warn(
         {
           err,
           nodeId: job.nodeId,
           mimeType: job.mimeType,
           attempts: claimedAttempts,
+          isDeterministicDecodeFailure,
           nextStatus,
         },
         "Thumbnail generation failed",

@@ -24,6 +24,7 @@ import { zodHook } from "../middleware/validate";
 import type { NodeService } from "../services/node.service";
 import type { HonoAppBindings } from "../types/context";
 import {
+  createArchiveExtractHeadResponse,
   createArchiveExtractResponse,
   createZipArchiveResponse,
   sendStreamOutcome,
@@ -188,6 +189,7 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
           forceProxy,
           rangeHeader: c.req.header("range"),
           ifNoneMatch: c.req.header("if-none-match"),
+          headOnly: c.req.method === "HEAD",
         });
 
         return sendStreamOutcome(c, outcome);
@@ -201,6 +203,7 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
         id,
         c.req.header("if-none-match"),
         c.req.query("v"),
+        c.req.method === "HEAD",
       );
       return sendStreamOutcome(c, outcome);
     })
@@ -254,6 +257,7 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
           await deps.nodeService.createArchiveZipStream({
             ownerId: user.id,
             nodeIds,
+            signal: c.req.raw.signal,
           });
 
         return createZipArchiveResponse(stream, archiveFileName, {
@@ -286,6 +290,15 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
         const user = c.get("user");
         const { id } = c.req.valid("param");
         const { entryPath } = c.req.valid("query");
+        if (c.req.method === "HEAD") {
+          const meta = await deps.nodeService.headArchiveEntryForOwner({
+            ownerId: user.id,
+            nodeId: id,
+            entryPath,
+            signal: c.req.raw.signal,
+          });
+          return createArchiveExtractHeadResponse(meta.fileName, meta.declaredSize);
+        }
         const extracted = await deps.nodeService.extractArchiveEntryForOwner({
           ownerId: user.id,
           nodeId: id,

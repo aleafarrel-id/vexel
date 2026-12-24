@@ -1248,4 +1248,165 @@ describe("Archive Preview & Single-File Streaming (360-degree Security, Durabili
     });
     expect(await new Response(nfdExtracted.stream).text()).toBe("macos-nfd-payload");
   });
+
+  it("handles HEAD bursts on owner and public-share archive-extract without leaking semaphores or burning maxDownloads (Plan 017)", async () => {
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      DATA_DIR: tempDir,
+      STORAGE_DRIVER: "local",
+    });
+    const { app } = createApp({ env, db, storage });
+
+    const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        name: "Alice",
+        email: "alice-head@example.com",
+        password: "Password1234!",
+      }),
+    });
+    expect(setupRes.status).toBe(201);
+    const aliceCookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+    const zipBytes = buildCustomZip([
+      { name: "hello.txt", data: new TextEncoder().encode("hello-from-head-test"), method: 8 },
+    ]);
+    const zipNodeId = await uploadFile({
+      app,
+      cookie: aliceCookie,
+      fileName: "bundle.zip",
+      bytes: zipBytes,
+      mimeType: "application/zip",
+    });
+
+    // 1. Fire 12 consecutive HEAD requests (> default zipSemaphore maxConcurrent = 6)
+    for (let i = 0; i < 12; i += 1) {
+      const headRes = await app.request(
+        `${APP_ORIGIN}/api/nodes/${zipNodeId}/archive-extract?entryPath=hello.txt`,
+        { method: "HEAD", headers: { Cookie: aliceCookie } },
+      );
+      expect(headRes.status).toBe(200);
+      expect(headRes.headers.get("content-type")).toBe("application/octet-stream");
+      expect(headRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(headRes.headers.get("content-security-policy")).toBe("default-src 'none'; sandbox");
+      expect(headRes.headers.get("content-disposition")).toContain("attachment");
+      expect(headRes.headers.get("content-length")).toBe(String("hello-from-head-test".length));
+      expect(await headRes.text()).toBe("");
+    }
+
+    // Subsequent GET preview & extract must still succeed immediately (zero semaphore leak)
+    const ownerPreview = await app.request(`${APP_ORIGIN}/api/nodes/${zipNodeId}/archive-preview`, {
+      headers: { Cookie: aliceCookie },
+    });
+    expect(ownerPreview.status).toBe(200);
+    const ownerGet = await app.request(
+      `${APP_ORIGIN}/api/nodes/${zipNodeId}/archive-extract?entryPath=hello.txt`,
+      { headers: { Cookie: aliceCookie } },
+    );
+    expect(ownerGet.status).toBe(200);
+    expect(await ownerGet.text()).toBe("hello-from-head-test");
+
+    // 2. Public share with maxDownloads: 1 — 10 HEAD probes must NOT deadlock or burn maxDownloads
+    const shareRes = await app.request(`${APP_ORIGIN}/api/shares`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: aliceCookie },
+      body: JSON.stringify({
+        nodeId: zipNodeId,
+        permission: "VIEWER",
+        allowDownload: true,
+        maxDownloads: 1,
+      }),
+    });
+    expect(shareRes.status).toBe(201);
+    const { share } = (await shareRes.json()) as { share: { token: string } };
+
+    for (let i = 0; i < 10; i += 1) {
+      const headShareRes = await app.request(
+        `${APP_ORIGIN}/api/s/${share.token}/nodes/${zipNodeId}/archive-extract?entryPath=hello.txt`,
+        { method: "HEAD" },
+      );
+      expect(headShareRes.status).toBe(200);
+      expect(headShareRes.headers.get("content-length")).toBe(
+        String("hello-from-head-test".length),
+      );
+    }
+
+    // Real GET #1 succeeds (uses the 1 allowed download), GET #2 returns 410
+    const firstGet = await app.request(
+      `${APP_ORIGIN}/api/s/${share.token}/nodes/${zipNodeId}/archive-extract?entryPath=hello.txt`,
+    );
+    expect(firstGet.status).toBe(200);
+    expect(await firstGet.text()).toBe("hello-from-head-test");
+
+    const secondGet = await app.request(
+      `${APP_ORIGIN}/api/s/${share.token}/nodes/${zipNodeId}/archive-extract?entryPath=hello.txt`,
+    );
+    expect(secondGet.status).toBe(410);
+  });
+
+  it("rejects corrupted ZIP central directory with 422 INVALID_ARCHIVE and deduplicates duplicate-path uncompressed size (Plan 020)", async () => {
+    const validZip = buildCustomZip([
+      { name: "dup.txt", data: new TextEncoder().encode("1234567890"), method: 0 },
+      { name: "dup.txt", data: new TextEncoder().encode("1234567890"), method: 0 },
+    ]);
+    // 1. Duplicate entry path must NOT double-count totalUncompressedSize
+    await storage.putStream({
+      key: "blobs/dup-zip.zip",
+      contentLength: validZip.byteLength,
+      mimeType: "application/zip",
+      stream: new ReadableStream({
+        start(c) {
+          c.enqueue(validZip);
+          c.close();
+        },
+      }),
+    });
+    const inspector = new ArchiveInspectorService(storage);
+    const dupPreview = await inspector.inspectArchive({
+      nodeId: "node-dup",
+      fileName: "dup.zip",
+      storageKey: "blobs/dup-zip.zip",
+      fileSize: validZip.byteLength,
+    });
+    expect(dupPreview.entries).toHaveLength(1);
+    expect(dupPreview.totalUncompressedSize).toBe(10);
+
+    // 2. Corrupt the Central Directory signature (0x02014b50 -> 0x00000000) while keeping EOCD intact
+    const corruptedZip = new Uint8Array(validZip);
+    const view = new DataView(corruptedZip.buffer);
+    let cdPos = -1;
+    for (let i = 0; i <= corruptedZip.byteLength - 4; i += 1) {
+      if (view.getUint32(i, true) === 0x02014b50) {
+        cdPos = i;
+        break;
+      }
+    }
+    expect(cdPos).toBeGreaterThan(0);
+    view.setUint32(cdPos, 0x00000000, true);
+
+    await storage.putStream({
+      key: "blobs/corrupt-cd.zip",
+      contentLength: corruptedZip.byteLength,
+      mimeType: "application/zip",
+      stream: new ReadableStream({
+        start(c) {
+          c.enqueue(corruptedZip);
+          c.close();
+        },
+      }),
+    });
+
+    await expect(
+      inspector.inspectArchive({
+        nodeId: "node-corrupt-cd",
+        fileName: "corrupt.zip",
+        storageKey: "blobs/corrupt-cd.zip",
+        fileSize: corruptedZip.byteLength,
+      }),
+    ).rejects.toMatchObject({ status: 422, code: "INVALID_ARCHIVE" });
+  });
 });

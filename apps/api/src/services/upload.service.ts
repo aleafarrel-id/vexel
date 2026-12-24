@@ -37,20 +37,27 @@ export class UploadService {
     private readonly thumbnailService?: ThumbnailService | undefined,
   ) {}
 
-  private async assertWithinWorkspacePlan(additionalBytes: number): Promise<void> {
+  private async assertWithinWorkspacePlan(
+    additionalBytes: number,
+    isGuest: boolean,
+  ): Promise<number> {
     const planBytes = await this.repos.settings.get("storage_plan_bytes");
-    if (planBytes <= 0) return;
-    const [stats, totalPendingBytes] = await Promise.all([
+    if (planBytes <= 0) return 0;
+    const [stats, globalPending] = await Promise.all([
       this.repos.users.getAdminStats(),
-      this.repos.uploadSessions.getTotalPendingBytes(),
+      this.repos.uploadSessions.getGlobalPendingBytes(),
     ]);
-    if (stats.totalStorageUsed + totalPendingBytes + additionalBytes > planBytes) {
+    const relevantPendingBytes = isGuest
+      ? globalPending.totalPendingBytes
+      : globalPending.ownerPendingBytes;
+    if (stats.totalStorageUsed + relevantPendingBytes + additionalBytes > planBytes) {
       throw new AppError(
         "QUOTA_EXCEEDED",
         413,
         "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
       );
     }
+    return planBytes;
   }
 
   private async requireActiveSession(params: {
@@ -100,7 +107,7 @@ export class UploadService {
       );
     }
 
-    // Early quota & account-active check against owner_id (authoritative atomic check runs at completion)
+    // Early quota & account-active check against owner_id (re-verified atomically in createWithLimits)
     const owner = await this.repos.users.findById(ownerId);
     if (!owner) throw new AppError("UNAUTHORIZED", 401, "Account not found.");
     if (!owner.isActive) {
@@ -110,10 +117,14 @@ export class UploadService {
         "This account has been suspended. Contact your administrator.",
       );
     }
+    const isGuest = Boolean(shareCtx);
     const usage = await this.repos.uploadSessions.getActiveUsageForOwner(ownerId);
+    const effectiveOwnerPendingBytes = isGuest
+      ? usage.ownerPendingBytes + usage.guestPendingBytes
+      : usage.ownerPendingBytes;
     if (
       owner.storageQuota !== -1 &&
-      owner.storageUsed + usage.totalPendingBytes + input.totalSize > owner.storageQuota
+      owner.storageUsed + effectiveOwnerPendingBytes + input.totalSize > owner.storageQuota
     ) {
       throw new AppError(
         "QUOTA_EXCEEDED",
@@ -122,9 +133,9 @@ export class UploadService {
       );
     }
 
-    await this.assertWithinWorkspacePlan(input.totalSize);
+    const workspacePlanBytes = await this.assertWithinWorkspacePlan(input.totalSize, isGuest);
 
-    if (shareCtx) {
+    if (isGuest) {
       if (usage.guestCount >= MAX_ACTIVE_GUEST_UPLOAD_SESSIONS_PER_OWNER) {
         throw new AppError(
           "RATE_LIMITED",
@@ -219,7 +230,7 @@ export class UploadService {
 
     let session: UploadSessionRow;
     try {
-      session = await this.repos.uploadSessions.create({
+      const outcome = await this.repos.uploadSessions.createWithLimits({
         ownerId,
         parentId: resolvedParentId,
         shareId: shareCtx?.share.id ?? null,
@@ -230,7 +241,49 @@ export class UploadService {
         totalParts,
         storageKey,
         providerUploadId,
+        maxOwnerSessions: MAX_ACTIVE_UPLOAD_SESSIONS_PER_OWNER,
+        maxGuestSessions: MAX_ACTIVE_GUEST_UPLOAD_SESSIONS_PER_OWNER,
+        workspacePlanBytes,
       });
+      if (!outcome.ok) {
+        if (outcome.reason === "OWNER_NOT_FOUND") {
+          throw new AppError("UNAUTHORIZED", 401, "Account not found.");
+        }
+        if (outcome.reason === "ACCOUNT_SUSPENDED") {
+          throw new AppError(
+            "ACCOUNT_SUSPENDED",
+            403,
+            "This account has been suspended. Contact your administrator.",
+          );
+        }
+        if (outcome.reason === "TOO_MANY_GUEST_SESSIONS") {
+          throw new AppError(
+            "RATE_LIMITED",
+            429,
+            "Too many guest uploads are currently in progress. Please wait for existing uploads to finish or cancel them.",
+          );
+        }
+        if (outcome.reason === "TOO_MANY_OWNER_SESSIONS") {
+          throw new AppError(
+            "RATE_LIMITED",
+            429,
+            "Too many uploads are currently in progress. Please wait for existing uploads to finish or cancel them.",
+          );
+        }
+        if (outcome.reason === "WORKSPACE_QUOTA_EXCEEDED") {
+          throw new AppError(
+            "QUOTA_EXCEEDED",
+            413,
+            "Workspace storage limit exceeded. Free up space or increase the limit in Workspace settings.",
+          );
+        }
+        throw new AppError(
+          "QUOTA_EXCEEDED",
+          413,
+          "Storage quota exceeded. Free up space or contact your administrator.",
+        );
+      }
+      session = outcome.session;
     } catch (err) {
       await this.storage
         .abortMultipartUpload({ key: storageKey, providerUploadId })
@@ -478,8 +531,32 @@ export class UploadService {
       if (err instanceof AppError && err.details?.nonReopenable === true) {
         await this.repos.uploadSessions.markAborted(session.id).catch(() => undefined);
       } else {
-        // Assembly did not finalize a live object; restore ACTIVE so the client can retry/upload missing parts.
-        await this.repos.uploadSessions.reopenClaimed(session.id).catch(() => undefined);
+        // Only restore ACTIVE if the target parent & guest EDITOR permission are still valid
+        // (avoids resurrecting a session whose folder was trashed or share downgraded mid-complete).
+        let canReopen = true;
+        if (session.shareId) {
+          const currentShare = await this.repos.shares.findById(session.shareId).catch(() => null);
+          if (!currentShare || currentShare.permission !== "EDITOR") {
+            canReopen = false;
+          }
+        }
+        if (canReopen && session.parentId !== null) {
+          const currentParent = await this.repos.nodes
+            .findByIdForOwner(params.ownerId, session.parentId)
+            .catch(() => null);
+          if (
+            !currentParent ||
+            currentParent.deletedAt !== null ||
+            currentParent.type !== "FOLDER"
+          ) {
+            canReopen = false;
+          }
+        }
+        if (canReopen) {
+          await this.repos.uploadSessions.reopenClaimed(session.id).catch(() => undefined);
+        } else {
+          await this.repos.uploadSessions.markAborted(session.id).catch(() => undefined);
+        }
       }
       throw err;
     }
@@ -532,7 +609,7 @@ export class UploadService {
         parentPath = parent.path;
       }
 
-      // Single atomic DB transaction: sibling conflict + global workspace plan + user quota + node insert
+      // Single atomic DB transaction: parent liveness + ShareScope + depth + fresh path + sibling conflict + quota + insert
       const nodeId = Bun.randomUUIDv7();
       const shouldGenerateThumb = Boolean(
         this.thumbnailService && isThumbnailableMime(session.mimeType),
@@ -550,10 +627,28 @@ export class UploadService {
         thumbnailStatus: shouldGenerateThumb ? "PENDING" : "NONE",
         checksumSha256: checksumSha256 ?? null,
         workspacePlanBytes: workspacePlanBytes > 0 ? workspacePlanBytes : undefined,
+        scopeRootId: params.shareCtx?.rootNode.id,
       });
 
       if (!insertOutcome.ok) {
         await cleanupOrphanedBlob();
+        if (insertOutcome.reason === "PARENT_NOT_FOUND") {
+          throw new AppError("NODE_NOT_FOUND", 404, "Destination folder is no longer available.");
+        }
+        if (insertOutcome.reason === "OUT_OF_SHARE_SCOPE") {
+          throw new AppError(
+            "NODE_OUT_OF_SHARE_SCOPE",
+            403,
+            "Destination folder is outside the shared scope.",
+          );
+        }
+        if (insertOutcome.reason === "MAX_DEPTH_EXCEEDED") {
+          throw new AppError(
+            "VALIDATION_ERROR",
+            400,
+            `Maximum folder nesting depth of ${MAX_FOLDER_DEPTH} exceeded.`,
+          );
+        }
         if (insertOutcome.reason === "WORKSPACE_QUOTA_EXCEEDED") {
           throw new AppError(
             "QUOTA_EXCEEDED",

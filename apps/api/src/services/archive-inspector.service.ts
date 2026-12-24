@@ -475,6 +475,92 @@ export class ArchiveInspectorService {
     };
   }
 
+  /**
+   * Validates an archive entry for `HEAD /archive-extract` probes without acquiring
+   * an extraction semaphore slot, spawning `7zz`, or opening a content stream.
+   */
+  public async headArchiveEntry(params: {
+    readonly storageKey: string;
+    readonly fileSize: number;
+    readonly entryPath: string;
+    readonly maxExtractBytes?: number | undefined;
+    readonly rarEnabled?: boolean | undefined;
+    readonly maxRarBytes?: number | undefined;
+    readonly signal?: AbortSignal | undefined;
+  }): Promise<{
+    readonly fileName: string;
+    readonly declaredSize: number;
+  }> {
+    if (this.draining) {
+      throw new AppError("ARCHIVE_BUSY", 503, "Server is shutting down.", { retryAfterSec: 5 });
+    }
+    const normalized = normalizeArchiveEntryPath(params.entryPath, this.limits);
+    if (!normalized) {
+      throw new AppError("VALIDATION_ERROR", 400, "Invalid archive entry path.");
+    }
+
+    const manifest = await this.resolveManifest({
+      storageKey: params.storageKey,
+      fileSize: params.fileSize,
+      rarEnabled: params.rarEnabled,
+      maxRarBytes: params.maxRarBytes,
+      signal: params.signal,
+    });
+
+    const entry = manifest.entriesByPath.get(normalized.path);
+    if (!entry) {
+      throw new AppError("NODE_NOT_FOUND", 404, "Requested file was not found inside the archive.");
+    }
+
+    const effectiveMaxExtractBytes = this.resolveEffectiveMaxExtractBytes(params.maxExtractBytes);
+    const { dto } = entry;
+    if (dto.isDirectory || dto.isSymlink) {
+      throw new AppError(
+        "UNSUPPORTED_ARCHIVE_ENTRY",
+        422,
+        "Directories and symbolic links cannot be extracted.",
+      );
+    }
+    if (dto.isEncrypted) {
+      throw new AppError(
+        "UNSUPPORTED_ARCHIVE_ENTRY",
+        422,
+        "Encrypted archive entries cannot be extracted online. Download the full archive instead.",
+      );
+    }
+    if (
+      manifest.format === "zip" &&
+      "compressionMethod" in entry &&
+      entry.compressionMethod !== 0 &&
+      entry.compressionMethod !== 8
+    ) {
+      throw new AppError(
+        "UNSUPPORTED_ARCHIVE_ENTRY",
+        422,
+        "This entry uses an unsupported compression method. Download the full archive instead.",
+      );
+    }
+    if (!dto.extractable) {
+      throw new AppError(
+        manifest.format === "zip" ? "ARCHIVE_TOO_LARGE" : "UNSUPPORTED_ARCHIVE_ENTRY",
+        manifest.format === "zip" ? 413 : 422,
+        "This entry cannot be extracted individually. Download the full archive instead.",
+      );
+    }
+    if (dto.size > effectiveMaxExtractBytes) {
+      throw new AppError(
+        "ARCHIVE_TOO_LARGE",
+        413,
+        "This file exceeds the maximum single-file extraction limit. Download the full archive instead.",
+      );
+    }
+
+    return {
+      fileName: dto.name,
+      declaredSize: dto.size,
+    };
+  }
+
   public async extractArchiveEntry(params: {
     readonly storageKey: string;
     readonly fileSize: number;
@@ -567,7 +653,16 @@ export class ArchiveInspectorService {
       }
 
       const releaseSlot = release;
+      let cleanedUp = false;
+      let started = false;
+      let unreadTimer: ReturnType<typeof setTimeout> | null = null;
       const cleanup = () => {
+        if (cleanedUp) return;
+        cleanedUp = true;
+        if (unreadTimer !== null) {
+          clearTimeout(unreadTimer);
+          unreadTimer = null;
+        }
         releaseSlot();
         this.activeControllers.delete(internalController);
         params.signal?.removeEventListener("abort", onExternalAbort);
@@ -576,8 +671,30 @@ export class ArchiveInspectorService {
       // Wrap stream so semaphore slot is released as soon as streaming finishes, errors, or cancels
       const reader = rawStream.getReader();
       handedOff = true;
+
+      // Defense-in-depth: if the caller aborts or drops the ReadableStream without ever
+      // reading from it, guarantee the semaphore slot and underlying reader are released.
+      const abortUnreadStream = () => {
+        if (cleanedUp) return;
+        internalController.abort();
+        void reader.cancel().catch(() => undefined);
+        cleanup();
+      };
+      internalController.signal.addEventListener("abort", abortUnreadStream, { once: true });
+      unreadTimer = setTimeout(() => {
+        if (!started) abortUnreadStream();
+      }, 30_000);
+      unreadTimer.unref?.();
+
       const managedStream = new ReadableStream<Uint8Array>({
         async pull(controller) {
+          if (!started) {
+            started = true;
+            if (unreadTimer !== null) {
+              clearTimeout(unreadTimer);
+              unreadTimer = null;
+            }
+          }
           try {
             const { done, value } = await reader.read();
             if (done) {
