@@ -5,6 +5,7 @@ import type { AppEnv } from "./config/env";
 import { resolveAppSecret } from "./config/secret";
 import type { DatabaseContext } from "./db";
 import { HousekeepingJob } from "./jobs/housekeeping.job";
+import { MetricsRegistry } from "./lib/metrics";
 import { createCompressionMiddleware } from "./middleware/compress.middleware";
 import { createCsrfMiddleware } from "./middleware/csrf.middleware";
 import {
@@ -12,6 +13,7 @@ import {
   createSecurityHeadersMiddleware,
   notFoundHandler,
 } from "./middleware/error.middleware";
+import { createObservabilityMiddleware } from "./middleware/observability.middleware";
 import { SlidingWindowRateLimiter } from "./middleware/rate-limit.middleware";
 import { createAdminRoutes } from "./routes/admin.route";
 import { createAuthRoutes } from "./routes/auth.route";
@@ -44,8 +46,10 @@ export function createApp(deps: AppDependencies) {
   const logger =
     deps.logger ??
     pino({
-      level: deps.env.NODE_ENV === "test" ? "silent" : "info",
+      level: deps.env.NODE_ENV === "test" ? "silent" : deps.env.LOG_LEVEL,
     });
+
+  const metrics = new MetricsRegistry();
 
   const instanceId = deps.instanceId ?? Bun.randomUUIDv7();
   let internalDraining = false;
@@ -141,6 +145,14 @@ export function createApp(deps: AppDependencies) {
 
   baseApp.use("*", createSecurityHeadersMiddleware(deps.env));
   baseApp.use("*", createCompressionMiddleware());
+  baseApp.use(
+    "/api/*",
+    createObservabilityMiddleware({
+      env: deps.env,
+      logger,
+      metrics,
+    }),
+  );
 
   // Build the allowed-origin set from FRONTEND_URL + any extra ALLOWED_ORIGINS.
   // We reflect the matched origin back (instead of a wildcard) so credentials work
@@ -193,6 +205,13 @@ export function createApp(deps: AppDependencies) {
         authService,
         archiveInspector,
         rateLimiter: authRateLimiter,
+        metrics,
+        metricsSources: {
+          getThumbnailCacheStats: () => ({
+            bytes: thumbnailCache.sizeBytes,
+            items: thumbnailCache.entryCount,
+          }),
+        },
         isDraining,
       }),
     )
@@ -249,6 +268,7 @@ export function createApp(deps: AppDependencies) {
     housekeepingJob,
     thumbnailCache,
     rateLimiter: authRateLimiter,
+    metrics,
     logger,
   };
 }

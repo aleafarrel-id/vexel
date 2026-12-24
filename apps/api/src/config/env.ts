@@ -19,6 +19,17 @@ export const EnvSchema = z
     TRUST_PROXY: BooleanStringSchema.default(false),
     /** Set true only when traffic passes exclusively through Cloudflare (trusts CF-Connecting-IP). */
     TRUST_CLOUDFLARE: BooleanStringSchema.default(false),
+    /** Structured logger verbosity (overridden to silent under NODE_ENV=test unless explicitly set). */
+    LOG_LEVEL: z.enum(["fatal", "error", "warn", "info", "debug", "silent"]).default("info"),
+    /**
+     * Controls HTTP access logging overhead:
+     * - `errors-and-slow` (default): logs only 4xx/5xx responses and requests >= 1000ms (zero noise on normal traffic)
+     * - `all`: logs all API requests (excluding `/api/health*`)
+     * - `off`: disables HTTP access logs completely
+     */
+    ACCESS_LOG_MODE: z.enum(["errors-and-slow", "all", "off"]).default("errors-and-slow"),
+    /** Optional bearer token (>=16 chars) allowing Prometheus scrapers to fetch GET /api/metrics without an admin session. */
+    METRICS_TOKEN: z.string().min(16).optional(),
 
     DB_DRIVER: z.enum(["sqlite", "postgres"]).default("sqlite"),
     SQLITE_PATH: z.string().min(1).default("./data/db/vexel.sqlite"),

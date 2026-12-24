@@ -10,7 +10,7 @@ import { createStorageAdapter } from "./storage/factory";
 
 const env = parseEnv();
 const logger = pino({
-  level: env.NODE_ENV === "production" ? "info" : "debug",
+  level: env.LOG_LEVEL,
 });
 
 const db = await initializeDatabase(env);

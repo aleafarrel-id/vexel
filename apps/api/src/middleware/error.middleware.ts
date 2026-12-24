@@ -135,8 +135,9 @@ export function createErrorHandler(logger: Logger): ErrorHandler {
     logger.error(
       {
         err,
+        requestId: c.get("requestId"),
         method: c.req.method,
-        path: c.req.path,
+        path: c.req.path.replace(/^\/api\/s\/[^/]+/, "/api/s/:token"),
       },
       "Unhandled API error",
     );

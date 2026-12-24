@@ -1,10 +1,13 @@
+import { timingSafeEqual } from "node:crypto";
 import { zValidator } from "@hono/zod-validator";
 import { SetupRequestSchema } from "@vexel/shared";
 import { type Context, Hono } from "hono";
 import { deleteCookie, setCookie } from "hono/cookie";
 import { type AppEnv, resolveCookieSecure } from "../config/env";
 import type { DatabaseContext } from "../db";
-import { createRequireAuth } from "../middleware/auth.middleware";
+import { AppError } from "../errors/app-error";
+import type { MetricsRegistry, MetricsSnapshotSources } from "../lib/metrics";
+import { authenticateSession, createRequireAuth } from "../middleware/auth.middleware";
 import {
   type SlidingWindowRateLimiter,
   createRateLimitMiddleware,
@@ -51,6 +54,17 @@ export function clearSessionCookie(c: Context, env: AppEnv): void {
   });
 }
 
+function hasValidMetricsBearerToken(
+  authHeader: string | undefined,
+  configuredToken: string | undefined,
+): boolean {
+  if (!configuredToken || !authHeader || !authHeader.startsWith("Bearer ")) return false;
+  const expectedBuf = Buffer.from(configuredToken, "utf8");
+  const providedBuf = Buffer.from(authHeader.slice(7), "utf8");
+  if (expectedBuf.length !== providedBuf.length) return false;
+  return timingSafeEqual(expectedBuf, providedBuf);
+}
+
 export interface SystemRouteDeps {
   readonly env: AppEnv;
   readonly db: DatabaseContext;
@@ -58,6 +72,8 @@ export interface SystemRouteDeps {
   readonly authService: AuthService;
   readonly archiveInspector?: ArchiveInspectorService | undefined;
   readonly rateLimiter: SlidingWindowRateLimiter;
+  readonly metrics?: MetricsRegistry | undefined;
+  readonly metricsSources?: MetricsSnapshotSources | undefined;
   readonly isDraining?: (() => boolean) | undefined;
 }
 
@@ -170,5 +186,24 @@ export function createSystemRoutes(deps: SystemRouteDeps) {
 
       writeSessionCookie(c, result.rawSessionToken, deps.env);
       return c.json({ user: result.user }, 201);
+    })
+    .get("/metrics", async (c) => {
+      const authorizedByToken = hasValidMetricsBearerToken(
+        c.req.header("authorization"),
+        deps.env.METRICS_TOKEN,
+      );
+
+      if (!authorizedByToken) {
+        const { user } = await authenticateSession(c, deps.db.repos);
+        if (user.role !== "ADMIN") {
+          throw new AppError("FORBIDDEN", 403, "Administrator access is required.");
+        }
+      }
+
+      const body = deps.metrics ? deps.metrics.renderPrometheus(deps.metricsSources) : "";
+      return c.body(body, 200, {
+        "Content-Type": "text/plain; version=0.0.4; charset=utf-8",
+        "Cache-Control": "no-store",
+      });
     });
 }

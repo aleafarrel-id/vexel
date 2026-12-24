@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 - Database-backed persistent rate limiting (`rate_limit_buckets`, SQLite & PostgreSQL with RLS + hourly housekeeping purge) shared across multi-container replicas without Redis for auth, setup, password reset, account deletion, and share unlock routes.
+- Lightweight observability: `X-Request-Id` response correlation, low-overhead `ACCESS_LOG_MODE=errors-and-slow` structured logging (redacting `/api/s/:token`), and O(1)-memory `GET /api/metrics` Prometheus endpoint gated by `ADMIN` session or `METRICS_TOKEN`.
+- Real infrastructure CI integration suite (`real-infra.integration.test.ts` + GitHub Actions `postgres:17.4-alpine` & `rustfs:1.0.7` service job) testing live PostgreSQL migrations, S3 Range/Multipart/Presigned transfers, Archive Preview, natural sort, and multi-replica rate limits.
 
 ### Fixed
 - Eliminated login account-lockout DoS by replacing the hard global per-email 429 bucket with a failure-tracked `(IP + email)` cap (reset on clean login) plus bounded progressive backoff for distributed multi-IP credential stuffing.
