@@ -4,6 +4,7 @@ import type { DatabaseBackupOptions, Repositories } from "../db";
 import { UPLOAD_SESSION_TTL_MS } from "../db/repositories/upload-session.repo";
 import type { ThumbnailService } from "../services/thumbnail.service";
 import type { StorageAdapter } from "../storage/adapter";
+import type { ThumbnailCache } from "../storage/thumbnail-cache";
 
 const DEFAULT_INTERVAL_MS = 60 * 60 * 1000; // Hourly
 const DEFAULT_LEASE_TTL_MS = 5 * 60 * 1000; // 5-minute lease in job_locks
@@ -20,6 +21,7 @@ export interface HousekeepingJobDeps {
   readonly leaseTtlMs?: number | undefined;
   readonly stuckPendingAgeMs?: number | undefined;
   readonly thumbnailService?: ThumbnailService | undefined;
+  readonly thumbnailCache?: ThumbnailCache | undefined;
   readonly intervalMs?: number | undefined;
   readonly backupDatabase?:
     | ((options?: DatabaseBackupOptions) => Promise<string | null>)
@@ -64,6 +66,7 @@ export class HousekeepingJob {
   private readonly leaseTtlMs: number;
   private readonly stuckPendingAgeMs: number;
   private readonly thumbnailService: ThumbnailService | undefined;
+  private readonly thumbnailCache: ThumbnailCache | undefined;
   private readonly intervalMs: number;
   private readonly backupDatabase:
     | ((options?: DatabaseBackupOptions) => Promise<string | null>)
@@ -87,6 +90,7 @@ export class HousekeepingJob {
       deps.stuckPendingAgeMs ?? DEFAULT_STUCK_PENDING_AGE_MS,
     );
     this.thumbnailService = deps.thumbnailService;
+    this.thumbnailCache = deps.thumbnailCache;
     this.intervalMs = deps.intervalMs ?? DEFAULT_INTERVAL_MS;
     this.backupDatabase = deps.backupDatabase;
     this.sweepArchiveTempFiles = deps.sweepArchiveTempFiles;
@@ -242,13 +246,14 @@ export class HousekeepingJob {
 
       const cutoffMs = now - this.trashRetentionDays * MS_PER_DAY;
       const expiredTrashRoots = await this.repos.nodes.listExpiredTrashedRoots(cutoffMs, 200);
-      const rootsByOwner = new Map<string, string[]>();
+      const rootsByOwner = new Map<string, { ids: string[]; paths: string[] }>();
       for (const root of expiredTrashRoots) {
-        const list = rootsByOwner.get(root.ownerId);
-        if (list) {
-          list.push(root.path);
+        const entry = rootsByOwner.get(root.ownerId);
+        if (entry) {
+          entry.ids.push(root.id);
+          entry.paths.push(root.path);
         } else {
-          rootsByOwner.set(root.ownerId, [root.path]);
+          rootsByOwner.set(root.ownerId, { ids: [root.id], paths: [root.path] });
         }
       }
 
@@ -256,10 +261,31 @@ export class HousekeepingJob {
       let freedBytes = 0;
       const blobsToDelete: string[] = [];
 
-      for (const [ownerId, rootPaths] of rootsByOwner.entries()) {
+      for (const [ownerId, group] of rootsByOwner.entries()) {
+        // Claim active uploads ONLY inside still-trashed subtrees before deleting expired trash.
+        const abortedUploads = await this.repos.uploadSessions.claimActiveForNodeSubtrees(
+          ownerId,
+          group.paths,
+          { onlyTrashed: true },
+        );
+        for (const upload of abortedUploads) {
+          if (!upload.providerUploadId) continue;
+          await this.storage
+            .abortMultipartUpload({
+              key: upload.storageKey,
+              providerUploadId: upload.providerUploadId,
+            })
+            .catch(() => undefined);
+        }
+
+        // Enforce `requireTrashed: true` and `deletedBeforeMs: cutoffMs` atomically inside the tx
+        // so any folder concurrently restored by the user is NEVER deleted.
         const outcome = await this.repos.nodes.permanentlyDeleteSubtrees({
           ownerId,
-          rootPaths,
+          nodeIds: group.ids,
+          rootPaths: group.paths,
+          requireTrashed: true,
+          deletedBeforeMs: cutoffMs,
           now,
         });
         trashedNodesPurged += outcome.deletedCount;
@@ -274,6 +300,13 @@ export class HousekeepingJob {
             "Failed to remove some expired trash blobs during housekeeping",
           );
         });
+        if (this.thumbnailCache) {
+          await Promise.all(
+            blobsToDelete
+              .filter((key) => key.startsWith("thumbs/"))
+              .map((key) => this.thumbnailCache?.delete(key).catch(() => undefined)),
+          );
+        }
       }
 
       let thumbnailsRecovered = 0;

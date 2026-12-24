@@ -256,7 +256,7 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
       });
 
       const expired = await db.repos.nodes.listExpiredTrashedRoots(now - 30 * dayMs);
-      expect(expired).toEqual([{ ownerId: userId, path: `/${oldId}/` }]);
+      expect(expired).toEqual([{ id: oldId, ownerId: userId, path: `/${oldId}/` }]);
     });
 
     it("enforces atomic last-active-admin protection and collects storage/upload keys on deleteUserAccount", async () => {

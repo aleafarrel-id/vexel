@@ -105,6 +105,7 @@ export function createApp(deps: AppDependencies) {
     trashRetentionDays: deps.env.TRASH_RETENTION_DAYS,
     instanceId,
     thumbnailService,
+    thumbnailCache,
     backupDatabase: deps.db.backup
       ? (options) => deps.db.backup?.(options) ?? Promise.resolve(null)
       : undefined,

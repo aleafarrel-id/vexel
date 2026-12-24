@@ -1,8 +1,14 @@
-import { type BreadcrumbItem, MAX_FOLDER_DEPTH, getPathDepth } from "@vexel/shared";
+import {
+  type BreadcrumbItem,
+  MAX_FOLDER_DEPTH,
+  getPathDepth,
+  isWithinMaterializedPath,
+} from "@vexel/shared";
 import {
   type SQL,
   and,
   asc,
+  desc,
   eq,
   gte,
   inArray,
@@ -18,19 +24,30 @@ import { nodesPg, usersPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
 import type { NodeRow } from "../schema/types";
 import {
+  type CreateFolderAtomicOutcome,
   type InsertFileNodeOutcome,
   type MoveSubtreesOutcome,
   type NodeRepository,
   type PermanentDeleteOutcome,
+  type RenameNodeAtomicOutcome,
   TRASH_ROOT_ONLY_SQL,
   buildNextCursor,
   decodeCursor,
   deduplicateRootPaths,
   escapeLikePattern,
+  isForeignKeyConstraintError,
+  isUniqueConstraintError,
+  normalizeSiblingNameKey,
   resolveRestoredName,
   summarizePermanentDeletion,
 } from "./node.repo.types";
 import { mapPgNodeRow, toPgDate } from "./pg-mappers";
+
+type PgTransaction = Parameters<Parameters<AnyPgDatabase["transaction"]>[0]>[0];
+
+async function acquireOwnerTreeLock(tx: PgTransaction, ownerId: string): Promise<void> {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('vexel_tree_' || ${ownerId}))`);
+}
 
 function pgNaturalSortSql(expr: SQL | typeof nodesPg.name): SQL<string> {
   return sql<string>`COALESCE((SELECT string_agg(CASE WHEN m.match[1] ~ '^[0-9]+$' THEN CASE WHEN length(m.match[1]) < 20 THEN lpad(m.match[1], 20, '0') ELSE m.match[1] END ELSE LOWER(m.match[1]) END, '' ORDER BY m.ord) FROM regexp_matches(${expr}, '([0-9]+|[^0-9]+)', 'g') WITH ORDINALITY AS m(match, ord)), '')`;
@@ -157,12 +174,12 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
     },
 
     async searchActive(params) {
-      const escaped = escapeLikePattern(params.query.trim().toLowerCase());
+      const escaped = escapeLikePattern(normalizeSiblingNameKey(params.query.trim()));
       const pattern = `%${escaped}%`;
       const conditions = [
         eq(nodesPg.ownerId, params.ownerId),
         isNull(nodesPg.deletedAt),
-        sql`LOWER(${nodesPg.name}) LIKE ${pattern} ESCAPE '\\'`,
+        sql`${nodesPg.nameLower} LIKE ${pattern} ESCAPE '\\'`,
       ];
       if (params.type) {
         conditions.push(eq(nodesPg.type, params.type));
@@ -178,11 +195,12 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
     },
 
     async hasActiveSiblingConflict(params) {
+      const nameLower = normalizeSiblingNameKey(params.name);
       const conditions = [
         eq(nodesPg.ownerId, params.ownerId),
         isNull(nodesPg.deletedAt),
         params.parentId === null ? isNull(nodesPg.parentId) : eq(nodesPg.parentId, params.parentId),
-        sql`LOWER(${nodesPg.name}) = LOWER(${params.name})`,
+        eq(nodesPg.nameLower, nameLower),
       ];
       if (params.excludeNodeId) {
         conditions.push(ne(nodesPg.id, params.excludeNodeId));
@@ -215,6 +233,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           parentId: input.parentId,
           type: "FOLDER",
           name: input.name,
+          nameLower: normalizeSiblingNameKey(input.name),
           path: input.path,
           size: 0,
           mimeType: null,
@@ -234,100 +253,294 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
       return mapPgNodeRow(created);
     },
 
+    async createFolderAtomic(input) {
+      const nowDate = toPgDate(input.now ?? Date.now());
+      const nameLower = normalizeSiblingNameKey(input.name);
+      try {
+        return await db.transaction(async (tx): Promise<CreateFolderAtomicOutcome> => {
+          await acquireOwnerTreeLock(tx, input.ownerId);
+
+          let scopeRootPath: string | null = null;
+          if (input.scopeRootId) {
+            const [scopeRoot] = await tx
+              .select({
+                id: nodesPg.id,
+                type: nodesPg.type,
+                path: nodesPg.path,
+                deletedAt: nodesPg.deletedAt,
+              })
+              .from(nodesPg)
+              .where(and(eq(nodesPg.id, input.scopeRootId), eq(nodesPg.ownerId, input.ownerId)))
+              .limit(1);
+            if (!scopeRoot || scopeRoot.deletedAt !== null || scopeRoot.type !== "FOLDER") {
+              return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+            }
+            scopeRootPath = scopeRoot.path;
+          }
+
+          let parentPath = "/";
+          if (input.parentId !== null) {
+            const [parent] = await tx
+              .select({
+                id: nodesPg.id,
+                type: nodesPg.type,
+                path: nodesPg.path,
+                deletedAt: nodesPg.deletedAt,
+              })
+              .from(nodesPg)
+              .where(and(eq(nodesPg.id, input.parentId), eq(nodesPg.ownerId, input.ownerId)))
+              .limit(1);
+            if (!parent || parent.deletedAt !== null || parent.type !== "FOLDER") {
+              return { ok: false, reason: "PARENT_NOT_FOUND" };
+            }
+            if (
+              scopeRootPath !== null &&
+              input.scopeRootId &&
+              !isWithinMaterializedPath({
+                rootId: input.scopeRootId,
+                rootPath: scopeRootPath,
+                targetId: parent.id,
+                targetPath: parent.path,
+              })
+            ) {
+              return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+            }
+            parentPath = parent.path;
+          } else if (scopeRootPath !== null) {
+            return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+          }
+
+          if (getPathDepth(parentPath) + 1 > MAX_FOLDER_DEPTH) {
+            return { ok: false, reason: "MAX_DEPTH_EXCEEDED" };
+          }
+
+          const parentPredicate =
+            input.parentId === null
+              ? isNull(nodesPg.parentId)
+              : eq(nodesPg.parentId, input.parentId);
+          const [conflict] = await tx
+            .select({ id: nodesPg.id })
+            .from(nodesPg)
+            .where(
+              and(
+                eq(nodesPg.ownerId, input.ownerId),
+                isNull(nodesPg.deletedAt),
+                parentPredicate,
+                eq(nodesPg.nameLower, nameLower),
+              ),
+            )
+            .limit(1);
+          if (conflict) {
+            return { ok: false, reason: "NAME_CONFLICT" };
+          }
+
+          const freshPath = `${parentPath}${input.id}/`;
+          const [created] = await tx
+            .insert(nodesPg)
+            .values({
+              id: input.id,
+              ownerId: input.ownerId,
+              parentId: input.parentId,
+              type: "FOLDER",
+              name: input.name,
+              nameLower,
+              path: freshPath,
+              size: 0,
+              mimeType: null,
+              storageKey: null,
+              thumbnailKey: null,
+              thumbnailStatus: "NONE",
+              checksumSha256: null,
+              isStarred: input.isStarred ?? false,
+              deletedAt: null,
+              createdAt: nowDate,
+              updatedAt: nowDate,
+            })
+            .returning();
+          if (!created) {
+            throw new Error("Failed to insert folder node.");
+          }
+          return { ok: true, node: mapPgNodeRow(created) };
+        });
+      } catch (err) {
+        if (isUniqueConstraintError(err)) return { ok: false, reason: "NAME_CONFLICT" };
+        if (isForeignKeyConstraintError(err)) return { ok: false, reason: "PARENT_NOT_FOUND" };
+        throw err;
+      }
+    },
+
     async insertFileNodeWithQuota(input) {
       const now = input.createdAt ?? Date.now();
       const nowDate = toPgDate(now);
       const fileSize = input.size ?? 0;
+      const nameLower = normalizeSiblingNameKey(input.name);
 
-      return db.transaction(async (tx): Promise<InsertFileNodeOutcome> => {
-        const parentPredicate =
-          input.parentId === null ? isNull(nodesPg.parentId) : eq(nodesPg.parentId, input.parentId);
-
-        const [conflict] = await tx
-          .select({ id: nodesPg.id })
-          .from(nodesPg)
-          .where(
-            and(
-              eq(nodesPg.ownerId, input.ownerId),
-              isNull(nodesPg.deletedAt),
-              parentPredicate,
-              sql`LOWER(${nodesPg.name}) = LOWER(${input.name})`,
-            ),
-          )
-          .limit(1);
-
-        if (conflict) {
-          return { ok: false, reason: "NAME_CONFLICT" };
-        }
-
-        if (fileSize > 0) {
-          if (input.workspacePlanBytes !== undefined && input.workspacePlanBytes > 0) {
-            // Serialize concurrent workspace-cap updates across replicas via transaction-scoped advisory lock
+      try {
+        return await db.transaction(async (tx): Promise<InsertFileNodeOutcome> => {
+          // Strict lock ordering: global workspace quota lock (when needed) before per-owner tree lock.
+          if (
+            fileSize > 0 &&
+            input.workspacePlanBytes !== undefined &&
+            input.workspacePlanBytes > 0
+          ) {
             await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('vexel_workspace_quota'))`);
-            const [totals] = await tx
+          }
+          await acquireOwnerTreeLock(tx, input.ownerId);
+
+          let scopeRootPath: string | null = null;
+          if (input.scopeRootId) {
+            const [scopeRoot] = await tx
               .select({
-                totalUsed: sql<string>`COALESCE(SUM(${usersPg.storageUsed}), 0)::text`,
+                id: nodesPg.id,
+                type: nodesPg.type,
+                path: nodesPg.path,
+                deletedAt: nodesPg.deletedAt,
               })
-              .from(usersPg);
-            const currentTotalUsed = Number(totals?.totalUsed ?? 0);
-            if (currentTotalUsed + fileSize > input.workspacePlanBytes) {
-              return { ok: false, reason: "WORKSPACE_QUOTA_EXCEEDED" };
+              .from(nodesPg)
+              .where(and(eq(nodesPg.id, input.scopeRootId), eq(nodesPg.ownerId, input.ownerId)))
+              .limit(1);
+            if (!scopeRoot || scopeRoot.deletedAt !== null || scopeRoot.type !== "FOLDER") {
+              return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+            }
+            scopeRootPath = scopeRoot.path;
+          }
+
+          let parentPath = "/";
+          if (input.parentId !== null) {
+            const [parent] = await tx
+              .select({
+                id: nodesPg.id,
+                type: nodesPg.type,
+                path: nodesPg.path,
+                deletedAt: nodesPg.deletedAt,
+              })
+              .from(nodesPg)
+              .where(and(eq(nodesPg.id, input.parentId), eq(nodesPg.ownerId, input.ownerId)))
+              .limit(1);
+            if (!parent || parent.deletedAt !== null || parent.type !== "FOLDER") {
+              return { ok: false, reason: "PARENT_NOT_FOUND" };
+            }
+            if (
+              scopeRootPath !== null &&
+              input.scopeRootId &&
+              !isWithinMaterializedPath({
+                rootId: input.scopeRootId,
+                rootPath: scopeRootPath,
+                targetId: parent.id,
+                targetPath: parent.path,
+              })
+            ) {
+              return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+            }
+            parentPath = parent.path;
+          } else if (scopeRootPath !== null) {
+            return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+          }
+
+          if (getPathDepth(parentPath) + 1 > MAX_FOLDER_DEPTH) {
+            return { ok: false, reason: "MAX_DEPTH_EXCEEDED" };
+          }
+
+          const parentPredicate =
+            input.parentId === null
+              ? isNull(nodesPg.parentId)
+              : eq(nodesPg.parentId, input.parentId);
+
+          const [conflict] = await tx
+            .select({ id: nodesPg.id })
+            .from(nodesPg)
+            .where(
+              and(
+                eq(nodesPg.ownerId, input.ownerId),
+                isNull(nodesPg.deletedAt),
+                parentPredicate,
+                eq(nodesPg.nameLower, nameLower),
+              ),
+            )
+            .limit(1);
+
+          if (conflict) {
+            return { ok: false, reason: "NAME_CONFLICT" };
+          }
+
+          if (fileSize > 0) {
+            if (input.workspacePlanBytes !== undefined && input.workspacePlanBytes > 0) {
+              const [totals] = await tx
+                .select({
+                  totalUsed: sql<string>`COALESCE(SUM(${usersPg.storageUsed}), 0)::text`,
+                })
+                .from(usersPg);
+              const currentTotalUsed = Number(totals?.totalUsed ?? 0);
+              if (currentTotalUsed + fileSize > input.workspacePlanBytes) {
+                return { ok: false, reason: "WORKSPACE_QUOTA_EXCEEDED" };
+              }
+            }
+
+            const quotaUpdate = await tx
+              .update(usersPg)
+              .set({
+                storageUsed: sql`${usersPg.storageUsed} + CAST(${fileSize} AS BIGINT)`,
+                updatedAt: nowDate,
+              })
+              .where(
+                and(
+                  eq(usersPg.id, input.ownerId),
+                  sql`(${usersPg.storageQuota} = -1 OR ${usersPg.storageUsed} + CAST(${fileSize} AS BIGINT) <= ${usersPg.storageQuota})`,
+                ),
+              )
+              .returning({ id: usersPg.id });
+
+            if (quotaUpdate.length === 0) {
+              return { ok: false, reason: "QUOTA_EXCEEDED" };
             }
           }
 
-          const quotaUpdate = await tx
-            .update(usersPg)
-            .set({
-              storageUsed: sql`${usersPg.storageUsed} + CAST(${fileSize} AS BIGINT)`,
-              updatedAt: nowDate,
+          // Always derive path from the live parent row inside the transaction (anti-TOCTOU)
+          const freshPath = `${parentPath}${input.id}/`;
+          const [created] = await tx
+            .insert(nodesPg)
+            .values({
+              id: input.id,
+              ownerId: input.ownerId,
+              parentId: input.parentId,
+              type: "FILE",
+              name: input.name,
+              nameLower,
+              path: freshPath,
+              size: fileSize,
+              mimeType: input.mimeType ?? "application/octet-stream",
+              storageKey: input.storageKey ?? null,
+              thumbnailKey: input.thumbnailKey ?? null,
+              thumbnailStatus: input.thumbnailStatus ?? "NONE",
+              checksumSha256: input.checksumSha256 ?? null,
+              isStarred: input.isStarred ?? false,
+              deletedAt: null,
+              createdAt: nowDate,
+              updatedAt: toPgDate(input.updatedAt ?? now),
             })
-            .where(
-              and(
-                eq(usersPg.id, input.ownerId),
-                sql`(${usersPg.storageQuota} = -1 OR ${usersPg.storageUsed} + CAST(${fileSize} AS BIGINT) <= ${usersPg.storageQuota})`,
-              ),
-            )
-            .returning({ id: usersPg.id });
+            .returning();
 
-          if (quotaUpdate.length === 0) {
-            return { ok: false, reason: "QUOTA_EXCEEDED" };
+          if (!created) {
+            throw new Error("Failed to insert file node.");
           }
-        }
-
-        const [created] = await tx
-          .insert(nodesPg)
-          .values({
-            id: input.id,
-            ownerId: input.ownerId,
-            parentId: input.parentId,
-            type: "FILE",
-            name: input.name,
-            path: input.path,
-            size: fileSize,
-            mimeType: input.mimeType ?? "application/octet-stream",
-            storageKey: input.storageKey ?? null,
-            thumbnailKey: input.thumbnailKey ?? null,
-            thumbnailStatus: input.thumbnailStatus ?? "NONE",
-            checksumSha256: input.checksumSha256 ?? null,
-            isStarred: input.isStarred ?? false,
-            deletedAt: null,
-            createdAt: nowDate,
-            updatedAt: toPgDate(input.updatedAt ?? now),
-          })
-          .returning();
-
-        if (!created) {
-          throw new Error("Failed to insert file node.");
-        }
-        return { ok: true, node: mapPgNodeRow(created) };
-      });
+          return { ok: true, node: mapPgNodeRow(created) };
+        });
+      } catch (err) {
+        if (isUniqueConstraintError(err)) return { ok: false, reason: "NAME_CONFLICT" };
+        if (isForeignKeyConstraintError(err)) return { ok: false, reason: "PARENT_NOT_FOUND" };
+        throw err;
+      }
     },
 
     async renameNode(params) {
       const now = params.now ?? Date.now();
       const [updated] = await db
         .update(nodesPg)
-        .set({ name: params.newName, updatedAt: toPgDate(now) })
+        .set({
+          name: params.newName,
+          nameLower: normalizeSiblingNameKey(params.newName),
+          updatedAt: toPgDate(now),
+        })
         .where(
           and(
             eq(nodesPg.id, params.nodeId),
@@ -337,6 +550,93 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         )
         .returning();
       return updated ? mapPgNodeRow(updated) : null;
+    },
+
+    async renameNodeAtomic(params) {
+      const nowDate = toPgDate(params.now ?? Date.now());
+      const nameLower = normalizeSiblingNameKey(params.newName);
+      try {
+        return await db.transaction(async (tx): Promise<RenameNodeAtomicOutcome> => {
+          await acquireOwnerTreeLock(tx, params.ownerId);
+
+          const [existing] = await tx
+            .select()
+            .from(nodesPg)
+            .where(and(eq(nodesPg.id, params.nodeId), eq(nodesPg.ownerId, params.ownerId)))
+            .limit(1);
+          if (!existing || existing.deletedAt !== null) {
+            return { ok: false, reason: "NODE_NOT_FOUND" };
+          }
+
+          if (params.scopeRootId) {
+            const [scopeRoot] = await tx
+              .select({
+                id: nodesPg.id,
+                path: nodesPg.path,
+                deletedAt: nodesPg.deletedAt,
+              })
+              .from(nodesPg)
+              .where(and(eq(nodesPg.id, params.scopeRootId), eq(nodesPg.ownerId, params.ownerId)))
+              .limit(1);
+            if (!scopeRoot || scopeRoot.deletedAt !== null) {
+              return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+            }
+            if (existing.id === scopeRoot.id) {
+              return { ok: false, reason: "SHARE_ROOT_IMMUTABLE" };
+            }
+            if (
+              !isWithinMaterializedPath({
+                rootId: scopeRoot.id,
+                rootPath: scopeRoot.path,
+                targetId: existing.id,
+                targetPath: existing.path,
+              })
+            ) {
+              return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+            }
+          }
+
+          const parentPredicate =
+            existing.parentId === null
+              ? isNull(nodesPg.parentId)
+              : eq(nodesPg.parentId, existing.parentId);
+          const [conflict] = await tx
+            .select({ id: nodesPg.id })
+            .from(nodesPg)
+            .where(
+              and(
+                eq(nodesPg.ownerId, params.ownerId),
+                isNull(nodesPg.deletedAt),
+                parentPredicate,
+                eq(nodesPg.nameLower, nameLower),
+                ne(nodesPg.id, existing.id),
+              ),
+            )
+            .limit(1);
+          if (conflict) {
+            return { ok: false, reason: "NAME_CONFLICT" };
+          }
+
+          const [updated] = await tx
+            .update(nodesPg)
+            .set({ name: params.newName, nameLower, updatedAt: nowDate })
+            .where(
+              and(
+                eq(nodesPg.id, existing.id),
+                eq(nodesPg.ownerId, params.ownerId),
+                isNull(nodesPg.deletedAt),
+              ),
+            )
+            .returning();
+          if (!updated) {
+            return { ok: false, reason: "NODE_NOT_FOUND" };
+          }
+          return { ok: true, node: mapPgNodeRow(updated) };
+        });
+      } catch (err) {
+        if (isUniqueConstraintError(err)) return { ok: false, reason: "NAME_CONFLICT" };
+        throw err;
+      }
     },
 
     async setStarred(params) {
@@ -366,10 +666,8 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
 
       try {
         const movedCount = await db.transaction(async (tx): Promise<number> => {
-          // Serialize per-owner moves across concurrent transactions/replicas to prevent folder cycles.
-          await tx.execute(
-            sql`SELECT pg_advisory_xact_lock(hashtext('vexel_move_' || ${params.ownerId}))`,
-          );
+          // Serialize per-owner tree mutations across concurrent transactions/replicas.
+          await acquireOwnerTreeLock(tx, params.ownerId);
 
           let countMoved = 0;
           for (const move of params.moves) {
@@ -427,8 +725,10 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
               const maxDescendantDepth = Number(depthRow?.maxDepth ?? getPathDepth(freshOldPath));
               const maxRelativeDepth = Math.max(0, maxDescendantDepth - getPathDepth(freshOldPath));
               if (getPathDepth(freshNewPath) + maxRelativeDepth > MAX_FOLDER_DEPTH) {
-                throw new MoveAbortError({ ok: false, reason: "INVALID_NODE_MOVE" });
+                throw new MoveAbortError({ ok: false, reason: "MAX_DEPTH_EXCEEDED" });
               }
+            } else if (getPathDepth(freshNewPath) > MAX_FOLDER_DEPTH) {
+              throw new MoveAbortError({ ok: false, reason: "MAX_DEPTH_EXCEEDED" });
             }
 
             const parentPredicate =
@@ -443,7 +743,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
                   eq(nodesPg.ownerId, params.ownerId),
                   parentPredicate,
                   isNull(nodesPg.deletedAt),
-                  sql`LOWER(${nodesPg.name}) = LOWER(${source.name})`,
+                  eq(nodesPg.nameLower, normalizeSiblingNameKey(source.name)),
                   ne(nodesPg.id, source.id),
                 ),
               )
@@ -456,10 +756,25 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
               });
             }
 
-            await tx
-              .update(nodesPg)
-              .set({ parentId: move.newParentId, updatedAt: nowDate })
-              .where(and(eq(nodesPg.id, source.id), eq(nodesPg.ownerId, params.ownerId)));
+            try {
+              await tx
+                .update(nodesPg)
+                .set({
+                  parentId: move.newParentId,
+                  nameLower: normalizeSiblingNameKey(source.name),
+                  updatedAt: nowDate,
+                })
+                .where(and(eq(nodesPg.id, source.id), eq(nodesPg.ownerId, params.ownerId)));
+            } catch (updateErr) {
+              if (isUniqueConstraintError(updateErr)) {
+                throw new MoveAbortError({
+                  ok: false,
+                  reason: "NAME_CONFLICT",
+                  conflictingName: source.name,
+                });
+              }
+              throw updateErr;
+            }
 
             const oldLenPlusOne = freshOldPath.length + 1;
             const likePrefix = `${escapeLikePattern(freshOldPath)}%`;
@@ -489,24 +804,70 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
     },
 
     async trashSubtrees(params) {
-      const roots = deduplicateRootPaths(params.rootPaths);
-      if (roots.length === 0) return 0;
       const nowDate = toPgDate(params.now ?? Date.now());
-      const pathPredicates = roots.map(
-        (p) => sql`${nodesPg.path} LIKE ${`${escapeLikePattern(p)}%`} ESCAPE '\\'`,
-      );
-      const updated = await db
-        .update(nodesPg)
-        .set({ deletedAt: nowDate, updatedAt: nowDate })
-        .where(
-          and(
-            eq(nodesPg.ownerId, params.ownerId),
-            isNull(nodesPg.deletedAt),
-            or(...pathPredicates),
-          ),
-        )
-        .returning({ id: nodesPg.id });
-      return updated.length;
+      return db.transaction(async (tx): Promise<number> => {
+        await acquireOwnerTreeLock(tx, params.ownerId);
+
+        let roots: string[];
+        if (params.nodeIds && params.nodeIds.length > 0) {
+          let scopeRootPath: string | null = null;
+          if (params.scopeRootId) {
+            const [scopeRoot] = await tx
+              .select({
+                id: nodesPg.id,
+                path: nodesPg.path,
+                deletedAt: nodesPg.deletedAt,
+              })
+              .from(nodesPg)
+              .where(and(eq(nodesPg.id, params.scopeRootId), eq(nodesPg.ownerId, params.ownerId)))
+              .limit(1);
+            if (!scopeRoot || scopeRoot.deletedAt !== null) return 0;
+            scopeRootPath = scopeRoot.path;
+          }
+          const freshRows = await tx
+            .select({ id: nodesPg.id, path: nodesPg.path })
+            .from(nodesPg)
+            .where(
+              and(
+                eq(nodesPg.ownerId, params.ownerId),
+                isNull(nodesPg.deletedAt),
+                inArray(nodesPg.id, [...params.nodeIds]),
+              ),
+            );
+          const scopedRows = freshRows.filter((row) => {
+            if (!scopeRootPath || !params.scopeRootId) return true;
+            return (
+              row.id !== params.scopeRootId &&
+              isWithinMaterializedPath({
+                rootId: params.scopeRootId,
+                rootPath: scopeRootPath,
+                targetId: row.id,
+                targetPath: row.path,
+              })
+            );
+          });
+          roots = deduplicateRootPaths(scopedRows.map((r) => r.path));
+        } else {
+          roots = deduplicateRootPaths(params.rootPaths);
+        }
+        if (roots.length === 0) return 0;
+
+        const pathPredicates = roots.map(
+          (p) => sql`${nodesPg.path} LIKE ${`${escapeLikePattern(p)}%`} ESCAPE '\\'`,
+        );
+        const updated = await tx
+          .update(nodesPg)
+          .set({ deletedAt: nowDate, updatedAt: nowDate })
+          .where(
+            and(
+              eq(nodesPg.ownerId, params.ownerId),
+              isNull(nodesPg.deletedAt),
+              or(...pathPredicates),
+            ),
+          )
+          .returning({ id: nodesPg.id });
+        return updated.length;
+      });
     },
 
     async restoreSubtrees(params) {
@@ -514,6 +875,8 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
       const nowDate = toPgDate(params.now ?? Date.now());
 
       return db.transaction(async (tx): Promise<number> => {
+        await acquireOwnerTreeLock(tx, params.ownerId);
+
         let restoredTotal = 0;
         // Restore shallowest nodes first so descendants selected alongside an ancestor are
         // restored in place (skipped below) instead of being detached to the drive root.
@@ -527,25 +890,59 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           if (!currentRow || currentRow.deletedAt === null) continue;
           const node = mapPgNodeRow(currentRow);
 
-          let parentValid = false;
+          let activeParentPath: string | null = null;
           if (node.parentId !== null) {
             const [parent] = await tx
-              .select({ id: nodesPg.id, deletedAt: nodesPg.deletedAt })
+              .select({
+                id: nodesPg.id,
+                path: nodesPg.path,
+                deletedAt: nodesPg.deletedAt,
+              })
               .from(nodesPg)
               .where(and(eq(nodesPg.id, node.parentId), eq(nodesPg.ownerId, params.ownerId)))
               .limit(1);
-            parentValid = Boolean(parent && parent.deletedAt === null);
+            if (parent && parent.deletedAt === null) {
+              activeParentPath = parent.path;
+            }
           }
 
-          const detachToRoot = node.parentId !== null && !parentValid;
+          let detachToRoot = node.parentId !== null && activeParentPath === null;
+          const likePrefix = `${escapeLikePattern(node.path)}%`;
+
+          if (!detachToRoot && activeParentPath !== null) {
+            let maxRelativeDepth = 0;
+            if (node.type === "FOLDER") {
+              const [depthRow] = await tx
+                .select({
+                  maxDepth: sql<number>`COALESCE(MAX(LENGTH(${nodesPg.path}) - LENGTH(REPLACE(${nodesPg.path}, '/', '')) - 1), 0)`,
+                })
+                .from(nodesPg)
+                .where(
+                  and(
+                    eq(nodesPg.ownerId, params.ownerId),
+                    sql`${nodesPg.path} LIKE ${likePrefix} ESCAPE '\\'`,
+                  ),
+                );
+              const maxDescendantDepth = Number(depthRow?.maxDepth ?? getPathDepth(node.path));
+              maxRelativeDepth = Math.max(0, maxDescendantDepth - getPathDepth(node.path));
+            }
+            if (getPathDepth(activeParentPath) + 1 + maxRelativeDepth > MAX_FOLDER_DEPTH) {
+              detachToRoot = true;
+            }
+          }
+
           const targetParentId = detachToRoot ? null : node.parentId;
+          const targetParentPath = detachToRoot ? "/" : (activeParentPath ?? "/");
+          const expectedRootPath = `${targetParentPath}${node.id}/`;
+          const needsPathRewrite = detachToRoot || node.path !== expectedRootPath;
+
           const parentPredicate =
             targetParentId === null
               ? isNull(nodesPg.parentId)
               : eq(nodesPg.parentId, targetParentId);
 
           const siblingRows = await tx
-            .select({ name: nodesPg.name })
+            .select({ nameLower: nodesPg.nameLower })
             .from(nodesPg)
             .where(
               and(
@@ -555,30 +952,35 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
                 ne(nodesPg.id, node.id),
               ),
             );
-          const existingLowerNames = new Set(siblingRows.map((r) => r.name.toLowerCase()));
+          const existingLowerNames = new Set(siblingRows.map((r) => r.nameLower));
           const resolvedName = resolveRestoredName(
             existingLowerNames,
             node.name,
             node.type === "FOLDER",
           );
+          const resolvedNameLower = normalizeSiblingNameKey(resolvedName);
 
-          const likePrefix = `${escapeLikePattern(node.path)}%`;
+          const restoreRootPath = needsPathRewrite ? expectedRootPath : node.path;
+          const restoreLikePrefix = `${escapeLikePattern(restoreRootPath)}%`;
 
-          if (detachToRoot) {
-            const newRootPath = `/${node.id}/`;
+          if (needsPathRewrite) {
             const oldLenPlusOne = node.path.length + 1;
-            const newRootLikePrefix = `${escapeLikePattern(newRootPath)}%`;
 
             await tx
               .update(nodesPg)
-              .set({ parentId: null, name: resolvedName, updatedAt: nowDate })
+              .set({
+                parentId: targetParentId,
+                name: resolvedName,
+                nameLower: resolvedNameLower,
+                updatedAt: nowDate,
+              })
               .where(and(eq(nodesPg.id, node.id), eq(nodesPg.ownerId, params.ownerId)));
 
             // Rewrite paths for all descendants first so earlier-trashed items stay consistent.
             await tx
               .update(nodesPg)
               .set({
-                path: sql`CAST(${newRootPath} AS TEXT) || SUBSTR(${nodesPg.path}, CAST(${oldLenPlusOne} AS INTEGER))`,
+                path: sql`CAST(${expectedRootPath} AS TEXT) || SUBSTR(${nodesPg.path}, CAST(${oldLenPlusOne} AS INTEGER))`,
                 updatedAt: nowDate,
               })
               .where(
@@ -587,70 +989,168 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
                   sql`${nodesPg.path} LIKE ${likePrefix} ESCAPE '\\'`,
                 ),
               );
-
-            // Only clear deletedAt for nodes deleted at or after this folder's deletion timestamp.
-            const updated = await tx
+          } else if (resolvedName !== node.name) {
+            await tx
               .update(nodesPg)
-              .set({ deletedAt: null, updatedAt: nowDate })
-              .where(
-                and(
-                  eq(nodesPg.ownerId, params.ownerId),
-                  sql`${nodesPg.path} LIKE ${newRootLikePrefix} ESCAPE '\\'`,
-                  isNotNull(nodesPg.deletedAt),
-                  gte(nodesPg.deletedAt, currentRow.deletedAt),
-                ),
-              )
-              .returning({ id: nodesPg.id });
-            restoredTotal += updated.length;
-          } else {
-            if (resolvedName !== node.name) {
+              .set({ name: resolvedName, nameLower: resolvedNameLower, updatedAt: nowDate })
+              .where(and(eq(nodesPg.id, node.id), eq(nodesPg.ownerId, params.ownerId)));
+          }
+
+          // Guard against same-millisecond trashed duplicate descendants colliding on
+          // `uq_nodes_active_sibling` when clearing `deleted_at` across the subtree.
+          const subtreeToRestore = await tx
+            .select({
+              id: nodesPg.id,
+              parentId: nodesPg.parentId,
+              type: nodesPg.type,
+              name: nodesPg.name,
+              nameLower: nodesPg.nameLower,
+              deletedAt: nodesPg.deletedAt,
+            })
+            .from(nodesPg)
+            .where(
+              and(
+                eq(nodesPg.ownerId, params.ownerId),
+                sql`${nodesPg.path} LIKE ${restoreLikePrefix} ESCAPE '\\'`,
+                isNotNull(nodesPg.deletedAt),
+                gte(nodesPg.deletedAt, currentRow.deletedAt),
+              ),
+            )
+            .orderBy(desc(nodesPg.deletedAt), asc(nodesPg.id));
+
+          const seenDescendantNamesByParent = new Map<string, Set<string>>();
+          for (const candidate of subtreeToRestore) {
+            if (candidate.id === node.id) continue;
+            const parentKey = candidate.parentId ?? "__root__";
+            let seen = seenDescendantNamesByParent.get(parentKey);
+            if (!seen) {
+              seen = new Set<string>();
+              seenDescendantNamesByParent.set(parentKey, seen);
+            }
+            const normalizedKey = normalizeSiblingNameKey(candidate.name);
+            if (seen.has(normalizedKey)) {
+              const disambiguated = resolveRestoredName(
+                seen,
+                candidate.name,
+                candidate.type === "FOLDER",
+              );
+              const disambiguatedLower = normalizeSiblingNameKey(disambiguated);
               await tx
                 .update(nodesPg)
-                .set({ name: resolvedName, updatedAt: nowDate })
-                .where(and(eq(nodesPg.id, node.id), eq(nodesPg.ownerId, params.ownerId)));
+                .set({ name: disambiguated, nameLower: disambiguatedLower, updatedAt: nowDate })
+                .where(and(eq(nodesPg.id, candidate.id), eq(nodesPg.ownerId, params.ownerId)));
+              seen.add(disambiguatedLower);
+            } else {
+              if (candidate.nameLower !== normalizedKey) {
+                await tx
+                  .update(nodesPg)
+                  .set({ nameLower: normalizedKey, updatedAt: nowDate })
+                  .where(and(eq(nodesPg.id, candidate.id), eq(nodesPg.ownerId, params.ownerId)));
+              }
+              seen.add(normalizedKey);
             }
-
-            const updated = await tx
-              .update(nodesPg)
-              .set({ deletedAt: null, updatedAt: nowDate })
-              .where(
-                and(
-                  eq(nodesPg.ownerId, params.ownerId),
-                  sql`${nodesPg.path} LIKE ${likePrefix} ESCAPE '\\'`,
-                  isNotNull(nodesPg.deletedAt),
-                  gte(nodesPg.deletedAt, currentRow.deletedAt),
-                ),
-              )
-              .returning({ id: nodesPg.id });
-            restoredTotal += updated.length;
           }
+
+          // Only clear deletedAt for nodes deleted at or after this folder's deletion timestamp.
+          const updated = await tx
+            .update(nodesPg)
+            .set({ deletedAt: null, updatedAt: nowDate })
+            .where(
+              and(
+                eq(nodesPg.ownerId, params.ownerId),
+                sql`${nodesPg.path} LIKE ${restoreLikePrefix} ESCAPE '\\'`,
+                isNotNull(nodesPg.deletedAt),
+                gte(nodesPg.deletedAt, currentRow.deletedAt),
+              ),
+            )
+            .returning({ id: nodesPg.id });
+          restoredTotal += updated.length;
         }
         return restoredTotal;
       });
     },
 
     async permanentlyDeleteSubtrees(params) {
-      const roots = deduplicateRootPaths(params.rootPaths);
-      if (roots.length === 0) {
-        return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
-      }
       const nowDate = toPgDate(params.now ?? Date.now());
 
       return db.transaction(async (tx): Promise<PermanentDeleteOutcome> => {
+        await acquireOwnerTreeLock(tx, params.ownerId);
+
+        let roots: string[];
+        if (params.nodeIds && params.nodeIds.length > 0) {
+          const freshRows = await tx
+            .select({
+              id: nodesPg.id,
+              path: nodesPg.path,
+              deletedAt: nodesPg.deletedAt,
+            })
+            .from(nodesPg)
+            .where(
+              and(eq(nodesPg.ownerId, params.ownerId), inArray(nodesPg.id, [...params.nodeIds])),
+            );
+          if (params.deletedBeforeMs !== undefined) {
+            const cutoffMs = params.deletedBeforeMs;
+            const eligible = freshRows.filter(
+              (r) => r.deletedAt !== null && r.deletedAt.getTime() <= cutoffMs,
+            );
+            roots = deduplicateRootPaths(eligible.map((r) => r.path));
+          } else {
+            if (params.requireTrashed && freshRows.some((r) => r.deletedAt === null)) {
+              return {
+                deletedCount: 0,
+                freedBytes: 0,
+                blobKeysToDelete: [],
+                rejectedNotTrashed: true,
+              };
+            }
+            roots = deduplicateRootPaths(freshRows.map((r) => r.path));
+          }
+        } else if (params.requireTrashed || params.deletedBeforeMs !== undefined) {
+          const candidatePaths = deduplicateRootPaths(params.rootPaths);
+          if (candidatePaths.length === 0) {
+            roots = [];
+          } else {
+            const rootConditions = [
+              eq(nodesPg.ownerId, params.ownerId),
+              inArray(nodesPg.path, candidatePaths),
+              isNotNull(nodesPg.deletedAt),
+            ];
+            if (params.deletedBeforeMs !== undefined) {
+              rootConditions.push(lte(nodesPg.deletedAt, toPgDate(params.deletedBeforeMs)));
+            }
+            const verifiedRoots = await tx
+              .select({ path: nodesPg.path })
+              .from(nodesPg)
+              .where(and(...rootConditions));
+            roots = deduplicateRootPaths(verifiedRoots.map((r) => r.path));
+          }
+        } else {
+          roots = deduplicateRootPaths(params.rootPaths);
+        }
+
+        if (roots.length === 0) {
+          return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
+        }
+
         const pathPredicates = roots.map(
           (p) => sql`${nodesPg.path} LIKE ${`${escapeLikePattern(p)}%`} ESCAPE '\\'`,
         );
+        const deleteScopePredicate =
+          params.requireTrashed || params.deletedBeforeMs !== undefined
+            ? and(
+                eq(nodesPg.ownerId, params.ownerId),
+                isNotNull(nodesPg.deletedAt),
+                or(...pathPredicates),
+              )
+            : and(eq(nodesPg.ownerId, params.ownerId), or(...pathPredicates));
 
-        const deletedRows = await tx
-          .delete(nodesPg)
-          .where(and(eq(nodesPg.ownerId, params.ownerId), or(...pathPredicates)))
-          .returning({
-            id: nodesPg.id,
-            type: nodesPg.type,
-            size: nodesPg.size,
-            storageKey: nodesPg.storageKey,
-            thumbnailKey: nodesPg.thumbnailKey,
-          });
+        const deletedRows = await tx.delete(nodesPg).where(deleteScopePredicate).returning({
+          id: nodesPg.id,
+          type: nodesPg.type,
+          size: nodesPg.size,
+          storageKey: nodesPg.storageKey,
+          thumbnailKey: nodesPg.thumbnailKey,
+        });
 
         if (deletedRows.length === 0) {
           return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
@@ -675,6 +1175,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
     async permanentlyDeleteAllTrashed(ownerId, now = Date.now()) {
       const nowDate = toPgDate(now);
       return db.transaction(async (tx): Promise<PermanentDeleteOutcome> => {
+        await acquireOwnerTreeLock(tx, ownerId);
         const deletedRows = await tx
           .delete(nodesPg)
           .where(and(eq(nodesPg.ownerId, ownerId), isNotNull(nodesPg.deletedAt)))
@@ -712,7 +1213,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
       const pathPredicates = roots.map(
         (p) => sql`${nodesPg.path} LIKE ${`${escapeLikePattern(p)}%`} ESCAPE '\\'`,
       );
-      const rows = await db
+      const baseQuery = db
         .select()
         .from(nodesPg)
         .where(
@@ -723,6 +1224,10 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
           ),
         )
         .orderBy(asc(nodesPg.path));
+      const rows =
+        params.limit !== undefined && params.limit > 0
+          ? await baseQuery.limit(params.limit)
+          : await baseQuery;
       return rows.map(mapPgNodeRow);
     },
 
@@ -959,11 +1464,18 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
     async listExpiredTrashedRoots(cutoffMs, limit = 500) {
       return db
         .select({
+          id: nodesPg.id,
           ownerId: nodesPg.ownerId,
           path: nodesPg.path,
         })
         .from(nodesPg)
-        .where(and(isNotNull(nodesPg.deletedAt), lte(nodesPg.deletedAt, toPgDate(cutoffMs))))
+        .where(
+          and(
+            isNotNull(nodesPg.deletedAt),
+            lte(nodesPg.deletedAt, toPgDate(cutoffMs)),
+            TRASH_ROOT_ONLY_SQL,
+          ),
+        )
         .orderBy(asc(nodesPg.deletedAt), asc(nodesPg.id))
         .limit(limit);
     },

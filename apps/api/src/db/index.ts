@@ -30,7 +30,11 @@ import {
   createPgNodeRepository,
   createSqliteNodeRepository,
 } from "./repositories/node.repo";
-import { computeNaturalSortKey } from "./repositories/node.repo.types";
+import {
+  computeNaturalSortKey,
+  normalizeSiblingNameKey,
+  resolveRestoredName,
+} from "./repositories/node.repo.types";
 import {
   type RateLimitRepository,
   createPgRateLimitRepository,
@@ -217,6 +221,7 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
 
     const db = drizzleSqlite(sqliteClient);
     migrateSqlite(db, { migrationsFolder: SQLITE_MIGRATIONS_FOLDER });
+    syncUnicodeNameLowerSqlite(sqliteClient);
 
     const repos: Repositories = {
       settings: createSqliteSettingsRepository(db),
@@ -373,6 +378,69 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
       await sqlClient.end({ timeout: 5 });
     },
   };
+}
+
+interface SqliteUnicodeNodeRow {
+  readonly id: string;
+  readonly owner_id: string;
+  readonly parent_id: string | null;
+  readonly type: string;
+  readonly name: string;
+  readonly name_lower: string;
+  readonly deleted_at: number | null;
+}
+
+/**
+ * SQLite's built-in `LOWER()` only folds ASCII A–Z, so upgraded pre-0007 databases
+ * with non-ASCII uppercase characters (e.g. `Été.png`, `ÜBER`) keep un-folded `name_lower`.
+ * This fast, idempotent startup sync normalizes any non-ASCII rows to Unicode NFC lowercase
+ * (`normalizeSiblingNameKey`), safely disambiguating any pre-existing Unicode case-only
+ * active sibling duplicates before updating so `uq_nodes_active_sibling` is never violated.
+ */
+function syncUnicodeNameLowerSqlite(sqliteClient: Database): void {
+  const candidates = sqliteClient
+    .query<SqliteUnicodeNodeRow, []>(
+      "SELECT id, owner_id, parent_id, type, name, name_lower, deleted_at FROM nodes WHERE name GLOB '*[^ -~]*' ORDER BY created_at ASC, id ASC",
+    )
+    .all();
+  const mismatched = candidates.filter(
+    (row) => row.name_lower !== normalizeSiblingNameKey(row.name),
+  );
+  if (mismatched.length === 0) return;
+
+  const updateRow = sqliteClient.query("UPDATE nodes SET name = ?, name_lower = ? WHERE id = ?");
+  const selectActiveSiblings = sqliteClient.query<
+    { id: string; name_lower: string },
+    [string, string]
+  >("SELECT id, name_lower FROM nodes WHERE owner_id = ? AND parent_id = ? AND deleted_at IS NULL");
+  const selectActiveRootSiblings = sqliteClient.query<{ id: string; name_lower: string }, [string]>(
+    "SELECT id, name_lower FROM nodes WHERE owner_id = ? AND parent_id IS NULL AND deleted_at IS NULL",
+  );
+
+  sqliteClient.transaction(() => {
+    for (const row of mismatched) {
+      const targetLower = normalizeSiblingNameKey(row.name);
+      if (row.deleted_at !== null) {
+        updateRow.run(row.name, targetLower, row.id);
+        continue;
+      }
+
+      const siblings =
+        row.parent_id === null
+          ? selectActiveRootSiblings.all(row.owner_id)
+          : selectActiveSiblings.all(row.owner_id, row.parent_id);
+      const existingLower = new Set(
+        siblings.filter((s) => s.id !== row.id).map((s) => s.name_lower),
+      );
+
+      if (!existingLower.has(targetLower)) {
+        updateRow.run(row.name, targetLower, row.id);
+      } else {
+        const resolvedName = resolveRestoredName(existingLower, row.name, row.type === "FOLDER");
+        updateRow.run(resolvedName, normalizeSiblingNameKey(resolvedName), row.id);
+      }
+    }
+  })();
 }
 
 interface SqliteBackupEntry {

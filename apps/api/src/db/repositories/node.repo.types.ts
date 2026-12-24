@@ -1,9 +1,10 @@
-import type {
-  BreadcrumbItem,
-  NodeSortField,
-  NodeType,
-  SortDirection,
-  ThumbnailStatus,
+import {
+  type BreadcrumbItem,
+  type NodeSortField,
+  type NodeType,
+  type SortDirection,
+  type ThumbnailStatus,
+  sliceUtf16Safe,
 } from "@vexel/shared";
 import { sql } from "drizzle-orm";
 import { z } from "zod";
@@ -123,13 +124,54 @@ export function deduplicateRootPaths(paths: readonly string[]): string[] {
  * destination folder that already contains an active item with the same name.
  * Preserves trailing file extensions while staying within `MAX_NODE_NAME_LENGTH`.
  */
+export function normalizeSiblingNameKey(name: string): string {
+  return name.normalize("NFC").toLowerCase();
+}
+
+function collectErrorCodesAndMessages(err: unknown): { codes: string[]; messages: string[] } {
+  const codes: string[] = [];
+  const messages: string[] = [];
+  let current: unknown = err;
+  let depth = 0;
+  while (current && typeof current === "object" && depth < 5) {
+    const rec = current as Record<string, unknown>;
+    if (typeof rec.code === "string") codes.push(rec.code);
+    if (typeof rec.message === "string") messages.push(rec.message);
+    current = rec.cause;
+    depth += 1;
+  }
+  return { codes, messages };
+}
+
+export function isUniqueConstraintError(err: unknown): boolean {
+  const { codes, messages } = collectErrorCodesAndMessages(err);
+  if (codes.some((c) => c === "23505" || c.startsWith("SQLITE_CONSTRAINT_UNIQUE"))) {
+    return true;
+  }
+  return messages.some(
+    (m) =>
+      m.includes("UNIQUE constraint failed") || m.includes("duplicate key value violates unique"),
+  );
+}
+
+export function isForeignKeyConstraintError(err: unknown): boolean {
+  const { codes, messages } = collectErrorCodesAndMessages(err);
+  if (codes.some((c) => c === "23503" || c.startsWith("SQLITE_CONSTRAINT_FOREIGNKEY"))) {
+    return true;
+  }
+  return messages.some(
+    (m) =>
+      m.includes("FOREIGN KEY constraint failed") || m.includes("violates foreign key constraint"),
+  );
+}
+
 export function resolveRestoredName(
   existingLowerNames: ReadonlySet<string>,
   originalName: string,
   isFolder: boolean,
   maxLength = 255,
 ): string {
-  if (!existingLowerNames.has(originalName.toLowerCase())) {
+  if (!existingLowerNames.has(normalizeSiblingNameKey(originalName))) {
     return originalName;
   }
 
@@ -141,19 +183,19 @@ export function resolveRestoredName(
   for (let attempt = 1; attempt <= 1000; attempt += 1) {
     const suffix = attempt === 1 ? " (restored)" : ` (restored ${attempt})`;
     const maxExtLength = Math.max(0, maxLength - suffix.length - 1);
-    const safeExt = ext.length > maxExtLength ? ext.slice(0, maxExtLength) : ext;
+    const safeExt = ext.length > maxExtLength ? sliceUtf16Safe(ext, maxExtLength) : ext;
     const maxStemLength = Math.max(1, maxLength - suffix.length - safeExt.length);
-    const candidate = `${rawStem.slice(0, maxStemLength)}${suffix}${safeExt}`;
-    if (!existingLowerNames.has(candidate.toLowerCase())) {
+    const candidate = `${sliceUtf16Safe(rawStem, maxStemLength)}${suffix}${safeExt}`;
+    if (!existingLowerNames.has(normalizeSiblingNameKey(candidate))) {
       return candidate;
     }
   }
 
   const fallbackSuffix = ` (${Bun.randomUUIDv7().slice(-6)})`;
   const maxExtLength = Math.max(0, maxLength - fallbackSuffix.length - 1);
-  const safeExt = ext.length > maxExtLength ? ext.slice(0, maxExtLength) : ext;
+  const safeExt = ext.length > maxExtLength ? sliceUtf16Safe(ext, maxExtLength) : ext;
   const maxStemLength = Math.max(1, maxLength - fallbackSuffix.length - safeExt.length);
-  return `${rawStem.slice(0, maxStemLength)}${fallbackSuffix}${safeExt}`;
+  return `${sliceUtf16Safe(rawStem, maxStemLength)}${fallbackSuffix}${safeExt}`;
 }
 
 export interface ListFolderParams {
@@ -183,19 +225,68 @@ export interface PermanentDeleteOutcome {
   readonly deletedCount: number;
   readonly freedBytes: number;
   readonly blobKeysToDelete: string[];
+  readonly rejectedNotTrashed?: boolean;
 }
 
 export type InsertFileNodeOutcome =
   | { readonly ok: true; readonly node: NodeRow }
   | {
       readonly ok: false;
-      readonly reason: "NAME_CONFLICT" | "QUOTA_EXCEEDED" | "WORKSPACE_QUOTA_EXCEEDED";
+      readonly reason:
+        | "NAME_CONFLICT"
+        | "QUOTA_EXCEEDED"
+        | "WORKSPACE_QUOTA_EXCEEDED"
+        | "PARENT_NOT_FOUND"
+        | "OUT_OF_SHARE_SCOPE"
+        | "MAX_DEPTH_EXCEEDED";
     };
 
 export type InsertFileNodeWithQuotaInput = NewNodeInput & {
   /** Optional global workspace capacity cap enforced atomically inside the insert transaction. */
   readonly workspacePlanBytes?: number | undefined;
+  /** Optional shared root folder ID enforced atomically inside the insert transaction. */
+  readonly scopeRootId?: string | undefined;
 };
+
+export interface CreateFolderAtomicInput {
+  readonly id: string;
+  readonly ownerId: string;
+  readonly parentId: string | null;
+  readonly name: string;
+  readonly isStarred?: boolean;
+  readonly scopeRootId?: string | undefined;
+  readonly now?: number;
+}
+
+export type CreateFolderAtomicOutcome =
+  | { readonly ok: true; readonly node: NodeRow }
+  | {
+      readonly ok: false;
+      readonly reason:
+        | "PARENT_NOT_FOUND"
+        | "OUT_OF_SHARE_SCOPE"
+        | "MAX_DEPTH_EXCEEDED"
+        | "NAME_CONFLICT";
+    };
+
+export interface RenameNodeAtomicParams {
+  readonly ownerId: string;
+  readonly nodeId: string;
+  readonly newName: string;
+  readonly scopeRootId?: string | undefined;
+  readonly now?: number;
+}
+
+export type RenameNodeAtomicOutcome =
+  | { readonly ok: true; readonly node: NodeRow }
+  | {
+      readonly ok: false;
+      readonly reason:
+        | "NODE_NOT_FOUND"
+        | "SHARE_ROOT_IMMUTABLE"
+        | "OUT_OF_SHARE_SCOPE"
+        | "NAME_CONFLICT";
+    };
 
 export interface AdminNodeStats {
   readonly totalFiles: number;
@@ -209,6 +300,7 @@ export interface DailyUploadActivityRow {
 }
 
 export interface ExpiredTrashedNodeRef {
+  readonly id: string;
   readonly ownerId: string;
   readonly path: string;
 }
@@ -232,6 +324,7 @@ export type MoveSubtreesOutcome =
         | "NODE_NOT_FOUND"
         | "TARGET_NOT_FOUND"
         | "INVALID_NODE_MOVE"
+        | "MAX_DEPTH_EXCEEDED"
         | "NAME_CONFLICT";
       readonly conflictingName?: string;
     };
@@ -259,6 +352,7 @@ export interface NodeRepository {
   }): Promise<boolean>;
   listActiveSiblingNames(ownerId: string, parentId: string | null): Promise<string[]>;
   createFolderNode(input: NewNodeInput): Promise<NodeRow>;
+  createFolderAtomic(input: CreateFolderAtomicInput): Promise<CreateFolderAtomicOutcome>;
   insertFileNodeWithQuota(input: InsertFileNodeWithQuotaInput): Promise<InsertFileNodeOutcome>;
   renameNode(params: {
     ownerId: string;
@@ -266,6 +360,7 @@ export interface NodeRepository {
     newName: string;
     now?: number;
   }): Promise<NodeRow | null>;
+  renameNodeAtomic(params: RenameNodeAtomicParams): Promise<RenameNodeAtomicOutcome>;
   setStarred(params: {
     ownerId: string;
     nodeId: string;
@@ -280,6 +375,8 @@ export interface NodeRepository {
   trashSubtrees(params: {
     ownerId: string;
     rootPaths: readonly string[];
+    nodeIds?: readonly string[] | undefined;
+    scopeRootId?: string | undefined;
     now?: number;
   }): Promise<number>;
   restoreSubtrees(params: {
@@ -290,12 +387,16 @@ export interface NodeRepository {
   permanentlyDeleteSubtrees(params: {
     ownerId: string;
     rootPaths: readonly string[];
+    nodeIds?: readonly string[] | undefined;
+    requireTrashed?: boolean | undefined;
+    deletedBeforeMs?: number | undefined;
     now?: number;
   }): Promise<PermanentDeleteOutcome>;
   permanentlyDeleteAllTrashed(ownerId: string, now?: number): Promise<PermanentDeleteOutcome>;
   listActiveSubtreeNodes(params: {
     ownerId: string;
     rootPaths: readonly string[];
+    limit?: number | undefined;
   }): Promise<NodeRow[]>;
   getAdminNodeStats(): Promise<AdminNodeStats>;
   getDailyUploadActivity(sinceMs: number): Promise<DailyUploadActivityRow[]>;

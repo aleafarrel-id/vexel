@@ -95,6 +95,8 @@ export const nodesPg = pgTable(
     }),
     type: text("type").$type<NodeType>().notNull(),
     name: text("name").notNull(),
+    /** NFC-normalized Unicode case-folded sibling key for dialect-identical uniqueness. */
+    nameLower: text("name_lower").default("").notNull(),
     /** Slash-delimited Materialized Path: `/<ancestor_uuid>/<node_uuid>/`. */
     path: text("path").notNull(),
     size: bigint("size", { mode: "number" }).default(0).notNull(),
@@ -116,6 +118,12 @@ export const nodesPg = pgTable(
   },
   (t) => [
     index("idx_nodes_owner_parent_deleted").on(t.ownerId, t.parentId, t.deletedAt),
+    uniqueIndex("uq_nodes_active_sibling")
+      .on(t.ownerId, t.parentId, t.nameLower)
+      .where(sql`${t.deletedAt} IS NULL AND ${t.parentId} IS NOT NULL`),
+    uniqueIndex("uq_nodes_active_root_sibling")
+      .on(t.ownerId, t.nameLower)
+      .where(sql`${t.deletedAt} IS NULL AND ${t.parentId} IS NULL`),
     index("idx_nodes_owner_path").on(t.ownerId, t.path),
     /** Enables B-tree index prefix scans (`path LIKE '/uuid/%'`) under non-C UTF-8 locales. */
     index("idx_nodes_owner_path_pattern").on(t.ownerId, t.path.op("text_pattern_ops")),

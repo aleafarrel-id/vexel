@@ -896,6 +896,343 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
         "Tugas 11",
       ]);
     });
+
+    it("enforces atomic createWithLimits, isolates guest pending bytes, and claims active uploads on share/subtree/trash abort (Plan 017)", async () => {
+      const ownerId = Bun.randomUUIDv7();
+      const setup = await db.repos.users.createFirstAdminWithSession({
+        user: {
+          id: ownerId,
+          email: `p17-${dialect}@example.com`,
+          name: "Owner",
+          passwordHash: "h",
+          role: "USER",
+          storageQuota: 10_000,
+        },
+        session: {
+          id: Bun.randomUUIDv7(),
+          tokenHash: `tok-p17-${dialect}`,
+          expiresAt: Date.now() + 60_000,
+        },
+      });
+      expect(setup.ok).toBe(true);
+
+      const rootId = Bun.randomUUIDv7();
+      const rootFolder = await db.repos.nodes.createFolderNode({
+        id: rootId,
+        ownerId,
+        parentId: null,
+        type: "FOLDER",
+        name: "SharedRoot",
+        path: `/${rootId}/`,
+      });
+      const subId = Bun.randomUUIDv7();
+      const subFolder = await db.repos.nodes.createFolderNode({
+        id: subId,
+        ownerId,
+        parentId: rootFolder.id,
+        type: "FOLDER",
+        name: "Nested",
+        path: `/${rootId}/${subId}/`,
+      });
+      const share = await db.repos.shares.create({
+        nodeId: rootFolder.id,
+        createdBy: ownerId,
+        permission: "EDITOR",
+        passwordHash: null,
+        expiresAt: null,
+        allowDownload: true,
+        maxDownloads: null,
+      });
+
+      // Guest reserves 9_500 bytes across 2 sessions
+      const g1 = await db.repos.uploadSessions.createWithLimits({
+        ownerId,
+        parentId: subFolder.id,
+        shareId: share.id,
+        fileName: "g1.bin",
+        mimeType: "application/octet-stream",
+        totalSize: 5_000,
+        chunkSize: 5_000,
+        totalParts: 1,
+        storageKey: `blobs/${Bun.randomUUIDv7()}`,
+        providerUploadId: "prov-g1",
+        maxOwnerSessions: 32,
+        maxGuestSessions: 2,
+        workspacePlanBytes: 10_000,
+      });
+      expect(g1.ok).toBe(true);
+
+      const g2 = await db.repos.uploadSessions.createWithLimits({
+        ownerId,
+        parentId: rootFolder.id,
+        shareId: share.id,
+        fileName: "g2.bin",
+        mimeType: "application/octet-stream",
+        totalSize: 4_500,
+        chunkSize: 4_500,
+        totalParts: 1,
+        storageKey: `blobs/${Bun.randomUUIDv7()}`,
+        providerUploadId: "prov-g2",
+        maxOwnerSessions: 32,
+        maxGuestSessions: 2,
+        workspacePlanBytes: 10_000,
+      });
+      expect(g2.ok).toBe(true);
+
+      // 3rd guest session rejected by maxGuestSessions = 2
+      const g3 = await db.repos.uploadSessions.createWithLimits({
+        ownerId,
+        parentId: rootFolder.id,
+        shareId: share.id,
+        fileName: "g3.bin",
+        mimeType: "application/octet-stream",
+        totalSize: 100,
+        chunkSize: 100,
+        totalParts: 1,
+        storageKey: `blobs/${Bun.randomUUIDv7()}`,
+        providerUploadId: "prov-g3",
+        maxOwnerSessions: 32,
+        maxGuestSessions: 2,
+        workspacePlanBytes: 10_000,
+      });
+      expect(g3).toEqual({ ok: false, reason: "TOO_MANY_GUEST_SESSIONS" });
+
+      // Owner is NOT blocked by guest pending bytes (both owner quota & workspace plan)
+      const o1 = await db.repos.uploadSessions.createWithLimits({
+        ownerId,
+        parentId: subFolder.id,
+        shareId: null,
+        fileName: "o1.bin",
+        mimeType: "application/octet-stream",
+        totalSize: 6_000,
+        chunkSize: 6_000,
+        totalParts: 1,
+        storageKey: `blobs/${Bun.randomUUIDv7()}`,
+        providerUploadId: "prov-o1",
+        maxOwnerSessions: 32,
+        maxGuestSessions: 2,
+        workspacePlanBytes: 10_000,
+      });
+      expect(o1.ok).toBe(true);
+
+      // Claim by shareId aborts only the 2 guest sessions
+      const claimedShare = await db.repos.uploadSessions.claimActiveByShareId(share.id);
+      expect(claimedShare.map((u) => u.providerUploadId).sort()).toEqual(["prov-g1", "prov-g2"]);
+
+      // Claim by node subtree aborts the owner upload targeting nested subfolder
+      const claimedSubtree = await db.repos.uploadSessions.claimActiveForNodeSubtrees(ownerId, [
+        rootFolder.path,
+      ]);
+      expect(claimedSubtree.map((u) => u.providerUploadId)).toEqual(["prov-o1"]);
+
+      // Trash rootFolder and create another upload pointing to it (simulating pre-trash active upload) -> claimActiveForAllTrashed finds it
+      const o2 = await db.repos.uploadSessions.createWithLimits({
+        ownerId,
+        parentId: subFolder.id,
+        shareId: null,
+        fileName: "o2.bin",
+        mimeType: "application/octet-stream",
+        totalSize: 1_000,
+        chunkSize: 1_000,
+        totalParts: 1,
+        storageKey: `blobs/${Bun.randomUUIDv7()}`,
+        providerUploadId: "prov-o2",
+        maxOwnerSessions: 32,
+        maxGuestSessions: 2,
+        workspacePlanBytes: 10_000,
+      });
+      expect(o2.ok).toBe(true);
+      await db.repos.nodes.trashSubtrees({ ownerId, rootPaths: [rootFolder.path] });
+      const claimedTrashed = await db.repos.uploadSessions.claimActiveForAllTrashed(ownerId);
+      expect(claimedTrashed.map((u) => u.providerUploadId)).toEqual(["prov-o2"]);
+    });
+
+    it("enforces Unicode sibling uniqueness, atomic path derivation, ShareScope, depth, moved-parent restore & trash-only delete (Plan 018)", async () => {
+      const ownerId = Bun.randomUUIDv7();
+      await db.repos.users.createFirstAdminWithSession({
+        user: {
+          id: ownerId,
+          email: `p18-${dialect}@example.com`,
+          name: "Owner",
+          passwordHash: "h",
+          role: "ADMIN",
+          storageQuota: -1,
+        },
+        session: {
+          id: Bun.randomUUIDv7(),
+          tokenHash: `tok-p18-${dialect}`,
+          expiresAt: Date.now() + 60_000,
+        },
+      });
+
+      // 1. Unicode case-folding uniqueness across SQLite & PG: "Café" vs "CAFÉ" at root
+      const cafeId = Bun.randomUUIDv7();
+      const createdCafe = await db.repos.nodes.createFolderAtomic({
+        id: cafeId,
+        ownerId,
+        parentId: null,
+        name: "Café",
+      });
+      expect(createdCafe.ok).toBe(true);
+
+      const dupCafe = await db.repos.nodes.createFolderAtomic({
+        id: Bun.randomUUIDv7(),
+        ownerId,
+        parentId: null,
+        name: "CAFÉ",
+      });
+      expect(dupCafe).toEqual({ ok: false, reason: "NAME_CONFLICT" });
+
+      // Case-only rename on the same node MUST still succeed
+      const caseRename = await db.repos.nodes.renameNodeAtomic({
+        ownerId,
+        nodeId: cafeId,
+        newName: "CAFÉ",
+      });
+      expect(caseRename.ok).toBe(true);
+      if (caseRename.ok) {
+        expect(caseRename.node.name).toBe("CAFÉ");
+      }
+
+      // 2. Stale input.path in insertFileNodeWithQuota is replaced by live parent path after move
+      const folderA = await db.repos.nodes.createFolderAtomic({
+        id: Bun.randomUUIDv7(),
+        ownerId,
+        parentId: null,
+        name: "FolderA",
+      });
+      const folderB = await db.repos.nodes.createFolderAtomic({
+        id: Bun.randomUUIDv7(),
+        ownerId,
+        parentId: null,
+        name: "FolderB",
+      });
+      if (!folderA.ok || !folderB.ok) throw new Error("Expected folders");
+
+      const staleParentPath = folderA.node.path;
+      const moveRes = await db.repos.nodes.moveSubtrees({
+        ownerId,
+        moves: [
+          {
+            nodeId: folderA.node.id,
+            oldPath: folderA.node.path,
+            newPath: `${folderB.node.path}${folderA.node.id}/`,
+            newParentId: folderB.node.id,
+          },
+        ],
+      });
+      expect(moveRes).toEqual({ ok: true, movedCount: 1 });
+
+      const fileId = Bun.randomUUIDv7();
+      const inserted = await db.repos.nodes.insertFileNodeWithQuota({
+        id: fileId,
+        ownerId,
+        parentId: folderA.node.id,
+        type: "FILE",
+        name: "fresh.txt",
+        path: `${staleParentPath}${fileId}/`, // intentionally stale!
+        size: 100,
+        mimeType: "text/plain",
+        storageKey: `blobs/${fileId}`,
+      });
+      expect(inserted.ok).toBe(true);
+      if (inserted.ok) {
+        expect(inserted.node.path).toBe(`${folderB.node.path}${folderA.node.id}/${fileId}/`);
+      }
+
+      // 3. ShareScope violation when parent moved out of shareRoot
+      const outOfScopeFile = await db.repos.nodes.insertFileNodeWithQuota({
+        id: Bun.randomUUIDv7(),
+        ownerId,
+        parentId: folderA.node.id,
+        type: "FILE",
+        name: "escaped.txt",
+        path: `${staleParentPath}x/`,
+        size: 50,
+        mimeType: "text/plain",
+        storageKey: `blobs/${Bun.randomUUIDv7()}`,
+        scopeRootId: cafeId, // folderA is under folderB, not under cafeId
+      });
+      expect(outOfScopeFile).toEqual({ ok: false, reason: "OUT_OF_SHARE_SCOPE" });
+
+      // Guest rename outside share scope rejected atomically
+      const outOfScopeRename = await db.repos.nodes.renameNodeAtomic({
+        ownerId,
+        nodeId: fileId,
+        newName: "hacked.txt",
+        scopeRootId: cafeId,
+      });
+      expect(outOfScopeRename).toEqual({ ok: false, reason: "OUT_OF_SHARE_SCOPE" });
+
+      // 4. Inserting into a trashed parent is rejected atomically (no active child under Trash!)
+      await db.repos.nodes.trashSubtrees({
+        ownerId,
+        nodeIds: [fileId],
+        rootPaths: [],
+      });
+      // Move folderA back to root while fileId is in Trash -> restore fileId must sync path to new folderA path!
+      await db.repos.nodes.moveSubtrees({
+        ownerId,
+        moves: [
+          {
+            nodeId: folderA.node.id,
+            oldPath: `${folderB.node.path}${folderA.node.id}/`,
+            newPath: `/${folderA.node.id}/`,
+            newParentId: null,
+          },
+        ],
+      });
+      const trashedFile = await db.repos.nodes.findByIdForOwner(ownerId, fileId);
+      if (!trashedFile) throw new Error("Expected trashed file");
+      const restoredCount = await db.repos.nodes.restoreSubtrees({
+        ownerId,
+        nodesToRestore: [trashedFile],
+      });
+      expect(restoredCount).toBe(1);
+      const restoredFile = await db.repos.nodes.findByIdForOwner(ownerId, fileId);
+      expect(restoredFile?.path).toBe(`/${folderA.node.id}/${fileId}/`);
+
+      // Trash folderA -> creating folder or inserting file inside trashed folderA fails atomically
+      await db.repos.nodes.trashSubtrees({
+        ownerId,
+        nodeIds: [folderA.node.id],
+        rootPaths: [],
+      });
+      const childInTrashFolder = await db.repos.nodes.createFolderAtomic({
+        id: Bun.randomUUIDv7(),
+        ownerId,
+        parentId: folderA.node.id,
+        name: "Ghost",
+      });
+      expect(childInTrashFolder).toEqual({ ok: false, reason: "PARENT_NOT_FOUND" });
+
+      const fileInTrashFolder = await db.repos.nodes.insertFileNodeWithQuota({
+        id: Bun.randomUUIDv7(),
+        ownerId,
+        parentId: folderA.node.id,
+        type: "FILE",
+        name: "ghost.txt",
+        path: `/${folderA.node.id}/x/`,
+        size: 10,
+        mimeType: "text/plain",
+        storageKey: `blobs/${Bun.randomUUIDv7()}`,
+      });
+      expect(fileInTrashFolder).toEqual({ ok: false, reason: "PARENT_NOT_FOUND" });
+
+      // 5. permanentlyDeleteSubtrees with requireTrashed: true rejects active folderB
+      const rejectActive = await db.repos.nodes.permanentlyDeleteSubtrees({
+        ownerId,
+        nodeIds: [folderB.node.id],
+        rootPaths: [],
+        requireTrashed: true,
+      });
+      expect(rejectActive.rejectedNotTrashed).toBe(true);
+      expect(rejectActive.deletedCount).toBe(0);
+
+      // Plan 020: listExpiredTrashedRoots returns ONLY trashed roots (not child files inside trashed folderA)
+      const expiredRoots = await db.repos.nodes.listExpiredTrashedRoots(Date.now() + 60_000, 100);
+      expect(expiredRoots.map((r) => r.path)).toEqual([`/${folderA.node.id}/`]);
+    });
   },
 );
 
@@ -1096,6 +1433,131 @@ describe("PostgreSQL / Supabase Production Hardening", () => {
       await ctx.close();
       Bun.gc(true);
       await removeWithRetry(tempDir);
+    }
+  });
+
+  it("safely deduplicates pre-existing active duplicate siblings during 0007 upgrade migration on both SQLite and PostgreSQL (Plan 018)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const splitSql = (sqlText: string) =>
+      sqlText
+        .split("--> statement-breakpoint")
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+
+    // 1. SQLite upgrade from 0000..0006 -> insert duplicates -> apply 0007
+    const sqliteMigrDir = join(import.meta.dir, "../../migrations/sqlite");
+    const sqlitePreFiles = [
+      "0000_flashy_slyde.sql",
+      "0001_sour_doomsday.sql",
+      "0002_performance_indexes.sql",
+      "0003_multi_container_leases.sql",
+      "0004_hot_path_partial_indexes.sql",
+      "0005_align_thumbnail_partial_indexes.sql",
+      "0006_rate_limit_buckets.sql",
+    ];
+    const rawSqlite = new Database(":memory:");
+    try {
+      for (const f of sqlitePreFiles) {
+        for (const stmt of splitSql(readFileSync(join(sqliteMigrDir, f), "utf8"))) {
+          rawSqlite.exec(stmt);
+        }
+      }
+      const ownerId = Bun.randomUUIDv7();
+      const dup1 = Bun.randomUUIDv7();
+      const dup2 = Bun.randomUUIDv7();
+      rawSqlite.exec(
+        `INSERT INTO users (id, email, name, password_hash, role, storage_quota, created_at, updated_at)
+         VALUES ('${ownerId}', 'dup@example.com', 'Dup', 'h', 'USER', -1, 1000, 1000)`,
+      );
+      rawSqlite.exec(
+        `INSERT INTO nodes (id, owner_id, parent_id, type, name, path, size, created_at, updated_at)
+         VALUES
+           ('${dup1}', '${ownerId}', NULL, 'FOLDER', 'Docs', '/${dup1}/', 0, 1000, 1000),
+           ('${dup2}', '${ownerId}', NULL, 'FOLDER', 'docs', '/${dup2}/', 0, 2000, 2000)`,
+      );
+
+      for (const stmt of splitSql(
+        readFileSync(join(sqliteMigrDir, "0007_active_sibling_uniqueness.sql"), "utf8"),
+      )) {
+        rawSqlite.exec(stmt);
+      }
+
+      const rows = rawSqlite
+        .query("SELECT id, name, name_lower FROM nodes ORDER BY created_at ASC")
+        .all() as Array<{ id: string; name: string; name_lower: string }>;
+      expect(rows).toHaveLength(2);
+      expect(rows[0]?.name).toBe("Docs");
+      expect(rows[1]?.name).toStartWith("docs (2-");
+      expect(rows[0]?.name_lower).not.toBe(rows[1]?.name_lower);
+
+      // Unique index now blocks raw duplicate insert
+      expect(() =>
+        rawSqlite.exec(
+          `INSERT INTO nodes (id, owner_id, parent_id, type, name, name_lower, path, size, created_at, updated_at)
+           VALUES ('${Bun.randomUUIDv7()}', '${ownerId}', NULL, 'FOLDER', 'DOCS', 'docs', '/x/', 0, 3000, 3000)`,
+        ),
+      ).toThrow();
+    } finally {
+      rawSqlite.close();
+    }
+
+    // 2. PostgreSQL upgrade from 0000..0006 -> insert duplicates -> apply 0007
+    const pgPreFiles = [
+      "0000_friendly_kabuki.sql",
+      "0001_performance_indexes.sql",
+      "0002_multi_container_leases.sql",
+      "0003_hot_path_partial_indexes.sql",
+      "0004_align_thumbnail_partial_indexes.sql",
+      "0005_drop_upload_sessions_parent_fk.sql",
+      "0006_rate_limit_buckets.sql",
+    ];
+    const pglite = new PGlite();
+    try {
+      for (const f of pgPreFiles) {
+        for (const stmt of splitSql(readFileSync(join(PG_MIGRATIONS_FOLDER, f), "utf8"))) {
+          await pglite.exec(stmt);
+        }
+      }
+      const ownerId = Bun.randomUUIDv7();
+      const dup1 = Bun.randomUUIDv7();
+      const dup2 = Bun.randomUUIDv7();
+      await pglite.query(
+        `INSERT INTO users (id, email, name, password_hash, role, storage_quota, created_at, updated_at)
+         VALUES ($1, 'dup-pg@example.com', 'Dup', 'h', 'USER', -1, now(), now())`,
+        [ownerId],
+      );
+      await pglite.query(
+        `INSERT INTO nodes (id, owner_id, parent_id, type, name, path, size, created_at, updated_at)
+         VALUES
+           ($1, $2, NULL, 'FOLDER', 'Docs', $3, 0, to_timestamp(1000), to_timestamp(1000)),
+           ($4, $2, NULL, 'FOLDER', 'docs', $5, 0, to_timestamp(2000), to_timestamp(2000))`,
+        [dup1, ownerId, `/${dup1}/`, dup2, `/${dup2}/`],
+      );
+
+      for (const stmt of splitSql(
+        readFileSync(join(PG_MIGRATIONS_FOLDER, "0007_active_sibling_uniqueness.sql"), "utf8"),
+      )) {
+        await pglite.exec(stmt);
+      }
+
+      const pgRows = await pglite.query<{ id: string; name: string; name_lower: string }>(
+        "SELECT id, name, name_lower FROM nodes ORDER BY created_at ASC",
+      );
+      expect(pgRows.rows).toHaveLength(2);
+      expect(pgRows.rows[0]?.name).toBe("Docs");
+      expect(pgRows.rows[1]?.name).toStartWith("docs (2-");
+      expect(pgRows.rows[0]?.name_lower).not.toBe(pgRows.rows[1]?.name_lower);
+
+      // Unique index now blocks raw duplicate insert
+      await expect(
+        pglite.query(
+          `INSERT INTO nodes (id, owner_id, parent_id, type, name, name_lower, path, size, created_at, updated_at)
+           VALUES ($1, $2, NULL, 'FOLDER', 'DOCS', 'docs', '/x/', 0, now(), now())`,
+          [Bun.randomUUIDv7(), ownerId],
+        ),
+      ).rejects.toThrow();
+    } finally {
+      await pglite.close();
     }
   });
 });

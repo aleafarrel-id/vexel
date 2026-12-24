@@ -84,6 +84,8 @@ export const nodesSqlite = sqliteTable(
     }),
     type: text("type").$type<NodeType>().notNull(),
     name: text("name").notNull(),
+    /** NFC-normalized Unicode case-folded sibling key for dialect-identical uniqueness. */
+    nameLower: text("name_lower").default("").notNull(),
     /** Slash-delimited Materialized Path: `/<ancestor_id>/<node_id>/`. */
     path: text("path").notNull(),
     size: integer("size").default(0).notNull(),
@@ -105,6 +107,12 @@ export const nodesSqlite = sqliteTable(
   },
   (t) => [
     index("idx_nodes_owner_parent_deleted").on(t.ownerId, t.parentId, t.deletedAt),
+    uniqueIndex("uq_nodes_active_sibling")
+      .on(t.ownerId, t.parentId, t.nameLower)
+      .where(sql`${t.deletedAt} IS NULL AND ${t.parentId} IS NOT NULL`),
+    uniqueIndex("uq_nodes_active_root_sibling")
+      .on(t.ownerId, t.nameLower)
+      .where(sql`${t.deletedAt} IS NULL AND ${t.parentId} IS NULL`),
     index("idx_nodes_owner_path").on(t.ownerId, t.path),
     index("idx_nodes_owner_name").on(t.ownerId, t.name),
     index("idx_nodes_parent_id").on(t.parentId),

@@ -1,19 +1,43 @@
-import { type BreadcrumbItem, MAX_FOLDER_DEPTH, getPathDepth } from "@vexel/shared";
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
+import {
+  type BreadcrumbItem,
+  MAX_FOLDER_DEPTH,
+  getPathDepth,
+  isWithinMaterializedPath,
+} from "@vexel/shared";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { nodesSqlite, usersSqlite } from "../schema/sqlite";
 import type { NodeRow } from "../schema/types";
 import {
+  type CreateFolderAtomicOutcome,
   type InsertFileNodeOutcome,
   type MoveSubtreesOutcome,
   type NodeRepository,
   type PermanentDeleteOutcome,
+  type RenameNodeAtomicOutcome,
   TRASH_ROOT_ONLY_SQL,
   buildNextCursor,
   computeNaturalSortKey,
   decodeCursor,
   deduplicateRootPaths,
   escapeLikePattern,
+  isForeignKeyConstraintError,
+  isUniqueConstraintError,
+  normalizeSiblingNameKey,
   pathPrefixRange,
   resolveRestoredName,
   summarizePermanentDeletion,
@@ -140,12 +164,12 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
     },
 
     async searchActive(params) {
-      const escaped = escapeLikePattern(params.query.trim().toLowerCase());
+      const escaped = escapeLikePattern(normalizeSiblingNameKey(params.query.trim()));
       const pattern = `%${escaped}%`;
       const conditions = [
         eq(nodesSqlite.ownerId, params.ownerId),
         isNull(nodesSqlite.deletedAt),
-        sql`LOWER(${nodesSqlite.name}) LIKE ${pattern} ESCAPE '\\'`,
+        sql`${nodesSqlite.nameLower} LIKE ${pattern} ESCAPE '\\'`,
       ];
       if (params.type) {
         conditions.push(eq(nodesSqlite.type, params.type));
@@ -164,13 +188,14 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
     },
 
     async hasActiveSiblingConflict(params) {
+      const nameLower = normalizeSiblingNameKey(params.name);
       const conditions = [
         eq(nodesSqlite.ownerId, params.ownerId),
         isNull(nodesSqlite.deletedAt),
         params.parentId === null
           ? isNull(nodesSqlite.parentId)
           : eq(nodesSqlite.parentId, params.parentId),
-        sql`LOWER(${nodesSqlite.name}) = LOWER(${params.name})`,
+        eq(nodesSqlite.nameLower, nameLower),
       ];
       if (params.excludeNodeId) {
         conditions.push(ne(nodesSqlite.id, params.excludeNodeId));
@@ -205,6 +230,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
           parentId: input.parentId,
           type: "FOLDER",
           name: input.name,
+          nameLower: normalizeSiblingNameKey(input.name),
           path: input.path,
           size: 0,
           mimeType: null,
@@ -224,103 +250,299 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
       return created;
     },
 
+    async createFolderAtomic(input) {
+      const now = input.now ?? Date.now();
+      const nameLower = normalizeSiblingNameKey(input.name);
+      try {
+        return db.transaction((tx): CreateFolderAtomicOutcome => {
+          let scopeRootPath: string | null = null;
+          if (input.scopeRootId) {
+            const [scopeRoot] = tx
+              .select({
+                id: nodesSqlite.id,
+                type: nodesSqlite.type,
+                path: nodesSqlite.path,
+                deletedAt: nodesSqlite.deletedAt,
+              })
+              .from(nodesSqlite)
+              .where(
+                and(eq(nodesSqlite.id, input.scopeRootId), eq(nodesSqlite.ownerId, input.ownerId)),
+              )
+              .limit(1)
+              .all();
+            if (!scopeRoot || scopeRoot.deletedAt !== null || scopeRoot.type !== "FOLDER") {
+              return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+            }
+            scopeRootPath = scopeRoot.path;
+          }
+
+          let parentPath = "/";
+          if (input.parentId !== null) {
+            const [parent] = tx
+              .select({
+                id: nodesSqlite.id,
+                type: nodesSqlite.type,
+                path: nodesSqlite.path,
+                deletedAt: nodesSqlite.deletedAt,
+              })
+              .from(nodesSqlite)
+              .where(
+                and(eq(nodesSqlite.id, input.parentId), eq(nodesSqlite.ownerId, input.ownerId)),
+              )
+              .limit(1)
+              .all();
+            if (!parent || parent.deletedAt !== null || parent.type !== "FOLDER") {
+              return { ok: false, reason: "PARENT_NOT_FOUND" };
+            }
+            if (
+              scopeRootPath !== null &&
+              input.scopeRootId &&
+              !isWithinMaterializedPath({
+                rootId: input.scopeRootId,
+                rootPath: scopeRootPath,
+                targetId: parent.id,
+                targetPath: parent.path,
+              })
+            ) {
+              return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+            }
+            parentPath = parent.path;
+          } else if (scopeRootPath !== null) {
+            return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+          }
+
+          if (getPathDepth(parentPath) + 1 > MAX_FOLDER_DEPTH) {
+            return { ok: false, reason: "MAX_DEPTH_EXCEEDED" };
+          }
+
+          const parentPredicate =
+            input.parentId === null
+              ? isNull(nodesSqlite.parentId)
+              : eq(nodesSqlite.parentId, input.parentId);
+          const [conflict] = tx
+            .select({ id: nodesSqlite.id })
+            .from(nodesSqlite)
+            .where(
+              and(
+                eq(nodesSqlite.ownerId, input.ownerId),
+                isNull(nodesSqlite.deletedAt),
+                parentPredicate,
+                eq(nodesSqlite.nameLower, nameLower),
+              ),
+            )
+            .limit(1)
+            .all();
+          if (conflict) {
+            return { ok: false, reason: "NAME_CONFLICT" };
+          }
+
+          const freshPath = `${parentPath}${input.id}/`;
+          const [created] = tx
+            .insert(nodesSqlite)
+            .values({
+              id: input.id,
+              ownerId: input.ownerId,
+              parentId: input.parentId,
+              type: "FOLDER",
+              name: input.name,
+              nameLower,
+              path: freshPath,
+              size: 0,
+              mimeType: null,
+              storageKey: null,
+              thumbnailKey: null,
+              thumbnailStatus: "NONE",
+              checksumSha256: null,
+              isStarred: input.isStarred ?? false,
+              deletedAt: null,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .returning()
+            .all();
+          if (!created) {
+            throw new Error("Failed to insert folder node.");
+          }
+          return { ok: true, node: created };
+        });
+      } catch (err) {
+        if (isUniqueConstraintError(err)) return { ok: false, reason: "NAME_CONFLICT" };
+        if (isForeignKeyConstraintError(err)) return { ok: false, reason: "PARENT_NOT_FOUND" };
+        throw err;
+      }
+    },
+
     async insertFileNodeWithQuota(input) {
       const now = input.createdAt ?? Date.now();
       const fileSize = input.size ?? 0;
+      const nameLower = normalizeSiblingNameKey(input.name);
 
-      return db.transaction((tx): InsertFileNodeOutcome => {
-        const parentPredicate =
-          input.parentId === null
-            ? isNull(nodesSqlite.parentId)
-            : eq(nodesSqlite.parentId, input.parentId);
-
-        const [conflict] = tx
-          .select({ id: nodesSqlite.id })
-          .from(nodesSqlite)
-          .where(
-            and(
-              eq(nodesSqlite.ownerId, input.ownerId),
-              isNull(nodesSqlite.deletedAt),
-              parentPredicate,
-              sql`LOWER(${nodesSqlite.name}) = LOWER(${input.name})`,
-            ),
-          )
-          .limit(1)
-          .all();
-
-        if (conflict) {
-          return { ok: false, reason: "NAME_CONFLICT" };
-        }
-
-        if (fileSize > 0) {
-          if (input.workspacePlanBytes !== undefined && input.workspacePlanBytes > 0) {
-            const [totals] = tx
+      try {
+        return db.transaction((tx): InsertFileNodeOutcome => {
+          let scopeRootPath: string | null = null;
+          if (input.scopeRootId) {
+            const [scopeRoot] = tx
               .select({
-                totalUsed: sql<number>`COALESCE(SUM(${usersSqlite.storageUsed}), 0)`,
+                id: nodesSqlite.id,
+                type: nodesSqlite.type,
+                path: nodesSqlite.path,
+                deletedAt: nodesSqlite.deletedAt,
               })
-              .from(usersSqlite)
+              .from(nodesSqlite)
+              .where(
+                and(eq(nodesSqlite.id, input.scopeRootId), eq(nodesSqlite.ownerId, input.ownerId)),
+              )
+              .limit(1)
               .all();
-            const currentTotalUsed = Number(totals?.totalUsed ?? 0);
-            if (currentTotalUsed + fileSize > input.workspacePlanBytes) {
-              return { ok: false, reason: "WORKSPACE_QUOTA_EXCEEDED" };
+            if (!scopeRoot || scopeRoot.deletedAt !== null || scopeRoot.type !== "FOLDER") {
+              return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+            }
+            scopeRootPath = scopeRoot.path;
+          }
+
+          let parentPath = "/";
+          if (input.parentId !== null) {
+            const [parent] = tx
+              .select({
+                id: nodesSqlite.id,
+                type: nodesSqlite.type,
+                path: nodesSqlite.path,
+                deletedAt: nodesSqlite.deletedAt,
+              })
+              .from(nodesSqlite)
+              .where(
+                and(eq(nodesSqlite.id, input.parentId), eq(nodesSqlite.ownerId, input.ownerId)),
+              )
+              .limit(1)
+              .all();
+            if (!parent || parent.deletedAt !== null || parent.type !== "FOLDER") {
+              return { ok: false, reason: "PARENT_NOT_FOUND" };
+            }
+            if (
+              scopeRootPath !== null &&
+              input.scopeRootId &&
+              !isWithinMaterializedPath({
+                rootId: input.scopeRootId,
+                rootPath: scopeRootPath,
+                targetId: parent.id,
+                targetPath: parent.path,
+              })
+            ) {
+              return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+            }
+            parentPath = parent.path;
+          } else if (scopeRootPath !== null) {
+            return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+          }
+
+          if (getPathDepth(parentPath) + 1 > MAX_FOLDER_DEPTH) {
+            return { ok: false, reason: "MAX_DEPTH_EXCEEDED" };
+          }
+
+          const parentPredicate =
+            input.parentId === null
+              ? isNull(nodesSqlite.parentId)
+              : eq(nodesSqlite.parentId, input.parentId);
+
+          const [conflict] = tx
+            .select({ id: nodesSqlite.id })
+            .from(nodesSqlite)
+            .where(
+              and(
+                eq(nodesSqlite.ownerId, input.ownerId),
+                isNull(nodesSqlite.deletedAt),
+                parentPredicate,
+                eq(nodesSqlite.nameLower, nameLower),
+              ),
+            )
+            .limit(1)
+            .all();
+
+          if (conflict) {
+            return { ok: false, reason: "NAME_CONFLICT" };
+          }
+
+          if (fileSize > 0) {
+            if (input.workspacePlanBytes !== undefined && input.workspacePlanBytes > 0) {
+              const [totals] = tx
+                .select({
+                  totalUsed: sql<number>`COALESCE(SUM(${usersSqlite.storageUsed}), 0)`,
+                })
+                .from(usersSqlite)
+                .all();
+              const currentTotalUsed = Number(totals?.totalUsed ?? 0);
+              if (currentTotalUsed + fileSize > input.workspacePlanBytes) {
+                return { ok: false, reason: "WORKSPACE_QUOTA_EXCEEDED" };
+              }
+            }
+
+            const quotaUpdate = tx
+              .update(usersSqlite)
+              .set({
+                storageUsed: sql`${usersSqlite.storageUsed} + ${fileSize}`,
+                updatedAt: now,
+              })
+              .where(
+                and(
+                  eq(usersSqlite.id, input.ownerId),
+                  sql`(${usersSqlite.storageQuota} = -1 OR ${usersSqlite.storageUsed} + ${fileSize} <= ${usersSqlite.storageQuota})`,
+                ),
+              )
+              .returning({ id: usersSqlite.id })
+              .all();
+
+            if (quotaUpdate.length === 0) {
+              return { ok: false, reason: "QUOTA_EXCEEDED" };
             }
           }
 
-          const quotaUpdate = tx
-            .update(usersSqlite)
-            .set({
-              storageUsed: sql`${usersSqlite.storageUsed} + ${fileSize}`,
-              updatedAt: now,
+          // Always derive path from the live parent row inside the transaction (anti-TOCTOU)
+          const freshPath = `${parentPath}${input.id}/`;
+          const [created] = tx
+            .insert(nodesSqlite)
+            .values({
+              id: input.id,
+              ownerId: input.ownerId,
+              parentId: input.parentId,
+              type: "FILE",
+              name: input.name,
+              nameLower,
+              path: freshPath,
+              size: fileSize,
+              mimeType: input.mimeType ?? "application/octet-stream",
+              storageKey: input.storageKey ?? null,
+              thumbnailKey: input.thumbnailKey ?? null,
+              thumbnailStatus: input.thumbnailStatus ?? "NONE",
+              checksumSha256: input.checksumSha256 ?? null,
+              isStarred: input.isStarred ?? false,
+              deletedAt: null,
+              createdAt: now,
+              updatedAt: input.updatedAt ?? now,
             })
-            .where(
-              and(
-                eq(usersSqlite.id, input.ownerId),
-                sql`(${usersSqlite.storageQuota} = -1 OR ${usersSqlite.storageUsed} + ${fileSize} <= ${usersSqlite.storageQuota})`,
-              ),
-            )
-            .returning({ id: usersSqlite.id })
+            .returning()
             .all();
 
-          if (quotaUpdate.length === 0) {
-            return { ok: false, reason: "QUOTA_EXCEEDED" };
+          if (!created) {
+            throw new Error("Failed to insert file node.");
           }
-        }
-
-        const [created] = tx
-          .insert(nodesSqlite)
-          .values({
-            id: input.id,
-            ownerId: input.ownerId,
-            parentId: input.parentId,
-            type: "FILE",
-            name: input.name,
-            path: input.path,
-            size: fileSize,
-            mimeType: input.mimeType ?? "application/octet-stream",
-            storageKey: input.storageKey ?? null,
-            thumbnailKey: input.thumbnailKey ?? null,
-            thumbnailStatus: input.thumbnailStatus ?? "NONE",
-            checksumSha256: input.checksumSha256 ?? null,
-            isStarred: input.isStarred ?? false,
-            deletedAt: null,
-            createdAt: now,
-            updatedAt: input.updatedAt ?? now,
-          })
-          .returning()
-          .all();
-
-        if (!created) {
-          throw new Error("Failed to insert file node.");
-        }
-        return { ok: true, node: created };
-      });
+          return { ok: true, node: created };
+        });
+      } catch (err) {
+        if (isUniqueConstraintError(err)) return { ok: false, reason: "NAME_CONFLICT" };
+        if (isForeignKeyConstraintError(err)) return { ok: false, reason: "PARENT_NOT_FOUND" };
+        throw err;
+      }
     },
 
     async renameNode(params) {
       const now = params.now ?? Date.now();
       const [updated] = await db
         .update(nodesSqlite)
-        .set({ name: params.newName, updatedAt: now })
+        .set({
+          name: params.newName,
+          nameLower: normalizeSiblingNameKey(params.newName),
+          updatedAt: now,
+        })
         .where(
           and(
             eq(nodesSqlite.id, params.nodeId),
@@ -330,6 +552,100 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
         )
         .returning();
       return updated ?? null;
+    },
+
+    async renameNodeAtomic(params) {
+      const now = params.now ?? Date.now();
+      const nameLower = normalizeSiblingNameKey(params.newName);
+      try {
+        return db.transaction((tx): RenameNodeAtomicOutcome => {
+          const [existing] = tx
+            .select()
+            .from(nodesSqlite)
+            .where(and(eq(nodesSqlite.id, params.nodeId), eq(nodesSqlite.ownerId, params.ownerId)))
+            .limit(1)
+            .all();
+          if (!existing || existing.deletedAt !== null) {
+            return { ok: false, reason: "NODE_NOT_FOUND" };
+          }
+
+          if (params.scopeRootId) {
+            const [scopeRoot] = tx
+              .select({
+                id: nodesSqlite.id,
+                path: nodesSqlite.path,
+                deletedAt: nodesSqlite.deletedAt,
+              })
+              .from(nodesSqlite)
+              .where(
+                and(
+                  eq(nodesSqlite.id, params.scopeRootId),
+                  eq(nodesSqlite.ownerId, params.ownerId),
+                ),
+              )
+              .limit(1)
+              .all();
+            if (!scopeRoot || scopeRoot.deletedAt !== null) {
+              return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+            }
+            if (existing.id === scopeRoot.id) {
+              return { ok: false, reason: "SHARE_ROOT_IMMUTABLE" };
+            }
+            if (
+              !isWithinMaterializedPath({
+                rootId: scopeRoot.id,
+                rootPath: scopeRoot.path,
+                targetId: existing.id,
+                targetPath: existing.path,
+              })
+            ) {
+              return { ok: false, reason: "OUT_OF_SHARE_SCOPE" };
+            }
+          }
+
+          const parentPredicate =
+            existing.parentId === null
+              ? isNull(nodesSqlite.parentId)
+              : eq(nodesSqlite.parentId, existing.parentId);
+          const [conflict] = tx
+            .select({ id: nodesSqlite.id })
+            .from(nodesSqlite)
+            .where(
+              and(
+                eq(nodesSqlite.ownerId, params.ownerId),
+                isNull(nodesSqlite.deletedAt),
+                parentPredicate,
+                eq(nodesSqlite.nameLower, nameLower),
+                ne(nodesSqlite.id, existing.id),
+              ),
+            )
+            .limit(1)
+            .all();
+          if (conflict) {
+            return { ok: false, reason: "NAME_CONFLICT" };
+          }
+
+          const [updated] = tx
+            .update(nodesSqlite)
+            .set({ name: params.newName, nameLower, updatedAt: now })
+            .where(
+              and(
+                eq(nodesSqlite.id, existing.id),
+                eq(nodesSqlite.ownerId, params.ownerId),
+                isNull(nodesSqlite.deletedAt),
+              ),
+            )
+            .returning()
+            .all();
+          if (!updated) {
+            return { ok: false, reason: "NODE_NOT_FOUND" };
+          }
+          return { ok: true, node: updated };
+        });
+      } catch (err) {
+        if (isUniqueConstraintError(err)) return { ok: false, reason: "NAME_CONFLICT" };
+        throw err;
+      }
     },
 
     async setStarred(params) {
@@ -422,8 +738,10 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
               const maxDescendantDepth = Number(depthRow?.maxDepth ?? getPathDepth(freshOldPath));
               const maxRelativeDepth = Math.max(0, maxDescendantDepth - getPathDepth(freshOldPath));
               if (getPathDepth(freshNewPath) + maxRelativeDepth > MAX_FOLDER_DEPTH) {
-                throw new MoveAbortError({ ok: false, reason: "INVALID_NODE_MOVE" });
+                throw new MoveAbortError({ ok: false, reason: "MAX_DEPTH_EXCEEDED" });
               }
+            } else if (getPathDepth(freshNewPath) > MAX_FOLDER_DEPTH) {
+              throw new MoveAbortError({ ok: false, reason: "MAX_DEPTH_EXCEEDED" });
             }
 
             const parentPredicate =
@@ -438,7 +756,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
                   eq(nodesSqlite.ownerId, params.ownerId),
                   parentPredicate,
                   isNull(nodesSqlite.deletedAt),
-                  sql`LOWER(${nodesSqlite.name}) = LOWER(${source.name})`,
+                  eq(nodesSqlite.nameLower, normalizeSiblingNameKey(source.name)),
                   ne(nodesSqlite.id, source.id),
                 ),
               )
@@ -452,10 +770,25 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
               });
             }
 
-            tx.update(nodesSqlite)
-              .set({ parentId: move.newParentId, updatedAt: now })
-              .where(and(eq(nodesSqlite.id, source.id), eq(nodesSqlite.ownerId, params.ownerId)))
-              .run();
+            try {
+              tx.update(nodesSqlite)
+                .set({
+                  parentId: move.newParentId,
+                  nameLower: normalizeSiblingNameKey(source.name),
+                  updatedAt: now,
+                })
+                .where(and(eq(nodesSqlite.id, source.id), eq(nodesSqlite.ownerId, params.ownerId)))
+                .run();
+            } catch (updateErr) {
+              if (isUniqueConstraintError(updateErr)) {
+                throw new MoveAbortError({
+                  ok: false,
+                  reason: "NAME_CONFLICT",
+                  conflictingName: source.name,
+                });
+              }
+              throw updateErr;
+            }
 
             const oldLenPlusOne = freshOldPath.length + 1;
             tx.update(nodesSqlite)
@@ -484,22 +817,73 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
     },
 
     async trashSubtrees(params) {
-      const roots = deduplicateRootPaths(params.rootPaths);
-      if (roots.length === 0) return 0;
       const now = params.now ?? Date.now();
-      const pathPredicates = roots.map((p) => sqlitePathPrefixCondition(p));
-      const updated = await db
-        .update(nodesSqlite)
-        .set({ deletedAt: now, updatedAt: now })
-        .where(
-          and(
-            eq(nodesSqlite.ownerId, params.ownerId),
-            isNull(nodesSqlite.deletedAt),
-            or(...pathPredicates),
-          ),
-        )
-        .returning({ id: nodesSqlite.id });
-      return updated.length;
+      return db.transaction((tx): number => {
+        let roots: string[];
+        if (params.nodeIds && params.nodeIds.length > 0) {
+          let scopeRootPath: string | null = null;
+          if (params.scopeRootId) {
+            const [scopeRoot] = tx
+              .select({
+                id: nodesSqlite.id,
+                path: nodesSqlite.path,
+                deletedAt: nodesSqlite.deletedAt,
+              })
+              .from(nodesSqlite)
+              .where(
+                and(
+                  eq(nodesSqlite.id, params.scopeRootId),
+                  eq(nodesSqlite.ownerId, params.ownerId),
+                ),
+              )
+              .limit(1)
+              .all();
+            if (!scopeRoot || scopeRoot.deletedAt !== null) return 0;
+            scopeRootPath = scopeRoot.path;
+          }
+          const freshRows = tx
+            .select({ id: nodesSqlite.id, path: nodesSqlite.path })
+            .from(nodesSqlite)
+            .where(
+              and(
+                eq(nodesSqlite.ownerId, params.ownerId),
+                isNull(nodesSqlite.deletedAt),
+                inArray(nodesSqlite.id, [...params.nodeIds]),
+              ),
+            )
+            .all()
+            .filter((row) => {
+              if (!scopeRootPath || !params.scopeRootId) return true;
+              return (
+                row.id !== params.scopeRootId &&
+                isWithinMaterializedPath({
+                  rootId: params.scopeRootId,
+                  rootPath: scopeRootPath,
+                  targetId: row.id,
+                  targetPath: row.path,
+                })
+              );
+            });
+          roots = deduplicateRootPaths(freshRows.map((r) => r.path));
+        } else {
+          roots = deduplicateRootPaths(params.rootPaths);
+        }
+        if (roots.length === 0) return 0;
+        const pathPredicates = roots.map((p) => sqlitePathPrefixCondition(p));
+        const updated = tx
+          .update(nodesSqlite)
+          .set({ deletedAt: now, updatedAt: now })
+          .where(
+            and(
+              eq(nodesSqlite.ownerId, params.ownerId),
+              isNull(nodesSqlite.deletedAt),
+              or(...pathPredicates),
+            ),
+          )
+          .returning({ id: nodesSqlite.id })
+          .all();
+        return updated.length;
+      });
     },
 
     async restoreSubtrees(params) {
@@ -520,28 +904,63 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
             .all();
           if (!node || node.deletedAt === null) continue;
 
-          let parentValid = false;
+          let activeParentPath: string | null = null;
           if (node.parentId !== null) {
             const [parent] = tx
-              .select({ id: nodesSqlite.id, deletedAt: nodesSqlite.deletedAt })
+              .select({
+                id: nodesSqlite.id,
+                path: nodesSqlite.path,
+                deletedAt: nodesSqlite.deletedAt,
+              })
               .from(nodesSqlite)
               .where(
                 and(eq(nodesSqlite.id, node.parentId), eq(nodesSqlite.ownerId, params.ownerId)),
               )
               .limit(1)
               .all();
-            parentValid = Boolean(parent && parent.deletedAt === null);
+            if (parent && parent.deletedAt === null) {
+              activeParentPath = parent.path;
+            }
           }
 
-          const detachToRoot = node.parentId !== null && !parentValid;
+          let detachToRoot = node.parentId !== null && activeParentPath === null;
+          // If the active parent moved deeper while this subtree was in Trash and restoring
+          // here would exceed MAX_FOLDER_DEPTH, safely detach to drive root.
+          if (!detachToRoot && activeParentPath !== null) {
+            let maxRelativeDepth = 0;
+            if (node.type === "FOLDER") {
+              const [depthRow] = tx
+                .select({
+                  maxDepth: sql<number>`COALESCE(MAX(LENGTH(${nodesSqlite.path}) - LENGTH(REPLACE(${nodesSqlite.path}, '/', '')) - 1), 0)`,
+                })
+                .from(nodesSqlite)
+                .where(
+                  and(
+                    eq(nodesSqlite.ownerId, params.ownerId),
+                    sqlitePathPrefixCondition(node.path),
+                  ),
+                )
+                .all();
+              const maxDescendantDepth = Number(depthRow?.maxDepth ?? getPathDepth(node.path));
+              maxRelativeDepth = Math.max(0, maxDescendantDepth - getPathDepth(node.path));
+            }
+            if (getPathDepth(activeParentPath) + 1 + maxRelativeDepth > MAX_FOLDER_DEPTH) {
+              detachToRoot = true;
+            }
+          }
+
           const targetParentId = detachToRoot ? null : node.parentId;
+          const targetParentPath = detachToRoot ? "/" : (activeParentPath ?? "/");
+          const expectedRootPath = `${targetParentPath}${node.id}/`;
+          const needsPathRewrite = detachToRoot || node.path !== expectedRootPath;
+
           const parentPredicate =
             targetParentId === null
               ? isNull(nodesSqlite.parentId)
               : eq(nodesSqlite.parentId, targetParentId);
 
           const siblingRows = tx
-            .select({ name: nodesSqlite.name })
+            .select({ nameLower: nodesSqlite.nameLower })
             .from(nodesSqlite)
             .where(
               and(
@@ -552,19 +971,26 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
               ),
             )
             .all();
-          const existingLowerNames = new Set(siblingRows.map((r) => r.name.toLowerCase()));
+          const existingLowerNames = new Set(siblingRows.map((r) => r.nameLower));
           const resolvedName = resolveRestoredName(
             existingLowerNames,
             node.name,
             node.type === "FOLDER",
           );
+          const resolvedNameLower = normalizeSiblingNameKey(resolvedName);
 
-          if (detachToRoot) {
-            const newRootPath = `/${node.id}/`;
+          const restoreRootPath = needsPathRewrite ? expectedRootPath : node.path;
+
+          if (needsPathRewrite) {
             const oldLenPlusOne = node.path.length + 1;
 
             tx.update(nodesSqlite)
-              .set({ parentId: null, name: resolvedName, updatedAt: now })
+              .set({
+                parentId: targetParentId,
+                name: resolvedName,
+                nameLower: resolvedNameLower,
+                updatedAt: now,
+              })
               .where(and(eq(nodesSqlite.id, node.id), eq(nodesSqlite.ownerId, params.ownerId)))
               .run();
 
@@ -572,66 +998,172 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
             // stay structurally consistent while remaining in Trash.
             tx.update(nodesSqlite)
               .set({
-                path: sql`${newRootPath} || SUBSTR(${nodesSqlite.path}, ${oldLenPlusOne})`,
+                path: sql`${expectedRootPath} || SUBSTR(${nodesSqlite.path}, ${oldLenPlusOne})`,
                 updatedAt: now,
               })
               .where(
                 and(eq(nodesSqlite.ownerId, params.ownerId), sqlitePathPrefixCondition(node.path)),
               )
               .run();
-
-            // Only clear deletedAt for nodes deleted at or after this folder's deletion timestamp.
-            const updated = tx
-              .update(nodesSqlite)
-              .set({ deletedAt: null, updatedAt: now })
-              .where(
-                and(
-                  eq(nodesSqlite.ownerId, params.ownerId),
-                  sqlitePathPrefixCondition(newRootPath),
-                  isNotNull(nodesSqlite.deletedAt),
-                  gte(nodesSqlite.deletedAt, node.deletedAt),
-                ),
-              )
-              .returning({ id: nodesSqlite.id })
-              .all();
-            restoredTotal += updated.length;
-          } else {
-            if (resolvedName !== node.name) {
-              tx.update(nodesSqlite)
-                .set({ name: resolvedName, updatedAt: now })
-                .where(and(eq(nodesSqlite.id, node.id), eq(nodesSqlite.ownerId, params.ownerId)))
-                .run();
-            }
-
-            const updated = tx
-              .update(nodesSqlite)
-              .set({ deletedAt: null, updatedAt: now })
-              .where(
-                and(
-                  eq(nodesSqlite.ownerId, params.ownerId),
-                  sqlitePathPrefixCondition(node.path),
-                  isNotNull(nodesSqlite.deletedAt),
-                  gte(nodesSqlite.deletedAt, node.deletedAt),
-                ),
-              )
-              .returning({ id: nodesSqlite.id })
-              .all();
-            restoredTotal += updated.length;
+          } else if (resolvedName !== node.name) {
+            tx.update(nodesSqlite)
+              .set({ name: resolvedName, nameLower: resolvedNameLower, updatedAt: now })
+              .where(and(eq(nodesSqlite.id, node.id), eq(nodesSqlite.ownerId, params.ownerId)))
+              .run();
           }
+
+          // Guard against same-millisecond trashed duplicate descendants colliding on
+          // `uq_nodes_active_sibling` when clearing `deleted_at` across the subtree.
+          const subtreeToRestore = tx
+            .select({
+              id: nodesSqlite.id,
+              parentId: nodesSqlite.parentId,
+              type: nodesSqlite.type,
+              name: nodesSqlite.name,
+              nameLower: nodesSqlite.nameLower,
+              deletedAt: nodesSqlite.deletedAt,
+            })
+            .from(nodesSqlite)
+            .where(
+              and(
+                eq(nodesSqlite.ownerId, params.ownerId),
+                sqlitePathPrefixCondition(restoreRootPath),
+                isNotNull(nodesSqlite.deletedAt),
+                gte(nodesSqlite.deletedAt, node.deletedAt),
+              ),
+            )
+            .orderBy(desc(nodesSqlite.deletedAt), asc(nodesSqlite.id))
+            .all();
+
+          const seenDescendantNamesByParent = new Map<string, Set<string>>();
+          for (const candidate of subtreeToRestore) {
+            if (candidate.id === node.id) continue;
+            const parentKey = candidate.parentId ?? "__root__";
+            let seen = seenDescendantNamesByParent.get(parentKey);
+            if (!seen) {
+              seen = new Set<string>();
+              seenDescendantNamesByParent.set(parentKey, seen);
+            }
+            const normalizedKey = normalizeSiblingNameKey(candidate.name);
+            if (seen.has(normalizedKey)) {
+              const disambiguated = resolveRestoredName(
+                seen,
+                candidate.name,
+                candidate.type === "FOLDER",
+              );
+              const disambiguatedLower = normalizeSiblingNameKey(disambiguated);
+              tx.update(nodesSqlite)
+                .set({ name: disambiguated, nameLower: disambiguatedLower, updatedAt: now })
+                .where(
+                  and(eq(nodesSqlite.id, candidate.id), eq(nodesSqlite.ownerId, params.ownerId)),
+                )
+                .run();
+              seen.add(disambiguatedLower);
+            } else {
+              if (candidate.nameLower !== normalizedKey) {
+                tx.update(nodesSqlite)
+                  .set({ nameLower: normalizedKey, updatedAt: now })
+                  .where(
+                    and(eq(nodesSqlite.id, candidate.id), eq(nodesSqlite.ownerId, params.ownerId)),
+                  )
+                  .run();
+              }
+              seen.add(normalizedKey);
+            }
+          }
+
+          // Only clear deletedAt for nodes deleted at or after this folder's deletion timestamp.
+          const updated = tx
+            .update(nodesSqlite)
+            .set({ deletedAt: null, updatedAt: now })
+            .where(
+              and(
+                eq(nodesSqlite.ownerId, params.ownerId),
+                sqlitePathPrefixCondition(restoreRootPath),
+                isNotNull(nodesSqlite.deletedAt),
+                gte(nodesSqlite.deletedAt, node.deletedAt),
+              ),
+            )
+            .returning({ id: nodesSqlite.id })
+            .all();
+          restoredTotal += updated.length;
         }
         return restoredTotal;
       });
     },
 
     async permanentlyDeleteSubtrees(params) {
-      const roots = deduplicateRootPaths(params.rootPaths);
-      if (roots.length === 0) {
-        return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
-      }
       const now = params.now ?? Date.now();
 
       return db.transaction((tx): PermanentDeleteOutcome => {
+        let roots: string[];
+        if (params.nodeIds && params.nodeIds.length > 0) {
+          const freshRows = tx
+            .select({
+              id: nodesSqlite.id,
+              path: nodesSqlite.path,
+              deletedAt: nodesSqlite.deletedAt,
+            })
+            .from(nodesSqlite)
+            .where(
+              and(
+                eq(nodesSqlite.ownerId, params.ownerId),
+                inArray(nodesSqlite.id, [...params.nodeIds]),
+              ),
+            )
+            .all();
+          if (params.deletedBeforeMs !== undefined) {
+            const cutoff = params.deletedBeforeMs;
+            const eligible = freshRows.filter((r) => r.deletedAt !== null && r.deletedAt <= cutoff);
+            roots = deduplicateRootPaths(eligible.map((r) => r.path));
+          } else {
+            if (params.requireTrashed && freshRows.some((r) => r.deletedAt === null)) {
+              return {
+                deletedCount: 0,
+                freedBytes: 0,
+                blobKeysToDelete: [],
+                rejectedNotTrashed: true,
+              };
+            }
+            roots = deduplicateRootPaths(freshRows.map((r) => r.path));
+          }
+        } else if (params.requireTrashed || params.deletedBeforeMs !== undefined) {
+          const candidatePaths = deduplicateRootPaths(params.rootPaths);
+          if (candidatePaths.length === 0) {
+            roots = [];
+          } else {
+            const rootConditions = [
+              eq(nodesSqlite.ownerId, params.ownerId),
+              inArray(nodesSqlite.path, candidatePaths),
+              isNotNull(nodesSqlite.deletedAt),
+            ];
+            if (params.deletedBeforeMs !== undefined) {
+              rootConditions.push(lte(nodesSqlite.deletedAt, params.deletedBeforeMs));
+            }
+            const verifiedRoots = tx
+              .select({ path: nodesSqlite.path })
+              .from(nodesSqlite)
+              .where(and(...rootConditions))
+              .all();
+            roots = deduplicateRootPaths(verifiedRoots.map((r) => r.path));
+          }
+        } else {
+          roots = deduplicateRootPaths(params.rootPaths);
+        }
+
+        if (roots.length === 0) {
+          return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
+        }
+
         const pathPredicates = roots.map((p) => sqlitePathPrefixCondition(p));
+        const deleteScopePredicate =
+          params.requireTrashed || params.deletedBeforeMs !== undefined
+            ? and(
+                eq(nodesSqlite.ownerId, params.ownerId),
+                isNotNull(nodesSqlite.deletedAt),
+                or(...pathPredicates),
+              )
+            : and(eq(nodesSqlite.ownerId, params.ownerId), or(...pathPredicates));
 
         const targetRows = tx
           .select({
@@ -642,7 +1174,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
             thumbnailKey: nodesSqlite.thumbnailKey,
           })
           .from(nodesSqlite)
-          .where(and(eq(nodesSqlite.ownerId, params.ownerId), or(...pathPredicates)))
+          .where(deleteScopePredicate)
           .all();
 
         if (targetRows.length === 0) {
@@ -651,9 +1183,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
 
         const summary = summarizePermanentDeletion(targetRows);
 
-        tx.delete(nodesSqlite)
-          .where(and(eq(nodesSqlite.ownerId, params.ownerId), or(...pathPredicates)))
-          .run();
+        tx.delete(nodesSqlite).where(deleteScopePredicate).run();
 
         if (summary.freedBytes > 0) {
           tx.update(usersSqlite)
@@ -711,7 +1241,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
       const roots = deduplicateRootPaths(params.rootPaths);
       if (roots.length === 0) return [];
       const pathPredicates = roots.map((p) => sqlitePathPrefixCondition(p));
-      return db
+      const baseQuery = db
         .select()
         .from(nodesSqlite)
         .where(
@@ -722,6 +1252,10 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
           ),
         )
         .orderBy(asc(nodesSqlite.path));
+      if (params.limit !== undefined && params.limit > 0) {
+        return baseQuery.limit(params.limit);
+      }
+      return baseQuery;
     },
 
     async getAdminNodeStats() {
@@ -967,11 +1501,18 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
     async listExpiredTrashedRoots(cutoffMs, limit = 500) {
       return db
         .select({
+          id: nodesSqlite.id,
           ownerId: nodesSqlite.ownerId,
           path: nodesSqlite.path,
         })
         .from(nodesSqlite)
-        .where(and(isNotNull(nodesSqlite.deletedAt), lte(nodesSqlite.deletedAt, cutoffMs)))
+        .where(
+          and(
+            isNotNull(nodesSqlite.deletedAt),
+            lte(nodesSqlite.deletedAt, cutoffMs),
+            TRASH_ROOT_ONLY_SQL,
+          ),
+        )
         .orderBy(asc(nodesSqlite.deletedAt), asc(nodesSqlite.id))
         .limit(limit);
     },
