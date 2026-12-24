@@ -3,7 +3,7 @@ title: Vexel Documentation Hub
 description: Single Source of Truth (SSOT) Map of Content for Engineers and AI Coding Agents building Vexel.
 type: moc
 status: active
-updated: 2026-12-04
+updated: 2026-12-24
 tags:
   - vexel/moc
   - vexel/ssot
@@ -111,7 +111,7 @@ Settled decisions that engineers and AI agents must **not** re-litigate without 
 
 ### 6. Improvement Plans *(Phased Audit Execution Backlog)*
 Self-contained, verification-gated handoff plans produced from full-codebase audits.
-- [[06-Improvement-Plans/README|Improvement Plans Index (001–016)]] - Execution order, dependency graph, verification gates, and rejected/settled findings.
+- [[06-Improvement-Plans/README|Improvement Plans Index (001–022)]] - Execution order, dependency graph, closure proof & regression gates, and rejected/settled findings.
 
 ---
 

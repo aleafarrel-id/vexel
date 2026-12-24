@@ -88,6 +88,7 @@ Unified file and folder hierarchy table.
 | `parent_id` | `TEXT` | `uuid` | Nullable (`NULL` = root drive), FK -> `nodes.id ON DELETE CASCADE` |
 | `type` | `TEXT` | `TEXT` | `NOT NULL`, `CHECK (type IN ('FILE', 'FOLDER'))` |
 | `name` | `TEXT` | `TEXT` | `NOT NULL` (sanitized display name, 1–255 chars) |
+| `name_lower` | `TEXT` | `TEXT` | `NOT NULL DEFAULT ''` (NFC-normalized Unicode case-folded sibling key for dialect-identical uniqueness across SQLite & PostgreSQL) |
 | `path` | `TEXT` | `TEXT` | `NOT NULL` (**Materialized Path**: `/<ancestor_id>/<id>/`) |
 | `size` | `INTEGER` | `BIGINT` (number) | `NOT NULL DEFAULT 0`, `CHECK (size >= 0)` (bytes; `0` for `FOLDER`) |
 | `mime_type` | `TEXT` | `TEXT` | Nullable (`NULL` for `FOLDER`) |
@@ -104,6 +105,8 @@ Unified file and folder hierarchy table.
 
 **Required Indexes on `nodes`:**
 - `idx_nodes_owner_parent_deleted` on `(owner_id, parent_id, deleted_at)` - Primary folder listing query.
+- `uq_nodes_active_sibling` *(Partial unique index: `WHERE deleted_at IS NULL AND parent_id IS NOT NULL`)* on `(owner_id, parent_id, name_lower)` - Enforces DB-level Unicode case-insensitive sibling uniqueness inside folders (migration `0007_active_sibling_uniqueness` with pre-migration deduplication, plus an idempotent SQLite startup sync for non-ASCII uppercase rows where SQLite's ASCII-only `LOWER()` does not fold Unicode).
+- `uq_nodes_active_root_sibling` *(Partial unique index: `WHERE deleted_at IS NULL AND parent_id IS NULL`)* on `(owner_id, name_lower)` - Enforces DB-level sibling uniqueness at the drive root (`parent_id IS NULL`).
 - `idx_nodes_owner_path` on `(owner_id, path)` - Subtree ancestry check, bulk subtree move, and recursive permanent delete.
 - `idx_nodes_owner_path_pattern` *(PostgreSQL only)* on `(owner_id, path text_pattern_ops)` - Ensures UTF-8 PostgreSQL databases use B-tree index range scans for `LIKE '/<ancestor>/%'` prefix queries instead of falling back to sequential scans.
 - `idx_nodes_owner_name` on `(owner_id, name)` - User-scoped search.
@@ -123,7 +126,9 @@ Unified file and folder hierarchy table.
 > - Child `C` inside `R` has `parent_id = R.id` and `path = '/<R.id>/<C.id>/'`.
 > - **Move Validation:** Before moving `source` into `targetParent`, verify `targetParent === null || (!targetParent.path.startsWith(source.path) && targetParent.deletedAt === null)`.
 > - **Subtree Prefix Rewrite:** Inside a single transaction, replace leading `source.path` with `newSourcePath` for all rows matching `owner_id = userId AND path LIKE `${source.path}%``.
-> - **Restore Fallback:** When restoring a trashed node whose `parent_id` no longer exists or is still trashed, set `parent_id = NULL` and rewrite its subtree `path` to root `/<node.id>/...`.
+> - **Unified Per-Owner Tree Serialization:** All tree-mutating writes (`createFolderAtomic`, `insertFileNodeWithQuota`, `renameNodeAtomic`, `moveSubtrees`, `trashSubtrees`, `restoreSubtrees`, `permanentlyDeleteSubtrees`, `permanentlyDeleteAllTrashed`) execute inside a transaction serialized per owner (SQLite single-writer transaction / PostgreSQL `pg_advisory_xact_lock('vexel_tree_' || ownerId)` acquired after `vexel_workspace_quota` when applicable). Parent liveness, `MAX_FOLDER_DEPTH`, optional `ShareScope`, and fresh materialized `path` are derived atomically inside the write transaction.
+> - **Restore Fallback & Path Sync:** When restoring a trashed node whose `parent_id` no longer exists, is still trashed, or moved too deep to fit `MAX_FOLDER_DEPTH`, set `parent_id = NULL` and rewrite its subtree `path` to root `/<node.id>/...`. If the active parent moved while the node was in Trash, rewrite the restored subtree `path` to match the parent's current `path`, and disambiguate any same-millisecond trashed duplicate descendants before clearing `deleted_at`.
+> - **Safe Trash Purge (`HousekeepingJob`):** Expired trash purges pass `requireTrashed: true` and `deletedBeforeMs: cutoffMs` atomically inside `permanentlyDeleteSubtrees` so concurrently restored active folders can never be deleted, and only abort active uploads targeting still-trashed subtrees (`onlyTrashed: true`).
 
 ---
 

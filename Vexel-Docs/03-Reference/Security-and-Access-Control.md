@@ -119,17 +119,17 @@ Content-Security-Policy: default-src 'none'; sandbox
 
 ### 4.2 Node Name Sanitization (`packages/shared/src/sanitize.ts`)
 Reject (with `400 VALIDATION_ERROR`) any file or folder name that:
-- Is empty after trimming, or exceeds `255` UTF-8 characters.
-- Equals `.` or `..`.
-- Contains `/`, `\`, null byte `\x00`, or ASCII control characters (`\x00–\x1F`, `\x7F`).
-- Normalize Unicode to `NFC` before storing so macOS (`NFD`) and Windows/Linux (`NFC`) filenames compare identically.
+- Is empty after trimming, or exceeds `255` UTF-16 code units.
+- Equals `.` or `..`, or ends with a trailing period (`.` — while preserving legitimate dotfiles such as `.env` or `.gitignore`).
+- Contains `/`, `\`, null byte `\x00`, ASCII/C1 control characters (`\x00–\x1F`, `\x7F`, `\u0080–\u009F`), Unicode BiDi overrides/isolates/marks (`\u061C`, `\u200E`, `\u200F`, `\u202A–\u202E`, `\u2066–\u2069`), unpaired UTF-16 surrogates, Windows-illegal characters (`< > : " | ? *`), or Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`, with or without extensions).
+- Normalize Unicode to `NFC` before storing (and normalize search queries to `NFC`) so macOS (`NFD`) and Windows/Linux (`NFC`) filenames compare identically. Copy/restore truncation uses `sliceUtf16Safe()` so 4-byte emoji are never split into lone surrogates, and `resolveContentDisposition()` defensively sanitizes legacy strings before `encodeURIComponent()`.
 
 ---
 
 ## 5. Atomic Quota Enforcement (Anti-TOCTOU Race)
 
 To prevent parallel upload completions from exceeding a user's `storage_quota`:
-1. At `POST /api/uploads/init`, reject early if `user.storageQuota !== -1 && user.storageUsed + declaredTotalSize > user.storageQuota`, and enforce a concurrent cap (`MAX_ACTIVE_UPLOAD_SESSIONS_PER_OWNER = 32`) plus sliding-window rate limiting.
+1. At `POST /api/uploads/init`, enforce quota and session limits atomically via `uploadSessions.createWithLimits()` (SQLite `BEGIN IMMEDIATE` / PostgreSQL `pg_advisory_xact_lock`). Owner uploads count only `ownerPendingBytes` (`share_id IS NULL`) so unauthenticated guest `EDITOR` upload reservations cannot lock out owner or workspace uploads; guest sessions use a shorter 2-hour TTL (`GUEST_UPLOAD_SESSION_TTL_MS`), an isolated concurrency cap (`MAX_ACTIVE_GUEST_UPLOAD_SESSIONS_PER_OWNER = 8` vs owner `32`), and are immediately aborted on `EDITOR -> VIEWER` downgrade, folder trash, or permanent delete.
 2. At `PUT /api/uploads/:uploadId/part/:partNumber`, bound received bytes strictly to `min(chunkSize, remainingDeclaredBytes)` for the final part so low-quota users or guest editors cannot write oversized chunks to temporary disk storage.
 3. At `POST /api/uploads/:uploadId/complete`, atomically claim the `ACTIVE` upload session (`UPDATE upload_sessions SET status = 'COMPLETED' WHERE id = :id AND status = 'ACTIVE'`) before finalizing storage so concurrent retries cannot double-complete or delete a live blob, then measure **actual** stored byte size (`actualSize` from `LocalDiskAdapter` stream counter or `S3CompatibleAdapter` `HeadObject`).
 4. Execute an **atomic conditional SQL transaction** (`insertFileNodeWithQuota`):
@@ -155,5 +155,5 @@ To prevent parallel upload completions from exceeding a user's `storage_quota`:
 - **Magic-Byte & Format Verification:** Archive endpoints (`/api/nodes/:id/archive-preview`, `/api/nodes/:id/archive-extract`, and `/api/s/:token/archive-*`) verify file header magic bytes (`PK\x03\x04`/`PK\x05\x06`/`PK\x06\x06` for ZIP; `Rar!\x1a\x07\x00`/`Rar!\x1a\x07\x01\x00` for RAR4/RAR5) rather than trusting file extensions.
 - **Anti-Zip Slip & Symlink Isolation:** `normalizeArchiveEntryPath()` normalizes Unicode to `NFC`, rejects `..` traversal, drive prefixes, NUL/control bytes, and Unicode BiDi overrides, and blocks extraction of directories, POSIX symlinks, encrypted entries, or unsupported compression methods. Extraction always matches the verified manifest entry rather than forwarding raw query strings.
 - **Anti-Zip Bomb Live Byte-Limit Stream:** Every single-file extraction streams through `createByteLimitTransformStream()`, aborting decompression immediately if actual emitted bytes exceed `min(declaredSize + 64 KiB, archiveMaxExtractBytes)` — defending against spoofed header sizes and solid-archive decompression bombs.
-- **Anti-XSS Forced Attachment:** Extracted archive entries are always served with `Content-Type: application/octet-stream`, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`, and compression middleware bypass.
+- **Anti-XSS Forced Attachment & `HEAD`-Safe Probing:** Extracted archive entries are always served with `Content-Type: application/octet-stream`, `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; sandbox`, `Cache-Control: private, no-store`, and compression middleware bypass. `HEAD` requests on `/content`, `/thumbnail`, and `/archive-extract` validate authorization/manifest metadata directly without opening storage streams, minting S3 presigned `GetObject` redirect URLs, acquiring extraction semaphores, spawning `7zz`, or incrementing `share.downloadCount`. `POST /api/s/:token/unlock` verifies target liveness (`deletedAt === null`) and active owner status before password verification.
 - **Hardened `7zz` Subprocess & Multi-Container Isolation (RAR):** `7zz` runs without a shell (`Bun.spawn` argument array), with `-p` (non-interactive empty password), `-bd`, `-spd`, `--`, a minimal sanitized environment (no `DATABASE_URL`/`APP_SECRET`/`S3_SECRET_ACCESS_KEY`), `-`/`@` argument injection rejection, per-container bounded semaphores (`503 Retry-After`), atomic temp-disk quota reservation (`ARCHIVE_TEMP_TOTAL_MAX_BYTES`), and `mtime`-based orphan temp sweeping.
