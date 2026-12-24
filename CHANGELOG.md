@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-24
+
 ### Added
 - Database-backed persistent rate limiting (`rate_limit_buckets`, SQLite & PostgreSQL with RLS + hourly housekeeping purge) shared across multi-container replicas without Redis for auth, setup, password reset, account deletion, and share unlock routes.
 - Lightweight observability: `X-Request-Id` response correlation, low-overhead `ACCESS_LOG_MODE=errors-and-slow` structured logging (redacting `/api/s/:token`), and O(1)-memory `GET /api/metrics` Prometheus endpoint gated by `ADMIN` session or `METRICS_TOKEN`.

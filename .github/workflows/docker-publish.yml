@@ -36,6 +36,8 @@ jobs:
         run: bun install --frozen-lockfile
 
       - name: Verify workspace
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: bun run verify
 
   build-and-push:

@@ -1,6 +1,6 @@
 {
   "name": "vexel",
-  "version": "1.4.4",
+  "version": "1.5.0",
   "private": true,
   "description": "Self-hosted & cloud-ready file workspace powered by Bun, Hono RPC, Drizzle ORM, and Astryx Design System.",
   "workspaces": [
