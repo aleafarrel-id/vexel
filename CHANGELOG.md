@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- Database-backed persistent rate limiting (`rate_limit_buckets`, SQLite & PostgreSQL with RLS + hourly housekeeping purge) shared across multi-container replicas without Redis for auth, setup, password reset, account deletion, and share unlock routes.
+
+### Fixed
+- Eliminated login account-lockout DoS by replacing the hard global per-email 429 bucket with a failure-tracked `(IP + email)` cap (reset on clean login) plus bounded progressive backoff for distributed multi-IP credential stuffing.
+
 ### Changed
 - Moved `@astryxdesign/cli` from `dependencies` to `devDependencies` in `@vexel/web`, eliminating transitive dev-tool audit findings from the production dependency tree.
 - Aligned workspace `package.json` versions with release tags and recompiled `vexel-blue` theme outputs in sync.

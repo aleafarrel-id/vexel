@@ -240,3 +240,14 @@ export const jobLocksSqlite = sqliteTable("job_locks", {
   lockedUntil: integer("locked_until").notNull(),
   updatedAt: integer("updated_at").notNull(),
 });
+
+export const rateLimitBucketsSqlite = sqliteTable(
+  "rate_limit_buckets",
+  {
+    bucketKey: text("bucket_key").primaryKey().notNull(),
+    count: integer("count").notNull(),
+    windowStart: integer("window_start").notNull(),
+    expiresAt: integer("expires_at").notNull(),
+  },
+  (t) => [index("idx_rate_limit_buckets_expires_at").on(t.expiresAt)],
+);

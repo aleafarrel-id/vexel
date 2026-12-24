@@ -15,6 +15,7 @@ import { AppError } from "../errors/app-error";
 import { createRequireAuth } from "../middleware/auth.middleware";
 import {
   type SlidingWindowRateLimiter,
+  computeProgressiveDelayMs,
   createRateLimitMiddleware,
   resolveClientIp,
 } from "../middleware/rate-limit.middleware";
@@ -40,6 +41,7 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
 
   const authRateLimit = createRateLimitMiddleware({
     limiter: deps.rateLimiter,
+    persistentStore: deps.repos.rateLimits,
     env: deps.env,
     keyPrefix: "auth",
     maxRequests: 10,
@@ -48,6 +50,7 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
 
   const resetRateLimit = createRateLimitMiddleware({
     limiter: deps.rateLimiter,
+    persistentStore: deps.repos.rateLimits,
     env: deps.env,
     keyPrefix: "reset-password",
     maxRequests: 5,
@@ -56,6 +59,7 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
 
   const changePasswordRateLimit = createRateLimitMiddleware({
     limiter: deps.rateLimiter,
+    persistentStore: deps.repos.rateLimits,
     env: deps.env,
     keyPrefix: "change-password",
     maxRequests: 5,
@@ -65,6 +69,7 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
 
   const deleteAccountRateLimit = createRateLimitMiddleware({
     limiter: deps.rateLimiter,
+    persistentStore: deps.repos.rateLimits,
     env: deps.env,
     keyPrefix: "delete-account",
     maxRequests: 5,
@@ -90,29 +95,67 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
     )
     .post("/login", authRateLimit, zValidator("json", LoginRequestSchema, zodHook), async (c) => {
       const input = c.req.valid("json");
-      // Secondary per-account bucket defends against distributed multi-IP credential stuffing
-      const emailLimit = deps.rateLimiter.consume({
-        key: `auth-email:${hashOpaqueToken(input.email)}`,
-        maxRequests: 20,
-        windowMs: 15 * 60 * 1000,
-      });
-      if (!emailLimit.allowed) {
-        c.header("Retry-After", emailLimit.retryAfterSec.toString());
+      const clientIp = resolveClientIp(c, deps.env);
+      const emailHash = hashOpaqueToken(input.email.trim().toLowerCase());
+      const ipEmailKey = `auth-ip-email:${clientIp}:${emailHash}`;
+      const globalEmailFailKey = `auth-email-fail:${emailHash}`;
+      const failureWindowMs = 15 * 60 * 1000;
+
+      // Pair (IP + email) failure cap stops targeted guessing from one IP without letting
+      // attackers on other IPs lock out the legitimate account owner (anti-lockout DoS).
+      const [ipEmailState, globalEmailState] = await Promise.all([
+        deps.repos.rateLimits.peek(ipEmailKey),
+        deps.repos.rateLimits.peek(globalEmailFailKey),
+      ]);
+
+      if (ipEmailState.count >= 10) {
+        c.header("Retry-After", ipEmailState.retryAfterSec.toString());
         throw new AppError(
           "RATE_LIMITED",
           429,
           "Too many sign-in attempts for this account. Please wait a moment before trying again.",
-          { retryAfterSec: emailLimit.retryAfterSec },
+          { retryAfterSec: ipEmailState.retryAfterSec },
         );
       }
 
-      const result = await deps.authService.login(input, {
-        ipAddress: resolveClientIp(c, deps.env),
-        userAgent: c.req.header("user-agent"),
+      // Distributed multi-IP stuffing slows down progressively without hard-blocking clean IPs.
+      const backoffMs = computeProgressiveDelayMs({
+        failures: globalEmailState.count,
+        threshold: 10,
+        stepMs: deps.env.NODE_ENV === "test" ? 5 : 150,
+        maxMs: deps.env.NODE_ENV === "test" ? 25 : 1_500,
       });
+      if (backoffMs > 0) {
+        await Bun.sleep(backoffMs);
+      }
 
-      writeSessionCookie(c, result.rawSessionToken, deps.env);
-      return c.json({ user: result.user }, 200);
+      try {
+        const result = await deps.authService.login(input, {
+          ipAddress: clientIp,
+          userAgent: c.req.header("user-agent"),
+        });
+
+        if (ipEmailState.count > 0) {
+          await deps.repos.rateLimits.reset(ipEmailKey);
+        }
+
+        writeSessionCookie(c, result.rawSessionToken, deps.env);
+        return c.json({ user: result.user }, 200);
+      } catch (err) {
+        await Promise.all([
+          deps.repos.rateLimits.recordFailure({
+            key: ipEmailKey,
+            windowMs: failureWindowMs,
+            cap: 15,
+          }),
+          deps.repos.rateLimits.recordFailure({
+            key: globalEmailFailKey,
+            windowMs: failureWindowMs,
+            cap: 100,
+          }),
+        ]);
+        throw err;
+      }
     })
     .post("/logout", requireAuth, async (c) => {
       const rawToken = getCookie(c, SESSION_COOKIE_NAME);

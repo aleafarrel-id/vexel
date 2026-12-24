@@ -1,10 +1,10 @@
 ---
 title: Database Schema, Cross-DB Rules & Drizzle Patterns
-description: Complete 8-table schema specification, index requirements, Materialized Path rules, and Drizzle ORM builder conventions.
+description: Complete 9-table schema specification, index requirements, Materialized Path rules, and Drizzle ORM builder conventions.
 type: reference
 quadrant: reference
 status: active
-updated: 2026-12-14
+updated: 2026-12-24
 tags:
   - vexel/reference
   - vexel/database
@@ -209,6 +209,18 @@ Transaction-pooler-safe distributed lease table coordinating periodic background
 
 ---
 
+### 2.9 `rate_limit_buckets`
+Lightweight, Redis-free persistent rate-limit counter table shared across multi-container replicas for low-frequency security-critical routes (`login`, `register`, `setup`, `reset-password`, `change-password`, `delete-account`, and `/api/s/:token/unlock`). High-frequency read/browsing routes remain in memory to keep DB IOPS minimal.
+
+| Column | SQLite Type | PostgreSQL Type | Constraints & Semantics |
+| :--- | :--- | :--- | :--- |
+| `bucket_key` | `TEXT` | `TEXT` | PK (e.g., `'auth:<ip>'`, `'auth-ip-email:<ip>:<sha256>'`, `'auth-email-fail:<sha256>'`, `'share-unlock-token:<sha256>'`) |
+| `count` | `INTEGER` | `INTEGER` | `NOT NULL`, `CHECK (count >= 0)` (capped at `maxRequests + 1` on atomic upsert) |
+| `window_start` | `INTEGER` | `BIGINT` (number) | `NOT NULL` (Unix epoch ms) |
+| `expires_at` | `INTEGER` | `BIGINT` (number) | `NOT NULL`, indexed via `idx_rate_limit_buckets_expires_at` for fast hourly `HousekeepingJob` purges |
+
+---
+
 ## 3. Startup Auto-Migration Sequence & Multi-Replica Safety
 
 On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listener**:
@@ -254,6 +266,8 @@ On server startup (`apps/api/src/db/index.ts`) **before binding the HTTP listene
   - `getAdminNodeStats()`, `updateThumbnailState()` (active-only update for `ThumbnailService` that preserves `nodes.updated_at`), `claimThumbnailJob()` (atomic `PENDING` / expired `PROCESSING` lease claim with `thumbnail_attempts` increment and max-retry exhaustion), `recoverStuckThumbnails()` (sweeps stale `PENDING` and expired `PROCESSING` rows without mutating `updated_at`), `listPendingThumbnails()` (startup crash recovery leveraging partial index `idx_nodes_pending_thumbnails`), and `listExpiredTrashedRoots(cutoffMs)` (leveraging partial index `idx_nodes_deleted_at` for hourly `HousekeepingJob`).
 - **`JobLockRepository` (`job-lock.repo.ts`):**
   - `tryAcquireLease(jobName, instanceId, ttlMs, now?)` (atomic `INSERT ... ON CONFLICT DO UPDATE ... WHERE locked_until < now OR locked_by = instanceId`), `renewLease()`, `releaseLease()`, and `releaseAllForInstance()` (called during graceful shutdown).
+- **`RateLimitRepository` (`rate-limit.repo.ts`):**
+  - `consume()` (single-query atomic upsert with count cap at `maxRequests + 1`), `peek()` (read-only zero-write check), `recordFailure()`, `reset()`, and `purgeExpired()` (indexed sweep called by `HousekeepingJob`).
 - **`InviteRepository` (`invite.repo.ts`):**
   - `listByType(type)` and `deleteById(id)` supporting `/api/admin/invites`.
 - **`ShareRepository` (`share.repo.ts`):**

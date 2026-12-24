@@ -36,6 +36,7 @@ export interface HousekeepingRunSummary {
   readonly skipped: boolean;
   readonly expiredSessionsDeleted: number;
   readonly expiredInvitesDeleted: number;
+  readonly expiredRateLimitsPurged: number;
   readonly staleUploadsPurged: number;
   readonly trashedNodesPurged: number;
   readonly freedBytes: number;
@@ -136,6 +137,7 @@ export class HousekeepingJob {
       skipped,
       expiredSessionsDeleted: 0,
       expiredInvitesDeleted: 0,
+      expiredRateLimitsPurged: 0,
       staleUploadsPurged: 0,
       trashedNodesPurged: 0,
       freedBytes: 0,
@@ -188,6 +190,7 @@ export class HousekeepingJob {
     try {
       const expiredSessionsDeleted = await this.repos.sessions.deleteExpired(now);
       const expiredInvitesDeleted = await this.repos.invites.deleteExpired(now);
+      const expiredRateLimitsPurged = await this.repos.rateLimits.purgeExpired(now);
 
       const expiredUploads = await this.repos.uploadSessions.purgeExpired(now);
       const abortedProviderIds = new Set<string>();
@@ -326,6 +329,7 @@ export class HousekeepingJob {
         skipped: false,
         expiredSessionsDeleted,
         expiredInvitesDeleted,
+        expiredRateLimitsPurged,
         staleUploadsPurged: expiredUploads.length + orphanedUploadsAborted,
         trashedNodesPurged,
         freedBytes,
@@ -337,6 +341,7 @@ export class HousekeepingJob {
       if (
         expiredSessionsDeleted > 0 ||
         expiredInvitesDeleted > 0 ||
+        expiredRateLimitsPurged > 0 ||
         expiredUploads.length > 0 ||
         orphanedUploadsAborted > 0 ||
         trashedNodesPurged > 0 ||

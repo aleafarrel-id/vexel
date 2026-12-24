@@ -43,6 +43,13 @@
       "when": 1797210481214,
       "tag": "0005_drop_upload_sessions_parent_fk",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798113654530,
+      "tag": "0006_rate_limit_buckets",
+      "breakpoints": true
     }
   ]
 }

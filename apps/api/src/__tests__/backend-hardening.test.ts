@@ -592,3 +592,165 @@ describe("Backend Hardening: Upload Race, ZIP Cancel, Single-Stat Stream & Share
     expect(remaining.every((s) => s === null)).toBe(true);
   });
 });
+
+describe("Multi-Container DB Rate Limiting & Anti-Lockout Hardening", () => {
+  it("shares auth rate limits across independent container replicas and prevents multi-IP account lockout DoS", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-mc-ratelimit-"));
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: join(tempDir, "db", "vexel.sqlite"),
+      DATA_DIR: tempDir,
+      STORAGE_DRIVER: "local",
+      TRUST_PROXY: "true",
+    });
+    const db = await initializeDatabase(env);
+    const storage = new LocalDiskAdapter(join(tempDir, "blobs"));
+    // Two independent app instances with separate in-memory limiters sharing one DB (2 replicas)
+    const replicaA = createApp({ env, db, storage });
+    const replicaB = createApp({ env, db, storage });
+
+    try {
+      const setupRes = await replicaA.app.request(`${APP_ORIGIN}/api/setup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+        body: JSON.stringify({
+          name: "Victim",
+          email: "victim@vexel.local",
+          password: "correct-horse-battery",
+        }),
+      });
+      expect(setupRes.status).toBe(201);
+      const ownerCookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+
+      // 1. Cross-replica shared IP limit: 6 attempts on Replica A + 4 on Replica B = 10 allowed;
+      //    11th attempt on Replica A MUST be blocked with 429 (cannot double limit across replicas).
+      const sharedIp = "198.51.100.10";
+      for (let i = 0; i < 6; i += 1) {
+        const res = await replicaA.app.request(`${APP_ORIGIN}/api/auth/login`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: APP_ORIGIN,
+            "X-Forwarded-For": sharedIp,
+          },
+          body: JSON.stringify({ email: "victim@vexel.local", password: "wrong-password" }),
+        });
+        expect(res.status).toBe(401);
+      }
+      for (let i = 0; i < 4; i += 1) {
+        const res = await replicaB.app.request(`${APP_ORIGIN}/api/auth/login`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: APP_ORIGIN,
+            "X-Forwarded-For": sharedIp,
+          },
+          body: JSON.stringify({ email: "victim@vexel.local", password: "wrong-password" }),
+        });
+        expect(res.status).toBe(401);
+      }
+      const eleventhAcrossReplicas = await replicaA.app.request(`${APP_ORIGIN}/api/auth/login`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: APP_ORIGIN,
+          "X-Forwarded-For": sharedIp,
+        },
+        body: JSON.stringify({ email: "victim@vexel.local", password: "wrong-password" }),
+      });
+      expect(eleventhAcrossReplicas.status).toBe(429);
+
+      // 2. Anti-lockout DoS: attackers hammer victim's email from 3 distinct IPs (24 failed logins total)
+      const attackerIps = ["198.51.100.21", "198.51.100.22", "198.51.100.23"];
+      for (const ip of attackerIps) {
+        for (let i = 0; i < 8; i += 1) {
+          const res = await replicaB.app.request(`${APP_ORIGIN}/api/auth/login`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Origin: APP_ORIGIN,
+              "X-Forwarded-For": ip,
+            },
+            body: JSON.stringify({ email: "VICTIM@vexel.local", password: "wrong-password" }),
+          });
+          expect(res.status).toBe(401);
+        }
+      }
+
+      // Victim on a clean IP MUST still be able to sign in cleanly (no account-lockout 429!)
+      const legitimateLogin = await replicaA.app.request(`${APP_ORIGIN}/api/auth/login`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: APP_ORIGIN,
+          "X-Forwarded-For": "203.0.113.99",
+        },
+        body: JSON.stringify({ email: "victim@vexel.local", password: "correct-horse-battery" }),
+      });
+      expect(legitimateLogin.status).toBe(200);
+
+      // 3. Cross-replica per-token brute-force ceiling on password-protected Public Share unlock
+      const folderRes = await replicaA.app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: ownerCookie },
+        body: JSON.stringify({ name: "Protected", parentId: null }),
+      });
+      const folderId = ((await folderRes.json()) as { node: { id: string } }).node.id;
+
+      const shareRes = await replicaA.app.request(`${APP_ORIGIN}/api/shares`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: ownerCookie },
+        body: JSON.stringify({
+          nodeId: folderId,
+          permission: "VIEWER",
+          allowDownload: true,
+          password: "share-secret-pass",
+        }),
+      });
+      const shareToken = ((await shareRes.json()) as { share: { token: string } }).share.token;
+
+      // 10 attempts via Replica A + 10 attempts via Replica B across distinct IPs = 20 allowed;
+      // 21st attempt on Replica B MUST be blocked with 429 (shared DB ceiling across replicas).
+      for (let i = 0; i < 20; i += 1) {
+        const target = i < 10 ? replicaA.app : replicaB.app;
+        const badUnlock = await target.request(`${APP_ORIGIN}/api/s/${shareToken}/unlock`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: APP_ORIGIN,
+            "X-Forwarded-For": `198.51.100.${50 + i}`,
+          },
+          body: JSON.stringify({ password: "wrong-share-password" }),
+        });
+        expect(badUnlock.status).toBe(401);
+      }
+
+      const twentyFirstUnlock = await replicaB.app.request(
+        `${APP_ORIGIN}/api/s/${shareToken}/unlock`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Origin: APP_ORIGIN,
+            "X-Forwarded-For": "203.0.113.100",
+          },
+          body: JSON.stringify({ password: "share-secret-pass" }),
+        },
+      );
+      expect(twentyFirstUnlock.status).toBe(429);
+
+      // 4. Housekeeping purges expired rate_limit_buckets rows cleanly
+      const summary = await replicaA.housekeepingJob.runOnce(Date.now() + 20 * 60 * 1000);
+      expect(summary.skipped).toBe(false);
+      expect(summary.expiredRateLimitsPurged).toBeGreaterThan(0);
+    } finally {
+      await replicaA.thumbnailService.stop();
+      await replicaB.thumbnailService.stop();
+      await db.close();
+      Bun.gc(true);
+      await removeWithRetry(tempDir);
+    }
+  });
+});

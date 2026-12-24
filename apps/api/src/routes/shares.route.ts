@@ -63,6 +63,7 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
   // from filling the share-unlock limiter's bucket map.
   const unlockIpRateLimit = createRateLimitMiddleware({
     limiter: unlockLimiter,
+    persistentStore: deps.repos.rateLimits,
     env,
     keyPrefix: "share-unlock-ip",
     maxRequests: 30,
@@ -71,11 +72,12 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
 
   const unlockRateLimit = createRateLimitMiddleware({
     limiter: unlockLimiter,
+    persistentStore: deps.repos.rateLimits,
     env,
     keyPrefix: "share-unlock",
     maxRequests: 5,
     windowMs: 5 * 60 * 1000,
-    extraKey: (c) => c.req.param("token") ?? "",
+    extraKey: (c) => hashOpaqueToken(c.req.param("token") ?? ""),
   });
 
   // Coarse per-IP cap across all share archive endpoints prevents single-IP random-token
@@ -182,8 +184,9 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
       async (c) => {
         const { token } = c.req.valid("param");
         const { password } = c.req.valid("json");
-        // Secondary per-token bucket defends against distributed multi-IP password brute-force
-        const tokenLimit = unlockLimiter.consume({
+        // Secondary DB-backed per-token bucket defends against distributed multi-IP brute-force
+        // across all container replicas (capability tokens are 192-bit secrets, not public emails).
+        const tokenLimit = await deps.repos.rateLimits.consume({
           key: `share-unlock-token:${hashOpaqueToken(token)}`,
           maxRequests: 20,
           windowMs: 15 * 60 * 1000,

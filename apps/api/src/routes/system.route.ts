@@ -66,6 +66,7 @@ export function createSystemRoutes(deps: SystemRouteDeps) {
 
   const setupRateLimit = createRateLimitMiddleware({
     limiter: deps.rateLimiter,
+    persistentStore: deps.db.repos.rateLimits,
     env: deps.env,
     keyPrefix: "setup",
     maxRequests: 10,

@@ -118,8 +118,35 @@ export class SlidingWindowRateLimiter {
   }
 }
 
+export interface AsyncRateLimitStore {
+  consume(params: {
+    readonly key: string;
+    readonly maxRequests: number;
+    readonly windowMs: number;
+    readonly now?: number;
+  }): Promise<{ readonly allowed: boolean; readonly retryAfterSec: number }>;
+}
+
+/**
+ * Computes a bounded progressive backoff delay (ms) for distributed credential-stuffing
+ * mitigation without hard-locking legitimate users on clean IP addresses.
+ */
+export function computeProgressiveDelayMs(params: {
+  readonly failures: number;
+  readonly threshold?: number;
+  readonly stepMs?: number;
+  readonly maxMs?: number;
+}): number {
+  const threshold = params.threshold ?? 10;
+  const stepMs = params.stepMs ?? 150;
+  const maxMs = params.maxMs ?? 1_500;
+  if (params.failures < threshold) return 0;
+  return Math.min(maxMs, (params.failures - threshold + 1) * stepMs);
+}
+
 export function createRateLimitMiddleware(params: {
   limiter: SlidingWindowRateLimiter;
+  persistentStore?: AsyncRateLimitStore | undefined;
   env: AppEnv;
   keyPrefix: string;
   maxRequests: number;
@@ -131,11 +158,17 @@ export function createRateLimitMiddleware(params: {
     const suffix = params.extraKey ? `:${params.extraKey(c)}` : "";
     const key = `${params.keyPrefix}:${ip}${suffix}`;
 
-    const result = params.limiter.consume({
-      key,
-      maxRequests: params.maxRequests,
-      windowMs: params.windowMs,
-    });
+    const result = params.persistentStore
+      ? await params.persistentStore.consume({
+          key,
+          maxRequests: params.maxRequests,
+          windowMs: params.windowMs,
+        })
+      : params.limiter.consume({
+          key,
+          maxRequests: params.maxRequests,
+          windowMs: params.windowMs,
+        });
 
     if (!result.allowed) {
       c.header("Retry-After", result.retryAfterSec.toString());

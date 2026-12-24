@@ -4,7 +4,7 @@ description: Mandatory security controls covering authentication, CSRF Origin en
 type: reference
 quadrant: reference
 status: active
-updated: 2026-12-14
+updated: 2026-12-24
 tags:
   - vexel/reference
   - vexel/security
@@ -143,7 +143,7 @@ To prevent parallel upload completions from exceeding a user's `storage_quota`:
      AND (storage_quota = -1 OR storage_used + :actualSize <= storage_quota);
    ```
 5. If affected rows === `0` (or global plan cap is exceeded), immediately `storageAdapter.delete(storageKey)` and return `413 QUOTA_EXCEEDED`.
-6. Compute-heavy and sensitive routes are additionally bounded by sliding-window rate limits (`/api/auth/login` IP + per-email hash, `/api/auth/change-password`, `/api/nodes/copy`, `/api/nodes/archive`, `/api/nodes/:id/thumbnail`, `/api/uploads/init`, `/api/s/:token/unlock` IP+token + per-token hash, `/api/s/:token/archive`) and operational caps (`MAX_COPY_NODES = 2_000`, `MAX_ARCHIVE_FILES = 5_000`). Client IP extraction honors `CF-Connecting-IP` only when both `TRUST_PROXY=true` and `TRUST_CLOUDFLARE=true`, and otherwise prefers `X-Real-IP` or the rightmost proxy-appended `X-Forwarded-For` entry.
+6. Security-critical authentication and unlock routes (`/api/auth/login`, `/api/auth/register`, `/api/auth/reset-password`, `/api/auth/change-password`, `/api/auth/delete-account`, `/api/setup`, and `/api/s/:token/unlock`) enforce **database-backed atomic rate limits (`rate_limit_buckets`)** shared across all multi-container replicas without Redis (expired rows purged hourly by `HousekeepingJob`). On `/api/auth/login`, per-account protection uses a failure-tracked `(IP + emailHash)` cap (10 failures / 15m, reset on clean login) plus bounded progressive backoff on distributed multi-IP failures (`auth-email-fail:<hash>`) instead of a hard global email lockout so attackers cannot lock out legitimate users on clean IPs. High-frequency compute routes (`/api/nodes/copy`, `/api/nodes/archive`, `/api/nodes/:id/thumbnail`, `/api/uploads/init`, `/api/s/:token/archive`) remain on isolated in-memory sliding-window limiters to avoid unnecessary DB writes, alongside operational caps (`MAX_COPY_NODES = 2_000`, `MAX_ARCHIVE_FILES = 5_000`). Client IP extraction honors `CF-Connecting-IP` only when both `TRUST_PROXY=true` and `TRUST_CLOUDFLARE=true`, and otherwise prefers `X-Real-IP` or the rightmost proxy-appended `X-Forwarded-For` entry.
 
 > [!note] Direct-upload quota preflight
 > The quota check at upload initialization uses the declared size but does not reserve bytes for that session. For direct S3 uploads, the actual size is only available after multipart completion, so bytes may already have reached the provider before a maximum-size or quota rejection. The atomic completion update prevents the user's recorded quota from being exceeded; it does not provide a generic S3 bucket-capacity limit.

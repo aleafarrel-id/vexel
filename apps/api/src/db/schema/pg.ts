@@ -273,3 +273,17 @@ export const jobLocksPg = pgTable("job_locks", {
   lockedUntil: bigint("locked_until", { mode: "number" }).notNull(),
   updatedAt: bigint("updated_at", { mode: "number" }).notNull(),
 }).enableRLS();
+
+export const rateLimitBucketsPg = pgTable(
+  "rate_limit_buckets",
+  {
+    bucketKey: text("bucket_key").primaryKey().notNull(),
+    count: integer("count").notNull(),
+    windowStart: bigint("window_start", { mode: "number" }).notNull(),
+    expiresAt: bigint("expires_at", { mode: "number" }).notNull(),
+  },
+  (t) => [
+    index("idx_rate_limit_buckets_expires_at").on(t.expiresAt),
+    check("chk_rate_limit_buckets_count", sql`${t.count} >= 0`),
+  ],
+).enableRLS();

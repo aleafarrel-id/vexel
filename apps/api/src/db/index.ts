@@ -32,6 +32,11 @@ import {
 } from "./repositories/node.repo";
 import { computeNaturalSortKey } from "./repositories/node.repo.types";
 import {
+  type RateLimitRepository,
+  createPgRateLimitRepository,
+  createSqliteRateLimitRepository,
+} from "./repositories/rate-limit.repo";
+import {
   type SessionRepository,
   createPgSessionRepository,
   createSqliteSessionRepository,
@@ -67,6 +72,7 @@ export interface Repositories {
   readonly shares: ShareRepository;
   readonly uploadSessions: UploadSessionRepository;
   readonly jobLocks: JobLockRepository;
+  readonly rateLimits: RateLimitRepository;
 }
 
 export interface DatabaseBackupOptions {
@@ -98,6 +104,7 @@ export function createPgRepositories(db: AnyPgDatabase): Repositories {
     shares: createPgShareRepository(db),
     uploadSessions: createPgUploadSessionRepository(db),
     jobLocks: createPgJobLockRepository(db),
+    rateLimits: createPgRateLimitRepository(db),
   };
 }
 
@@ -220,6 +227,7 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
       shares: createSqliteShareRepository(db),
       uploadSessions: createSqliteUploadSessionRepository(db),
       jobLocks: createSqliteJobLockRepository(db),
+      rateLimits: createSqliteRateLimitRepository(db),
     };
 
     await repos.settings.seedDefaults();
