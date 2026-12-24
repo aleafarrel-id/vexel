@@ -168,8 +168,10 @@ export function DriveWorkspaceShell() {
   );
   const previewNode = useMemo(
     () =>
-      search.preview ? (previewableFiles.find((item) => item.id === search.preview) ?? null) : null,
-    [previewableFiles, search.preview],
+      !isTrashView && search.preview
+        ? (previewableFiles.find((item) => item.id === search.preview) ?? null)
+        : null,
+    [isTrashView, previewableFiles, search.preview],
   );
   const sharingNode = useMemo(
     () => (sharingNodeId ? (activeItems.find((item) => item.id === sharingNodeId) ?? null) : null),
@@ -201,7 +203,12 @@ export function DriveWorkspaceShell() {
   const activeError = isSearchActive ? searchQuery.error : listQuery.error;
   const scrollResetKey = `${selectedId}:${currentFolderId ?? "root"}:${sortBy}:${sortDir}:${debouncedSearch}`;
 
-  const selection = useDriveSelection(activeItems);
+  const scrollToIndexRef = useRef<((index: number) => void) | null>(null);
+  const handleScrollToIndex = useCallback((index: number) => {
+    scrollToIndexRef.current?.(index);
+  }, []);
+
+  const selection = useDriveSelection(activeItems, { onScrollToIndex: handleScrollToIndex });
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const marqueeBoxRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<DriveSearchInputHandle | null>(null);
@@ -236,9 +243,12 @@ export function DriveWorkspaceShell() {
     onError: (message) => {
       showToast({ type: "error", title: "Upload error", description: message });
     },
+    onNotice: (title, description) => {
+      showToast({ title, description });
+    },
   });
 
-  const isInternalDndEnabled = isNodeView && !actions.isCopying && !isTouchOrCompact;
+  const isInternalDndEnabled = isNodeView && !actions.isMutating && !isTouchOrCompact;
   const canDropOnSidebarMyFiles =
     isTrashView || selectedId !== "my-files" || isSearchActive || currentFolderId !== null;
 
@@ -331,6 +341,97 @@ export function DriveWorkspaceShell() {
   };
 
   const clearSelection = selection.clearSelection;
+
+  // Clear stale selection and close location-bound dialogs whenever switching tabs,
+  // folders (including browser Back/Forward), or entering/exiting Search.
+  const prevSelectionScopeRef = useRef(`${selectedId}:${isSearchActive}`);
+  useEffect(() => {
+    const scope = `${selectedId}:${isSearchActive}`;
+    if (prevSelectionScopeRef.current !== scope) {
+      prevSelectionScopeRef.current = scope;
+      clearSelection();
+    }
+  }, [clearSelection, isSearchActive, selectedId]);
+
+  const prevLocationScopeRef = useRef(`${selectedId}:${currentFolderId ?? "root"}`);
+  const closeFolderPicker = actions.closeFolderPicker;
+  const setTrashingNodes = actions.setTrashingNodes;
+  const setDeletingNodes = actions.setDeletingNodes;
+  const setIsEmptyTrashConfirmOpen = actions.setIsEmptyTrashConfirmOpen;
+  useEffect(() => {
+    const locationKey = `${selectedId}:${currentFolderId ?? "root"}`;
+    if (prevLocationScopeRef.current !== locationKey) {
+      prevLocationScopeRef.current = locationKey;
+      setIsCreateFolderOpen(false);
+      setRenamingNode(null);
+      setSharingNodeId(null);
+      closeFolderPicker();
+      setTrashingNodes([]);
+      setDeletingNodes([]);
+      setIsEmptyTrashConfirmOpen(false);
+    }
+  }, [
+    closeFolderPicker,
+    currentFolderId,
+    selectedId,
+    setDeletingNodes,
+    setIsEmptyTrashConfirmOpen,
+    setTrashingNodes,
+  ]);
+
+  // Clean orphaned `?preview=<id>` URL parameters (e.g., Trash/Shared tabs or file moved/deleted)
+  // while avoiding prematurely stripping bookmarked page-2+ items before pagination completes.
+  const activePreviewIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    const previewId = search.preview;
+    if (!previewId) {
+      activePreviewIdRef.current = null;
+      return;
+    }
+    if (previewNode) {
+      activePreviewIdRef.current = previewNode.id;
+      return;
+    }
+    if (isTrashView || !isNodeView) {
+      activePreviewIdRef.current = null;
+      void navigate({
+        to: "/drive",
+        search: ({ preview: _omitted, ...rest }) => rest,
+        replace: true,
+      });
+      return;
+    }
+    if (!isLoadingItems && !listQuery.isFetchingNextPage && !activeError) {
+      const wasViewingThisFile = activePreviewIdRef.current === previewId;
+      if (!wasViewingThisFile && hasMoreItems) {
+        return;
+      }
+      activePreviewIdRef.current = null;
+      void navigate({
+        to: "/drive",
+        search: ({ preview: _omitted, ...rest }) => rest,
+        replace: true,
+      });
+      if (wasViewingThisFile) {
+        showToast({
+          title: "File no longer available",
+          description: "This file was moved or deleted.",
+          uniqueID: "drive-preview-missing",
+        });
+      }
+    }
+  }, [
+    activeError,
+    hasMoreItems,
+    isLoadingItems,
+    isNodeView,
+    isTrashView,
+    listQuery.isFetchingNextPage,
+    navigate,
+    previewNode,
+    search.preview,
+    showToast,
+  ]);
 
   const handleNavigateFolder = useCallback(
     (folderId: string | null) => {
@@ -443,7 +544,9 @@ export function DriveWorkspaceShell() {
         isTrashView,
         canCreateFolder: canUploadHere,
         canSearch: selectedId === "my-files",
+        canDelete: selectedId !== "starred",
         canDownload: !isTrashView,
+        onScrollToIndex: handleScrollToIndex,
         canDownloadCurrentFolder:
           selectedId === "my-files" &&
           !isSearchActive &&
@@ -470,8 +573,8 @@ export function DriveWorkspaceShell() {
           }
         },
         onRenameNode: (node: NodeDto) => setRenamingNode(node),
-        onCopySelected: () => actions.setFolderPickerMode("copy"),
-        onMoveSelected: () => actions.setFolderPickerMode("move"),
+        onCopySelected: () => actions.openFolderPicker("copy"),
+        onMoveSelected: () => actions.openFolderPicker("move"),
         onRequestTrash: actions.handleRequestMoveSelectedToTrash,
         onRequestPermanentDelete: () => actions.setDeletingNodes(selection.selectedNodes),
         onToggleStar: actions.handleToggleStarSelected,
@@ -501,8 +604,8 @@ export function DriveWorkspaceShell() {
     },
     onShare: (node: NodeDto) => setSharingNodeId(node.id),
     onDownload: () => void actions.handleDownloadSelected(),
-    onMoveTo: () => actions.setFolderPickerMode("move"),
-    onCopyTo: () => actions.setFolderPickerMode("copy"),
+    onMoveTo: () => actions.openFolderPicker("move"),
+    onCopyTo: () => actions.openFolderPicker("copy"),
     onToggleStar: actions.handleToggleStarSelected,
     onRename: (node: NodeDto) => setRenamingNode(node),
     onMoveToTrash: actions.handleRequestMoveSelectedToTrash,
@@ -621,6 +724,8 @@ export function DriveWorkspaceShell() {
                           isTrashView={isTrashView}
                           isStarredView={selectedId === "starred"}
                           isMutating={actions.isMutating}
+                          isAllLoadedSelected={selection.isAllSelected}
+                          hasMoreItems={hasMoreItems}
                           isDetailsOpen={isDetailsOpen}
                           onToggleDetails={() => setIsDetailsOpen((prev) => !prev)}
                           onShare={() => {
@@ -628,8 +733,8 @@ export function DriveWorkspaceShell() {
                             if (first) setSharingNodeId(first.id);
                           }}
                           onDownload={() => void actions.handleDownloadSelected()}
-                          onMoveTo={() => actions.setFolderPickerMode("move")}
-                          onCopyTo={() => actions.setFolderPickerMode("copy")}
+                          onMoveTo={() => actions.openFolderPicker("move")}
+                          onCopyTo={() => actions.openFolderPicker("copy")}
                           onToggleStar={actions.handleToggleStarSelected}
                           onRename={() => {
                             const first = selection.selectedNodes[0];
@@ -682,8 +787,8 @@ export function DriveWorkspaceShell() {
                             },
                             onShare: (node) => setSharingNodeId(node.id),
                             onDownload: () => void actions.handleDownloadSelected(),
-                            onMoveTo: () => actions.setFolderPickerMode("move"),
-                            onCopyTo: () => actions.setFolderPickerMode("copy"),
+                            onMoveTo: () => actions.openFolderPicker("move"),
+                            onCopyTo: () => actions.openFolderPicker("copy"),
                             onRename: (node) => setRenamingNode(node),
                             onToggleStar: actions.handleToggleStarSelected,
                             onShowDetails: () => setIsDetailsOpen(true),
@@ -722,6 +827,7 @@ export function DriveWorkspaceShell() {
                           isFetchingNextPage={!isSearchActive && listQuery.isFetchingNextPage}
                           onLoadMore={handleListLoadMore}
                           scrollResetKey={scrollResetKey}
+                          scrollToIndexRef={scrollToIndexRef}
                         />
                       </DriveContextMenu>
                     </VStack>
@@ -794,19 +900,26 @@ export function DriveWorkspaceShell() {
           onSignOut={handleSignOut}
           onAccountDeleted={handleAccountDeleted}
           folderPickerMode={actions.folderPickerMode}
-          isCopying={actions.isCopying}
-          onCloseFolderPicker={() => actions.setFolderPickerMode(null)}
+          pickerTargets={actions.pickerTargets}
+          pickerInitialFolderId={
+            selectedId === "my-files" && !isSearchActive ? currentFolderId : null
+          }
+          isPickerPending={actions.isCopying || actions.isMoving}
+          onCloseFolderPicker={actions.closeFolderPicker}
           onConfirmFolderPicker={actions.handleConfirmFolderPicker}
           previewNode={previewNode}
           onSelectPreviewFile={handleSelectPreviewFile}
           onClosePreview={handleClosePreview}
           trashingNodes={actions.trashingNodes}
+          isMovingToTrash={actions.isMovingToTrash}
           onCancelTrash={() => actions.setTrashingNodes([])}
           onConfirmTrash={actions.handleConfirmMoveToTrash}
           deletingNodes={actions.deletingNodes}
+          isDeletingPermanently={actions.isDeletingPermanently}
           onCancelPermanentDelete={() => actions.setDeletingNodes([])}
           onConfirmPermanentDelete={actions.handleConfirmPermanentDelete}
           isEmptyTrashConfirmOpen={actions.isEmptyTrashConfirmOpen}
+          isEmptyingTrash={actions.isEmptyingTrash}
           onCancelEmptyTrash={() => actions.setIsEmptyTrashConfirmOpen(false)}
           onConfirmEmptyTrash={actions.handleConfirmEmptyTrash}
           fileInputRef={fileInputRef}

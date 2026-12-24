@@ -5,7 +5,7 @@ import { ProgressBar } from "@astryxdesign/core/ProgressBar";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { formatBytes } from "@vexel/shared/core";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import "../../../styles/features/upload-queue.css";
 import { FileTypeIcon } from "../../../components/FileTypeIcon";
 import {
@@ -26,10 +26,34 @@ import { cancelDownloadTask, computeDownloadPercent } from "../downloads/downloa
 import {
   abortActiveUploadsOnPageHide,
   cancelUploadTask,
+  dismissFinishedUploadTasks,
   pauseUploadTask,
   resumeUploadTask,
   retryUploadTask,
 } from "./upload-engine";
+
+const INITIAL_VISIBLE_UPLOAD_ROWS = 50;
+
+const UPLOAD_DISPLAY_PRIORITY: Record<UploadTask["status"], number> = {
+  uploading: 0,
+  paused: 1,
+  error: 2,
+  queued: 3,
+  completed: 4,
+};
+
+/**
+ * Orders upload rows so active, paused, failed, and queued tasks always remain
+ * visible at the top of bounded queue slices instead of being pushed below completed items.
+ */
+export function prioritizeUploadTasksForDisplay(
+  tasks: readonly UploadTask[],
+): readonly UploadTask[] {
+  if (tasks.length <= 1) return tasks;
+  return [...tasks].sort(
+    (a, b) => UPLOAD_DISPLAY_PRIORITY[a.status] - UPLOAD_DISPLAY_PRIORITY[b.status],
+  );
+}
 
 function formatUploadStatus(task: UploadTask): string {
   switch (task.status) {
@@ -145,7 +169,7 @@ function UploadTaskRow({ task }: { readonly task: UploadTask }) {
               onClick={() => resumeUploadTask(task.id)}
             />
           )}
-          {isError && task.totalBytes > 0 && (
+          {isError && task.retryable && task.totalBytes > 0 && (
             <Button
               variant="ghost"
               size="sm"
@@ -264,8 +288,14 @@ export function UploadQueueCard() {
   const downloadTasks = useDownloadStore((s) => s.tasks);
   const isCollapsed = useUploadStore((s) => s.isCollapsed);
   const setCollapsed = useUploadStore((s) => s.setCollapsed);
-  const dismissFinishedUploads = useUploadStore((s) => s.dismissFinished);
   const dismissFinishedDownloads = useDownloadStore((s) => s.dismissFinished);
+  const [visibleUploadLimit, setVisibleUploadLimit] = useState(INITIAL_VISIBLE_UPLOAD_ROWS);
+
+  useEffect(() => {
+    if (uploadTasks.length <= INITIAL_VISIBLE_UPLOAD_ROWS) {
+      setVisibleUploadLimit(INITIAL_VISIBLE_UPLOAD_ROWS);
+    }
+  }, [uploadTasks.length]);
 
   const activeUploadCount = uploadTasks.filter(
     (task) => task.status === "uploading" || task.status === "queued",
@@ -282,14 +312,14 @@ export function UploadQueueCard() {
   const errorDownloadCount = downloadTasks.filter((task) => task.status === "error").length;
 
   useEffect(() => {
-    if (activeTotalCount === 0) return;
+    if (activeTotalCount === 0 && pausedCount === 0) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [activeTotalCount]);
+  }, [activeTotalCount, pausedCount]);
 
   const hasLiveServerUpload = uploadTasks.some(
     (task) => Boolean(task.uploadId) && task.status !== "completed",
@@ -385,9 +415,16 @@ export function UploadQueueCard() {
 
   const canDismissAll = activeTotalCount === 0 && pausedCount === 0;
   const handleDismissAll = () => {
-    dismissFinishedUploads();
+    dismissFinishedUploadTasks();
     dismissFinishedDownloads();
   };
+
+  const prioritizedUploadTasks = prioritizeUploadTasksForDisplay(uploadTasks);
+  const visibleUploadTasks = prioritizedUploadTasks.slice(0, visibleUploadLimit);
+  const remainingUploadCount = Math.max(
+    0,
+    prioritizedUploadTasks.length - visibleUploadTasks.length,
+  );
 
   return (
     <Card
@@ -437,9 +474,19 @@ export function UploadQueueCard() {
           {downloadTasks.map((task) => (
             <DownloadTaskRow key={task.id} task={task} />
           ))}
-          {uploadTasks.map((task) => (
+          {visibleUploadTasks.map((task) => (
             <UploadTaskRow key={task.id} task={task} />
           ))}
+          {remainingUploadCount > 0 && (
+            <VStack data-vexel-upload-row="" paddingInline={3} paddingBlock={2} hAlign="center">
+              <Button
+                variant="ghost"
+                size="sm"
+                label={`Show ${Math.min(remainingUploadCount, INITIAL_VISIBLE_UPLOAD_ROWS)} more (${remainingUploadCount} hidden)`}
+                onClick={() => setVisibleUploadLimit((prev) => prev + INITIAL_VISIBLE_UPLOAD_ROWS)}
+              />
+            </VStack>
+          )}
         </VStack>
       )}
     </Card>

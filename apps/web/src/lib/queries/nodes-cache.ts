@@ -10,9 +10,12 @@ import {
 export type InfiniteNodesData = InfiniteData<ListNodesResponse>;
 
 export interface NodeCacheSnapshot {
+  readonly generation: number;
   readonly lists: readonly (readonly [QueryKey, InfiniteNodesData | undefined])[];
   readonly searches: readonly (readonly [QueryKey, SearchNodesResponse | undefined])[];
 }
+
+let optimisticMutationGeneration = 0;
 
 function mapInfinitePages(
   data: InfiniteNodesData,
@@ -72,26 +75,32 @@ export function collectCachedNodesByIds(
 }
 
 /**
- * Cancels outgoing node queries and captures a complete rollback snapshot.
+ * Cancels outgoing node queries and captures a generation-tagged rollback snapshot.
  */
 export async function prepareOptimisticNodeMutation(
   queryClient: QueryClient,
 ): Promise<NodeCacheSnapshot> {
+  optimisticMutationGeneration += 1;
+  const generation = optimisticMutationGeneration;
   await queryClient.cancelQueries({ queryKey: nodeKeys.all });
   return {
+    generation,
     lists: queryClient.getQueriesData<InfiniteNodesData>({ queryKey: nodeKeys.lists() }),
     searches: queryClient.getQueriesData<SearchNodesResponse>({ queryKey: nodeKeys.searches() }),
   };
 }
 
 /**
- * Restores all cached infinite node lists and search queries from a prior snapshot.
+ * Restores cached infinite node lists and search queries from a prior snapshot
+ * only if no newer optimistic mutation has started since the snapshot was captured.
+ * When a newer mutation overlapped, skips blanket overwrite so `onSettled`
+ * invalidation reconciles authoritative server state without clobbering newer updates.
  */
 export function restoreNodeCacheSnapshot(
   queryClient: QueryClient,
   snapshot: NodeCacheSnapshot | undefined,
 ): void {
-  if (!snapshot) return;
+  if (!snapshot || snapshot.generation !== optimisticMutationGeneration) return;
   for (const [key, data] of snapshot.lists) {
     queryClient.setQueryData(key, data);
   }

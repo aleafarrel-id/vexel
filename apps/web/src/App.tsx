@@ -23,6 +23,33 @@ export function App() {
     return () => mediaQuery.removeEventListener("change", handleChange);
   }, [syncSystemMode]);
 
+  // Global OS file-drop navigation guard: dropping files anywhere outside an active upload
+  // dropzone (e.g. Trash, Starred, Search, Shared Links, Public Share VIEWER, sidebar/chrome)
+  // must NEVER let the browser navigate away to `file://...` and destroy active transfers.
+  useEffect(() => {
+    const hasExternalFiles = (event: globalThis.DragEvent): boolean => {
+      const types = event.dataTransfer?.types;
+      return Boolean(types && Array.from(types).includes("Files"));
+    };
+    const handleWindowDragOver = (event: globalThis.DragEvent) => {
+      if (!hasExternalFiles(event) || event.defaultPrevented) return;
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = "none";
+      }
+    };
+    const handleWindowDrop = (event: globalThis.DragEvent) => {
+      if (!hasExternalFiles(event) || event.defaultPrevented) return;
+      event.preventDefault();
+    };
+    window.addEventListener("dragover", handleWindowDragOver);
+    window.addEventListener("drop", handleWindowDrop);
+    return () => {
+      window.removeEventListener("dragover", handleWindowDragOver);
+      window.removeEventListener("drop", handleWindowDrop);
+    };
+  }, []);
+
   return (
     <QueryClientProvider client={queryClient}>
       <Theme theme={themes[defaultThemeSlug]} mode={resolvedMode}>

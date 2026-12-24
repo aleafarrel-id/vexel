@@ -3,11 +3,12 @@ import { Card } from "@astryxdesign/core/Card";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import type { NodeDto } from "@vexel/shared/core";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { FolderGlyph } from "../../../components/FolderGlyph";
 import { useCreateFolder } from "../../../lib/queries/nodes.queries";
 import { useAppToast } from "../../../lib/toast";
 import { useDialogAutoFocus } from "../../../lib/use-dialog-auto-focus";
+import { validateFolderNameInput } from "./node-name-validation";
 
 export interface FolderPickerNewFolderBarProps {
   readonly parentId: string | null;
@@ -27,18 +28,21 @@ export function FolderPickerNewFolderBar({
   const [name, setName] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { mutate: createFolder, isPending } = useCreateFolder();
+  const submittingRef = useRef(false);
   const showToast = useAppToast();
   const nameInputRef = useDialogAutoFocus(true);
 
   const handleSubmit = () => {
-    const trimmed = name.trim();
-    if (!trimmed) {
-      setErrorMessage("Enter a folder name.");
+    if (submittingRef.current || isPending) return;
+    const validation = validateFolderNameInput(name);
+    if (!validation.ok) {
+      setErrorMessage(validation.error);
       return;
     }
     setErrorMessage(null);
+    submittingRef.current = true;
     createFolder(
-      { parentId, name: trimmed },
+      { parentId, name: validation.sanitized },
       {
         onSuccess: (created) => {
           showToast({ title: `Created "${created.name}"`, uniqueID: "picker-folder-created" });
@@ -46,6 +50,9 @@ export function FolderPickerNewFolderBar({
         },
         onError: (err) => {
           setErrorMessage(err instanceof Error ? err.message : "Unable to create folder.");
+        },
+        onSettled: () => {
+          submittingRef.current = false;
         },
       },
     );

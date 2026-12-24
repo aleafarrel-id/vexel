@@ -10,9 +10,9 @@ import { type NodeDto, formatBytes } from "@vexel/shared/core";
 import {
   type CSSProperties,
   type MouseEvent,
+  type MutableRefObject,
   type RefObject,
   memo,
-  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -52,6 +52,7 @@ export interface DriveTileGridProps {
   readonly isFetchingNextPage?: boolean | undefined;
   readonly onLoadMore?: (() => void) | undefined;
   readonly scrollResetKey?: string | undefined;
+  readonly scrollToIndexRef?: MutableRefObject<((index: number) => void) | null> | undefined;
 }
 
 const DriveTileCard = memo(function DriveTileCard({
@@ -232,6 +233,7 @@ export const DriveTileGrid = memo(function DriveTileGrid({
   isFetchingNextPage = false,
   onLoadMore,
   scrollResetKey,
+  scrollToIndexRef,
 }: DriveTileGridProps) {
   const [scrollEl, setScrollEl] = useState<HTMLElement | null>(null);
   const [columnCount, setColumnCount] = useState(4);
@@ -300,6 +302,22 @@ export const DriveTileGrid = memo(function DriveTileGrid({
       scrollEl.scrollTop = 0;
     }
   }, [scrollEl, scrollResetKey]);
+
+  // Register imperative virtualizer scroll helper for keyboard Home/End/Arrow jumps.
+  useEffect(() => {
+    if (!scrollToIndexRef) return;
+    scrollToIndexRef.current = (index: number) => {
+      if (items.length === 0) return;
+      const clamped = Math.max(0, Math.min(items.length - 1, index));
+      if (isVirtualized) {
+        const rowIndex = Math.floor(clamped / Math.max(1, columnCount));
+        rowVirtualizer.scrollToIndex(rowIndex, { align: "auto" });
+      }
+    };
+    return () => {
+      scrollToIndexRef.current = null;
+    };
+  }, [columnCount, isVirtualized, items.length, rowVirtualizer, scrollToIndexRef]);
 
   const virtualRows = isVirtualized ? rowVirtualizer.getVirtualItems() : [];
   const lastVisibleRowIndex = virtualRows[virtualRows.length - 1]?.index;

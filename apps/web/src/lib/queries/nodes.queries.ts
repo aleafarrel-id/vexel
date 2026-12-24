@@ -237,6 +237,7 @@ export function useRenameNode() {
     mutationFn: async (params: {
       readonly id: string;
       readonly name: string;
+      readonly skipOptimistic?: boolean;
     }): Promise<NodeDto> => {
       const res = await apiClient.api.nodes[":id"].rename.$patch({
         param: { id: params.id },
@@ -249,6 +250,7 @@ export function useRenameNode() {
       return data.node;
     },
     onMutate: async (params) => {
+      if (params.skipOptimistic) return { snapshot: undefined };
       const snapshot = await prepareOptimisticNodeMutation(queryClient);
       const updatedAt = Date.now();
       patchAllNodeCaches(queryClient, {
@@ -272,6 +274,7 @@ export function useMoveNodes() {
     mutationFn: async (params: {
       readonly nodeIds: string[];
       readonly targetParentId: string | null;
+      readonly skipOptimistic?: boolean;
     }): Promise<{ movedCount: number }> => {
       const res = await apiClient.api.nodes.move.$patch({
         json: { nodeIds: params.nodeIds, targetParentId: params.targetParentId },
@@ -282,6 +285,7 @@ export function useMoveNodes() {
       return (await res.json()) as { movedCount: number };
     },
     onMutate: async (params) => {
+      if (params.skipOptimistic) return { snapshot: undefined };
       const snapshot = await prepareOptimisticNodeMutation(queryClient);
       const idsSet = new Set(params.nodeIds);
       const movedNodes = collectCachedNodesByIds(queryClient, idsSet);
@@ -428,13 +432,18 @@ export function useToggleStarNode() {
 export function useTrashNodes() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (nodeIds: string[]): Promise<void> => {
+    mutationFn: async (
+      input: string[] | { readonly nodeIds: string[]; readonly skipOptimistic?: boolean },
+    ): Promise<void> => {
+      const nodeIds = Array.isArray(input) ? input : input.nodeIds;
       const res = await apiClient.api.nodes.trash.$post({ json: { nodeIds } });
       if (!res.ok) {
         throw await parseApiError(res, "Unable to move item to Trash.");
       }
     },
-    onMutate: async (nodeIds) => {
+    onMutate: async (input) => {
+      if (!Array.isArray(input) && input.skipOptimistic) return { snapshot: undefined };
+      const nodeIds = Array.isArray(input) ? input : input.nodeIds;
       const snapshot = await prepareOptimisticNodeMutation(queryClient);
       const idsSet = new Set(nodeIds);
       const trashedNodes = collectCachedNodesByIds(queryClient, idsSet);
@@ -484,13 +493,18 @@ export function useRestoreNodes() {
 export function usePermanentlyDeleteNodes() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (nodeIds: string[]): Promise<void> => {
+    mutationFn: async (
+      input: string[] | { readonly nodeIds: string[]; readonly skipOptimistic?: boolean },
+    ): Promise<void> => {
+      const nodeIds = Array.isArray(input) ? input : input.nodeIds;
       const res = await apiClient.api.nodes.permanent.$delete({ json: { nodeIds } });
       if (!res.ok) {
         throw await parseApiError(res, "Unable to permanently delete item.");
       }
     },
-    onMutate: async (nodeIds) => {
+    onMutate: async (input) => {
+      if (!Array.isArray(input) && input.skipOptimistic) return { snapshot: undefined };
+      const nodeIds = Array.isArray(input) ? input : input.nodeIds;
       const snapshot = await prepareOptimisticNodeMutation(queryClient);
       const idsSet = new Set(nodeIds);
       patchAllNodeCaches(queryClient, {
@@ -514,14 +528,17 @@ export function usePermanentlyDeleteNodes() {
 export function useEmptyTrash() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (): Promise<{ deletedCount: number; freedBytes: number }> => {
+    mutationFn: async (
+      _options?: { readonly skipOptimistic?: boolean } | undefined,
+    ): Promise<{ deletedCount: number; freedBytes: number }> => {
       const res = await apiClient.api.nodes.trash.empty.$delete();
       if (!res.ok) {
         throw await parseApiError(res, "Unable to empty Trash.");
       }
       return (await res.json()) as { deletedCount: number; freedBytes: number };
     },
-    onMutate: async () => {
+    onMutate: async (options) => {
+      if (options?.skipOptimistic) return { snapshot: undefined };
       const snapshot = await prepareOptimisticNodeMutation(queryClient);
       patchAllNodeCaches(queryClient, {
         updateList: (data, listParams) => applyEmptyTrashToInfiniteList(data, listParams),

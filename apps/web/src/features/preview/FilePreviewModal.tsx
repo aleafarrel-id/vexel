@@ -22,6 +22,7 @@ import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, DownloadIcon } from "../.
 import { useNodeMediaSource } from "../../lib/media-source";
 import { useDesktopTooltip } from "../../lib/use-desktop-tooltip";
 import { useDialogAutoFocus } from "../../lib/use-dialog-auto-focus";
+import { triggerBrowserFileDownload } from "../drive/downloads/trigger-download";
 import { formatNodeDate } from "../drive/layout/drive-destinations";
 import "../../styles/features/file-preview.css";
 import { PreviewLoadingBar } from "./PreviewLoadingBar";
@@ -377,7 +378,9 @@ export function FilePreviewModal({
                   label="Download"
                   tooltip={dt(isCompactHeader ? "Download" : undefined)}
                   icon={<Icon icon={DownloadIcon} size="sm" />}
-                  href={mediaSource.getDownloadUrl(activeNode.id)}
+                  onClick={() =>
+                    triggerBrowserFileDownload(mediaSource.getDownloadUrl(activeNode.id))
+                  }
                 />
               )}
               <Button
@@ -556,7 +559,9 @@ export function FilePreviewModal({
                         variant="primary"
                         label="Download"
                         icon={<Icon icon={DownloadIcon} size="sm" />}
-                        href={mediaSource.getDownloadUrl(activeNode.id)}
+                        onClick={() =>
+                          triggerBrowserFileDownload(mediaSource.getDownloadUrl(activeNode.id))
+                        }
                       />
                     )}
                   </VStack>

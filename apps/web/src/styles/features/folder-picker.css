@@ -145,6 +145,11 @@
   cursor: default;
 }
 
+[data-vexel-picker-row="disabled-folder"] {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
 [data-vexel-picker-row-lead] {
   flex: 1;
   min-width: 0;

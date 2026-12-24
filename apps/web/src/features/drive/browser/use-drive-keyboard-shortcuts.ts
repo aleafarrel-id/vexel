@@ -397,6 +397,7 @@ export interface UseDriveKeyboardShortcutsParams {
   readonly canStar?: boolean | undefined;
   readonly onOpenNode: (node: NodeDto) => void;
   readonly onDownload?: (() => void) | undefined;
+  readonly onScrollToIndex?: ((index: number) => void) | undefined;
   readonly onRenameNode: (node: NodeDto) => void;
   readonly onCopySelected: () => void;
   readonly onMoveSelected: () => void;
@@ -481,6 +482,7 @@ export function useDriveKeyboardShortcuts(params: UseDriveKeyboardShortcutsParam
           } else {
             current.selection.setSelectedIds([targetNode.id]);
           }
+          current.onScrollToIndex?.(action.targetIndex);
           scrollNodeRowIntoView(targetNode.id);
           break;
         }

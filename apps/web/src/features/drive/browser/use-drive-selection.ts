@@ -126,6 +126,7 @@ export function scrollNodeRowIntoView(nodeId: string): void {
 
 export interface UseDriveSelectionOptions {
   readonly isEnabled?: boolean | undefined;
+  readonly onScrollToIndex?: ((index: number) => void) | undefined;
 }
 
 /**
@@ -138,6 +139,8 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
   options?: UseDriveSelectionOptions,
 ): DriveSelectionController<T> {
   const isEnabled = options?.isEnabled ?? true;
+  const onScrollToIndexRef = useRef(options?.onScrollToIndex);
+  onScrollToIndexRef.current = options?.onScrollToIndex;
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const anchorIdRef = useRef<string | null>(null);
   const focusIdRef = useRef<string | null>(null);
@@ -364,6 +367,7 @@ export function useDriveSelection<T extends { readonly id: string } = NodeDto>(
         event.preventDefault();
         blurFocusedRowControl();
         applyRangeSelection(nextItem.id, false);
+        onScrollToIndexRef.current?.(nextIdx);
         scrollNodeRowIntoView(nextItem.id);
       }
     };

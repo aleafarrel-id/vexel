@@ -17,8 +17,11 @@ export interface PublicShareNodesResponse {
 }
 
 interface PublicShareNodesSnapshot {
+  readonly generation: number;
   readonly nodes: readonly (readonly [QueryKey, PublicShareNodesResponse | undefined])[];
 }
+
+let publicShareMutationGeneration = 0;
 
 export function getPublicShareContentUrl(
   token: string,
@@ -164,6 +167,7 @@ export function useRenamePublicShareNode(token: string) {
     mutationFn: async (params: {
       readonly nodeId: string;
       readonly name: string;
+      readonly skipOptimistic?: boolean;
     }): Promise<NodeDto> => {
       const res = await apiClient.api.s[":token"].nodes[":nodeId"].rename.$patch({
         param: { token, nodeId: params.nodeId },
@@ -175,7 +179,14 @@ export function useRenamePublicShareNode(token: string) {
       const data = (await res.json()) as { readonly node: NodeDto };
       return data.node;
     },
-    onMutate: async ({ nodeId, name }): Promise<PublicShareNodesSnapshot> => {
+    onMutate: async ({
+      nodeId,
+      name,
+      skipOptimistic,
+    }): Promise<PublicShareNodesSnapshot | undefined> => {
+      if (skipOptimistic) return undefined;
+      publicShareMutationGeneration += 1;
+      const generation = publicShareMutationGeneration;
       await queryClient.cancelQueries({ queryKey: publicShareKeys.nodesRoot(token) });
       const snapshot = queryClient.getQueriesData<PublicShareNodesResponse>({
         queryKey: publicShareKeys.nodesRoot(token),
@@ -202,10 +213,10 @@ export function useRenamePublicShareNode(token: string) {
           });
         }
       }
-      return { nodes: snapshot };
+      return { generation, nodes: snapshot };
     },
     onError: (_err, _vars, context) => {
-      if (!context) return;
+      if (!context || context.generation !== publicShareMutationGeneration) return;
       for (const [key, data] of context.nodes) {
         queryClient.setQueryData(key, data);
       }
@@ -219,7 +230,12 @@ export function useRenamePublicShareNode(token: string) {
 export function useDeletePublicShareNode(token: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (nodeIds: readonly string[]): Promise<void> => {
+    mutationFn: async (
+      input:
+        | readonly string[]
+        | { readonly nodeIds: readonly string[]; readonly skipOptimistic?: boolean },
+    ): Promise<void> => {
+      const nodeIds = "nodeIds" in input ? input.nodeIds : input;
       await Promise.all(
         nodeIds.map(async (nodeId) => {
           const res = await apiClient.api.s[":token"].nodes[":nodeId"].$delete({
@@ -231,7 +247,11 @@ export function useDeletePublicShareNode(token: string) {
         }),
       );
     },
-    onMutate: async (nodeIds): Promise<PublicShareNodesSnapshot> => {
+    onMutate: async (input): Promise<PublicShareNodesSnapshot | undefined> => {
+      if ("nodeIds" in input && input.skipOptimistic) return undefined;
+      const nodeIds = "nodeIds" in input ? input.nodeIds : input;
+      publicShareMutationGeneration += 1;
+      const generation = publicShareMutationGeneration;
       await queryClient.cancelQueries({ queryKey: publicShareKeys.nodesRoot(token) });
       const snapshot = queryClient.getQueriesData<PublicShareNodesResponse>({
         queryKey: publicShareKeys.nodesRoot(token),
@@ -247,10 +267,10 @@ export function useDeletePublicShareNode(token: string) {
           });
         }
       }
-      return { nodes: snapshot };
+      return { generation, nodes: snapshot };
     },
     onError: (_err, _vars, context) => {
-      if (!context) return;
+      if (!context || context.generation !== publicShareMutationGeneration) return;
       for (const [key, data] of context.nodes) {
         queryClient.setQueryData(key, data);
       }

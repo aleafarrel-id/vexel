@@ -25,6 +25,7 @@ import {
   type MouseEvent,
   Suspense,
   lazy,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -61,8 +62,11 @@ import { DriveViewBar } from "../drive/browser/DriveViewBar";
 import { blurFocusedRowControl, useDriveSelection } from "../drive/browser/use-drive-selection";
 import { useMarqueeSelection } from "../drive/browser/use-marquee-selection";
 import { ConfirmDeleteDialog } from "../drive/dialogs/DriveDialogs";
+import { triggerBrowserFileDownload } from "../drive/downloads/trigger-download";
 import { type DriveDestination, formatNodeDate } from "../drive/layout/drive-destinations";
+import { DriveDropOverlay } from "../drive/uploads/DriveDropOverlay";
 import { enqueueFileUploads } from "../drive/uploads/upload-engine";
+import { useDriveDropzone } from "../drive/uploads/use-drive-dropzone";
 import { formatShareDate } from "../share/share-form";
 import { GuestSelectionBar } from "./GuestSelectionBar";
 import { GuestCreateFolderDialog, GuestRenameDialog } from "./PublicShareDialogs";
@@ -125,6 +129,13 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const marqueeBoxRef = useRef<HTMLDivElement | null>(null);
+  const scrollToIndexRef = useRef<((index: number) => void) | null>(null);
+  const guestDeleteSubmittingRef = useRef(false);
+  const activePreviewIdRef = useRef<string | null>(null);
+
+  const handleScrollToIndex = useCallback((index: number) => {
+    scrollToIndexRef.current?.(index);
+  }, []);
 
   const nodesQuery = usePublicShareNodes(token, currentFolderId, true);
   const { mutate: deleteGuestNodes, isPending: isDeletingGuestNodes } =
@@ -168,14 +179,66 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
     }
   }, [hasMountedPreview, previewNode]);
 
+  // Close folder-bound guest dialogs on folder navigation (including browser Back/Forward).
+  const prevFolderRef = useRef(currentFolderId);
+  useEffect(() => {
+    if (prevFolderRef.current !== currentFolderId) {
+      prevFolderRef.current = currentFolderId;
+      setIsCreateFolderOpen(false);
+      setRenamingNode(null);
+      setDeletingNodes([]);
+    }
+  }, [currentFolderId]);
+
+  // Clean orphaned `?preview=<id>` URL parameters if the shared file was removed.
+  useEffect(() => {
+    const previewId = search.preview;
+    if (!previewId) {
+      activePreviewIdRef.current = null;
+      return;
+    }
+    if (previewNode) {
+      activePreviewIdRef.current = previewNode.id;
+      return;
+    }
+    if (!nodesQuery.isPending && !nodesQuery.isError) {
+      const wasViewingThisFile = activePreviewIdRef.current === previewId;
+      activePreviewIdRef.current = null;
+      void navigate({
+        to: "/s/$token",
+        params: { token },
+        search: ({ preview: _omitted, ...rest }) => rest,
+        replace: true,
+      });
+      if (wasViewingThisFile) {
+        showToast({
+          title: "File no longer available",
+          description: "This file was removed from the shared folder.",
+          uniqueID: "guest-preview-missing",
+        });
+      }
+    }
+  }, [
+    navigate,
+    nodesQuery.isError,
+    nodesQuery.isPending,
+    previewNode,
+    search.preview,
+    showToast,
+    token,
+  ]);
+
   const canSelectItems = info.allowDownload || isEditor;
-  const selection = useDriveSelection(sortedItems, { isEnabled: canSelectItems });
+  const selection = useDriveSelection(sortedItems, {
+    isEnabled: canSelectItems,
+    onScrollToIndex: handleScrollToIndex,
+  });
   const { marqueeHandlers } = useMarqueeSelection({
     containerRef: canvasRef,
     marqueeBoxRef,
     selection,
     isEnabled:
-      info.allowDownload &&
+      canSelectItems &&
       info.type === "FOLDER" &&
       !isPhoneViewport &&
       !isCoarsePointer &&
@@ -184,6 +247,18 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
       !isCreateFolderOpen &&
       !renamingNode &&
       deletingNodes.length === 0,
+  });
+
+  const { isDragOver, dropzoneHandlers } = useDriveDropzone({
+    isEnabled: info.type === "FOLDER" && isEditor && !isCoarsePointer,
+    targetFolderId: currentFolderId,
+    shareToken: token,
+    onError: (message) => {
+      showToast({ type: "error", title: "Upload error", description: message });
+    },
+    onNotice: (title, description) => {
+      showToast({ title, description });
+    },
   });
 
   const handleNavigateFolder = (folderId: string | null) => {
@@ -238,7 +313,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   const handleDownloadTargets = async (targets?: readonly NodeDto[]) => {
     if (!info.allowDownload) return;
     if (targets && targets.length === 1 && targets[0]?.type === "FILE") {
-      window.location.assign(getPublicShareDownloadUrl(token, targets[0].id));
+      triggerBrowserFileDownload(getPublicShareDownloadUrl(token, targets[0].id));
       return;
     }
 
@@ -275,14 +350,15 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   };
 
   const handleConfirmDelete = () => {
-    if (deletingNodes.length === 0) return;
+    if (deletingNodes.length === 0 || guestDeleteSubmittingRef.current) return;
     const targets = deletingNodes;
-    setDeletingNodes([]);
-    selection.clearSelection();
+    guestDeleteSubmittingRef.current = true;
     deleteGuestNodes(
-      targets.map((node) => node.id),
+      { nodeIds: targets.map((node) => node.id), skipOptimistic: true },
       {
         onSuccess: () => {
+          setDeletingNodes([]);
+          selection.clearSelection();
           showToast({
             title:
               targets.length === 1
@@ -297,6 +373,9 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
             title: "Unable to delete",
             description: err instanceof Error ? err.message : undefined,
           });
+        },
+        onSettled: () => {
+          guestDeleteSubmittingRef.current = false;
         },
       },
     );
@@ -392,7 +471,9 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
           size="sm"
           label="Download"
           icon={<Icon icon={DownloadIcon} size="sm" />}
-          href={getPublicShareDownloadUrl(token, sharedSingleFile.id)}
+          onClick={() =>
+            triggerBrowserFileDownload(getPublicShareDownloadUrl(token, sharedSingleFile.id))
+          }
         />
       )}
       {isEditor && !isPhoneViewport && (
@@ -451,6 +532,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
             canRename={info.type === "FOLDER" && isEditor}
             canDelete={info.type === "FOLDER" && isEditor}
             canStar={false}
+            onScrollToIndex={handleScrollToIndex}
             onOpenNode={(node) => {
               if (node.type === "FOLDER") {
                 handleNavigateFolder(node.id);
@@ -462,7 +544,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
               if (!info.allowDownload) return;
               if (info.type === "FILE") {
                 if (sharedSingleFile) {
-                  window.location.assign(getPublicShareDownloadUrl(token, sharedSingleFile.id));
+                  triggerBrowserFileDownload(getPublicShareDownloadUrl(token, sharedSingleFile.id));
                 }
                 return;
               }
@@ -574,7 +656,11 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                             variant="secondary"
                             label="Download"
                             icon={<Icon icon={DownloadIcon} size="sm" />}
-                            href={getPublicShareDownloadUrl(token, sharedSingleFile.id)}
+                            onClick={() =>
+                              triggerBrowserFileDownload(
+                                getPublicShareDownloadUrl(token, sharedSingleFile.id),
+                              )
+                            }
                           />
                         )}
                       </HStack>
@@ -594,6 +680,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                 height="100%"
                 onClick={handleCanvasClick}
                 {...marqueeHandlers}
+                {...dropzoneHandlers}
               >
                 <VStack data-vexel-command-slot="" gap={0} width="100%">
                   {selection.selectedCount > 0 && (info.allowDownload || isEditor) ? (
@@ -677,12 +764,14 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                       onOpenFolder={(folder) => handleNavigateFolder(folder.id)}
                       onOpenFile={handleOpenFile}
                       scrollResetKey={`${token}:${currentFolderId ?? "root"}:${sortBy}:${sortDir}`}
+                      scrollToIndexRef={scrollToIndexRef}
                     />
                   </DriveContextMenu>
                 </VStack>
-                {info.allowDownload && (
+                {canSelectItems && (
                   <VStack ref={marqueeBoxRef} data-vexel-marquee-box="" aria-hidden="true" />
                 )}
+                {!isCoarsePointer && isDragOver && <DriveDropOverlay isVisible={isDragOver} />}
               </VStack>
             )}
           </LayoutContent>

@@ -70,19 +70,24 @@ export interface DriveWorkspaceOverlaysProps {
   readonly onSignOut: () => void;
   readonly onAccountDeleted: () => void;
   readonly folderPickerMode: FolderPickerMode | null;
-  readonly isCopying: boolean;
+  readonly pickerTargets: readonly NodeDto[];
+  readonly pickerInitialFolderId: string | null;
+  readonly isPickerPending: boolean;
   readonly onCloseFolderPicker: () => void;
   readonly onConfirmFolderPicker: (targetParentId: string | null) => void;
   readonly previewNode: NodeDto | null;
   readonly onSelectPreviewFile: (file: NodeDto) => void;
   readonly onClosePreview: () => void;
   readonly trashingNodes: readonly NodeDto[];
+  readonly isMovingToTrash: boolean;
   readonly onCancelTrash: () => void;
   readonly onConfirmTrash: () => void;
   readonly deletingNodes: readonly NodeDto[];
+  readonly isDeletingPermanently: boolean;
   readonly onCancelPermanentDelete: () => void;
   readonly onConfirmPermanentDelete: () => void;
   readonly isEmptyTrashConfirmOpen: boolean;
+  readonly isEmptyingTrash: boolean;
   readonly onCancelEmptyTrash: () => void;
   readonly onConfirmEmptyTrash: () => void;
   readonly fileInputRef: RefObject<HTMLInputElement | null>;
@@ -124,19 +129,24 @@ export function DriveWorkspaceOverlays({
   onSignOut,
   onAccountDeleted,
   folderPickerMode,
-  isCopying,
+  pickerTargets,
+  pickerInitialFolderId,
+  isPickerPending,
   onCloseFolderPicker,
   onConfirmFolderPicker,
   previewNode,
   onSelectPreviewFile,
   onClosePreview,
   trashingNodes,
+  isMovingToTrash,
   onCancelTrash,
   onConfirmTrash,
   deletingNodes,
+  isDeletingPermanently,
   onCancelPermanentDelete,
   onConfirmPermanentDelete,
   isEmptyTrashConfirmOpen,
+  isEmptyingTrash,
   onCancelEmptyTrash,
   onConfirmEmptyTrash,
   fileInputRef,
@@ -244,9 +254,9 @@ export function DriveWorkspaceOverlays({
         <Suspense fallback={null}>
           <LazyFolderPickerDialog
             mode={folderPickerMode}
-            selectedNodes={selectedNodes}
-            initialFolderId={currentFolderId}
-            isPending={folderPickerMode === "copy" && isCopying}
+            selectedNodes={pickerTargets}
+            initialFolderId={pickerInitialFolderId}
+            isPending={isPickerPending}
             onClose={onCloseFolderPicker}
             onConfirm={onConfirmFolderPicker}
           />
@@ -278,7 +288,7 @@ export function DriveWorkspaceOverlays({
             }
             confirmLabel="Move to Trash"
             confirmVariant="primary"
-            isPending={false}
+            isPending={isMovingToTrash}
             onCancel={onCancelTrash}
             onConfirm={onConfirmTrash}
           />
@@ -295,7 +305,7 @@ export function DriveWorkspaceOverlays({
                 : `${deletingNodes.length} selected items will be permanently deleted and cannot be recovered.`
             }
             confirmLabel="Delete permanently"
-            isPending={false}
+            isPending={isDeletingPermanently}
             onCancel={onCancelPermanentDelete}
             onConfirm={onConfirmPermanentDelete}
           />
@@ -305,7 +315,7 @@ export function DriveWorkspaceOverlays({
             description="All items in Trash will be permanently deleted and cannot be recovered."
             confirmLabel="Empty trash"
             purpose="required"
-            isPending={false}
+            isPending={isEmptyingTrash}
             onCancel={onCancelEmptyTrash}
             onConfirm={onConfirmEmptyTrash}
           />

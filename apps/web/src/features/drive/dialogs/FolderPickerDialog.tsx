@@ -24,6 +24,7 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
+  ErrorCircleIcon,
   FilterIcon,
   FolderPlusIcon,
   FolderSolidIcon,
@@ -48,6 +49,20 @@ export interface FolderPickerDialogProps {
 
 const PICKER_ROW_HEIGHT_PX = 56;
 const PICKER_PREFETCH_THRESHOLD = 12;
+
+/**
+ * Returns true if `browseFolderId` is one of the selected folders or a descendant
+ * of any selected folder (based on the current folder breadcrumbs).
+ */
+export function isInvalidPickerDestination(params: {
+  readonly browseFolderId: string | null;
+  readonly selectedFolderIds: ReadonlySet<string>;
+  readonly breadcrumbs: readonly { readonly id: string }[];
+}): boolean {
+  if (params.browseFolderId === null || params.selectedFolderIds.size === 0) return false;
+  if (params.selectedFolderIds.has(params.browseFolderId)) return true;
+  return params.breadcrumbs.some((crumb) => params.selectedFolderIds.has(crumb.id));
+}
 
 export function FolderPickerDialog({
   mode,
@@ -102,10 +117,10 @@ export function FolderPickerDialog({
     [activeNodes],
   );
 
-  const visibleItems = useMemo(() => {
-    const items = flattenUniqueNodes(listQuery.data?.pages);
-    return items.filter((item) => !(item.type === "FOLDER" && selectedFolderIds.has(item.id)));
-  }, [listQuery.data?.pages, selectedFolderIds]);
+  const visibleItems = useMemo(
+    () => flattenUniqueNodes(listQuery.data?.pages),
+    [listQuery.data?.pages],
+  );
 
   const rowVirtualizer = useVirtualizer({
     count: isOpen && !listQuery.isPending ? visibleItems.length : 0,
@@ -180,6 +195,12 @@ export function FolderPickerDialog({
     activeMode === "move" &&
     activeNodes.length > 0 &&
     activeNodes.every((item) => item.parentId === browseFolderId);
+
+  const isInvalidSelfOrDescendantTarget = isInvalidPickerDestination({
+    browseFolderId,
+    selectedFolderIds,
+    breadcrumbs,
+  });
 
   const handleToggleSort = (field: NodeSortField) => {
     if (sortBy === field) {
@@ -308,7 +329,9 @@ export function FolderPickerDialog({
             size="sm"
             label="New folder"
             icon={<Icon icon={FolderPlusIcon} size="sm" />}
-            isDisabled={isPending || isCreatingFolder}
+            isDisabled={
+              isPending || isCreatingFolder || listQuery.isError || isInvalidSelfOrDescendantTarget
+            }
             onClick={() => setIsCreatingFolder(true)}
           />
           <DropdownMenu
@@ -394,10 +417,27 @@ export function FolderPickerDialog({
                 <Skeleton width="100%" height={48} />
                 <Skeleton width="100%" height={48} />
               </VStack>
+            ) : listQuery.isError ? (
+              <VStack height="100%" vAlign="center" hAlign="center" gap={2} padding={6}>
+                <Icon icon={ErrorCircleIcon} size="lg" color="error" />
+                <Text type="label">Unable to load folders</Text>
+                <Text type="supporting">
+                  {listQuery.error instanceof Error
+                    ? listQuery.error.message
+                    : "Check your connection and try again."}
+                </Text>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  label="Try again"
+                  isDisabled={isPending}
+                  onClick={() => void listQuery.refetch()}
+                />
+              </VStack>
             ) : visibleItems.length === 0 ? (
               <VStack height="100%" vAlign="center" hAlign="center" gap={2} padding={6}>
                 <Text type="supporting">This folder is empty</Text>
-                {!isCreatingFolder && (
+                {!isCreatingFolder && !isInvalidSelfOrDescendantTarget && (
                   <Button
                     variant="secondary"
                     size="sm"
@@ -424,6 +464,40 @@ export function FolderPickerDialog({
                       height: `${virtualRow.size}px`,
                     };
                     const isFolder = item.type === "FOLDER";
+                    const isDisabledSelectedFolder = isFolder && selectedFolderIds.has(item.id);
+
+                    if (isDisabledSelectedFolder) {
+                      return (
+                        <HStack
+                          key={virtualRow.key}
+                          data-vexel-picker-row="disabled-folder"
+                          aria-disabled="true"
+                          hAlign="between"
+                          vAlign="center"
+                          paddingInline={3}
+                          gap={3}
+                          width="100%"
+                          style={rowStyle}
+                        >
+                          <HStack data-vexel-picker-row-lead="" vAlign="center" gap={3}>
+                            <VStack data-vexel-picker-icon="" hAlign="center" vAlign="center">
+                              <NodePreview node={item} size="sm" />
+                            </VStack>
+                            <VStack data-vexel-truncate-wrap="" gap={0}>
+                              <Text type="label" maxLines={1} display="block" color="secondary">
+                                {item.name}
+                              </Text>
+                              <Text type="supporting" size="xsm">
+                                Selected item
+                              </Text>
+                            </VStack>
+                          </HStack>
+                          <Text type="supporting" hasTabularNumbers>
+                            {formatNodeDate(item.updatedAt)}
+                          </Text>
+                        </HStack>
+                      );
+                    }
 
                     if (isFolder) {
                       return (
@@ -522,7 +596,9 @@ export function FolderPickerDialog({
         <HStack data-vexel-picker-footer="" hAlign="between" vAlign="center" gap={3} width="100%">
           <VStack data-vexel-truncate-wrap="" gap={0}>
             <Text type="supporting" maxLines={1} display="block">
-              Destination: {currentFolderName}
+              {isInvalidSelfOrDescendantTarget
+                ? "Cannot place a folder inside itself"
+                : `Destination: ${currentFolderName}`}
             </Text>
           </VStack>
 
@@ -531,7 +607,13 @@ export function FolderPickerDialog({
               variant="primary"
               label={activeMode === "copy" ? "Copy here" : "Move here"}
               isLoading={isPending}
-              isDisabled={isSameFolderForMove || listQuery.isPending || isCreatingFolder}
+              isDisabled={
+                isSameFolderForMove ||
+                isInvalidSelfOrDescendantTarget ||
+                listQuery.isPending ||
+                listQuery.isError ||
+                isCreatingFolder
+              }
               onClick={() => onConfirm(browseFolderId)}
             />
             <Button

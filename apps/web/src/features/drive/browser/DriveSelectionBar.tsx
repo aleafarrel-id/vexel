@@ -26,6 +26,8 @@ export interface DriveSelectionBarProps {
   readonly isTrashView: boolean;
   readonly isStarredView?: boolean;
   readonly isMutating: boolean;
+  readonly isAllLoadedSelected?: boolean;
+  readonly hasMoreItems?: boolean;
   readonly isDetailsOpen?: boolean;
   readonly onToggleDetails?: () => void;
   readonly onShare: () => void;
@@ -38,6 +40,31 @@ export interface DriveSelectionBarProps {
   readonly onRestore: () => void;
   readonly onPermanentDelete: () => void;
   readonly onClearSelection: () => void;
+}
+
+/**
+ * Formats an honest selection count label so paginated Select All (`Ctrl+A` when
+ * `hasMoreItems` is true) never implies unloaded items are included.
+ */
+export function formatSelectionCountLabel(params: {
+  readonly count: number;
+  readonly isCompactBar: boolean;
+  readonly isAllLoadedSelected: boolean;
+  readonly hasMoreItems: boolean;
+}): { readonly label: string; readonly tooltip: string; readonly liveAnnouncement: string } {
+  const { count, isCompactBar, isAllLoadedSelected, hasMoreItems } = params;
+  if (hasMoreItems && isAllLoadedSelected) {
+    return {
+      label: isCompactBar ? `${count} loaded` : `${count} loaded selected`,
+      tooltip: `${count} loaded items selected (clear)`,
+      liveAnnouncement: `${count} loaded items selected. Scroll to load more items.`,
+    };
+  }
+  return {
+    label: isCompactBar ? `${count}` : `${count} selected`,
+    tooltip: `${count} selected (clear)`,
+    liveAnnouncement: count === 1 ? "1 item selected" : `${count} items selected`,
+  };
 }
 
 interface ToolbarAction {
@@ -65,6 +92,8 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
   isTrashView,
   isStarredView = false,
   isMutating,
+  isAllLoadedSelected = false,
+  hasMoreItems = false,
   isDetailsOpen = false,
   onToggleDetails,
   onShare,
@@ -100,7 +129,15 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
 
   const count = selectedNodes.length;
   const isCompactBar = barWidth < 540;
-  const effectiveReservedRightWidth = isCompactBar ? 132 : RESERVED_RIGHT_WIDTH;
+  const isPartialSelectAll = hasMoreItems && isAllLoadedSelected;
+  const effectiveReservedRightWidth =
+    (isCompactBar ? 132 : RESERVED_RIGHT_WIDTH) + (isPartialSelectAll ? 56 : 0);
+  const selectionSummary = formatSelectionCountLabel({
+    count,
+    isCompactBar,
+    isAllLoadedSelected,
+    hasMoreItems,
+  });
   const allStarred = selectedNodes.every((node) => node.isStarred);
   const canShare = count === 1;
   const canRename = count === 1;
@@ -282,7 +319,7 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
       width="100%"
     >
       <output data-vexel-sr-only="" aria-live="polite" aria-atomic="true">
-        {count === 1 ? "1 item selected" : `${count} items selected`}
+        {selectionSummary.liveAnnouncement}
       </output>
       <HStack ref={barRef} hAlign="between" vAlign="center" gap={2} wrap="nowrap">
         <HStack vAlign="center" gap={1} wrap="nowrap">
@@ -313,8 +350,8 @@ export const DriveSelectionBar = memo(function DriveSelectionBar({
           <Button
             variant="secondary"
             size="sm"
-            label={isCompactBar ? `${count}` : `${count} selected`}
-            tooltip={dt(`${count} selected (clear)`)}
+            label={selectionSummary.label}
+            tooltip={dt(selectionSummary.tooltip)}
             icon={<Icon icon={CloseIcon} size="sm" />}
             onClick={onClearSelection}
           />

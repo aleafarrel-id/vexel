@@ -20,6 +20,7 @@ import {
 } from "./browser/drive-dnd";
 import type { DriveSelectionController } from "./browser/use-drive-selection";
 import type { FolderPickerMode } from "./dialogs/FolderPickerDialog";
+import { triggerBrowserFileDownload } from "./downloads/trigger-download";
 import type { DriveDestinationId } from "./layout/drive-destinations";
 
 export interface UseDriveActionsOptions {
@@ -46,24 +47,40 @@ export function useDriveActions({
   const showToast = useAppToast();
 
   const [folderPickerMode, setFolderPickerMode] = useState<FolderPickerMode | null>(null);
+  const [pickerTargets, setPickerTargets] = useState<readonly NodeDto[]>([]);
   const [trashingNodes, setTrashingNodes] = useState<readonly NodeDto[]>([]);
   const [deletingNodes, setDeletingNodes] = useState<readonly NodeDto[]>([]);
   const [isEmptyTrashConfirmOpen, setIsEmptyTrashConfirmOpen] = useState(false);
   const [activeDragIds, setActiveDragIds] = useState<readonly string[]>([]);
 
+  const openFolderPicker = (mode: FolderPickerMode) => {
+    const targets = selection.selectedNodes;
+    if (targets.length === 0) return;
+    setPickerTargets(targets);
+    setFolderPickerMode(mode);
+  };
+
+  const closeFolderPicker = () => {
+    setFolderPickerMode(null);
+  };
+
   const suppressClickAfterDragRef = useRef(false);
+  const pickerSubmittingRef = useRef(false);
+  const trashSubmittingRef = useRef(false);
+  const deleteSubmittingRef = useRef(false);
+  const emptyTrashSubmittingRef = useRef(false);
 
   const { mutate: toggleStarNodes } = useToggleStarNodes();
-  const { mutate: moveNodes } = useMoveNodes();
+  const { mutate: moveNodes, isPending: isMoving } = useMoveNodes();
   const { mutate: copyNodes, isPending: isCopying } = useCopyNodes();
-  const { mutate: trashNodes } = useTrashNodes();
+  const { mutate: trashNodes, isPending: isMovingToTrash } = useTrashNodes();
   const { mutate: restoreNodes } = useRestoreNodes();
-  const { mutate: permanentlyDelete } = usePermanentlyDeleteNodes();
+  const { mutate: permanentlyDelete, isPending: isDeletingPermanently } =
+    usePermanentlyDeleteNodes();
   const { mutate: emptyTrash, isPending: isEmptyingTrash } = useEmptyTrash();
 
-  // Only server-authoritative copy locks the toolbar and drag-and-drop;
-  // optimistic mutations (star, move, trash, restore, delete) settle in background.
-  const isMutating = isCopying;
+  // Lock toolbar/DnD while structural server mutations are in flight.
+  const isMutating = isCopying || isMoving || isEmptyingTrash;
 
   const activeDragNodes = useMemo(() => {
     if (activeDragIds.length === 0) return [] as NodeDto[];
@@ -84,13 +101,21 @@ export function useDriveActions({
     const selectedFiles = event.target.files ? Array.from(event.target.files) : [];
     event.target.value = "";
     if (selectedFiles.length === 0) return;
-    void import("./uploads/upload-engine")
-      .then(({ enqueueStructuredUpload }) =>
+    void Promise.all([import("./uploads/upload-engine"), import("./uploads/dropped-items")])
+      .then(([{ enqueueStructuredUpload }, { isOsJunkFileName }]) => {
+        const uploadable = selectedFiles.filter((file) => !isOsJunkFileName(file.name));
+        if (uploadable.length === 0) {
+          showToast({
+            title: "No uploadable files found",
+            description: "Only system metadata files were inside the selected folder.",
+          });
+          return;
+        }
         enqueueStructuredUpload(
-          selectedFiles.map((file) => ({ file, relativePath: file.webkitRelativePath })),
+          uploadable.map((file) => ({ file, relativePath: file.webkitRelativePath })),
           currentFolderId,
-        ),
-      )
+        );
+      })
       .catch((err) => {
         showToast({
           type: "error",
@@ -127,16 +152,16 @@ export function useDriveActions({
     setActiveDragIds([]);
     scheduleClickSuppressionClear();
 
+    const draggedNodes = activeItems.filter((item) => draggedIds.includes(item.id));
     const dropAction = resolveInternalDropTarget({
       overId,
       draggedNodeIds: draggedIds,
+      draggedNodes,
       currentFolderId,
       selectedTab: selectedId,
       isSearchActive,
     });
     if (!dropAction) return;
-
-    const draggedNodes = activeItems.filter((item) => draggedIds.includes(item.id));
 
     if (dropAction.type === "star") {
       selection.clearSelection();
@@ -221,12 +246,13 @@ export function useDriveActions({
     moveNodes(
       { nodeIds: [...draggedIds], targetParentId: dropAction.targetParentId },
       {
-        onSuccess: () => {
+        onSuccess: (result) => {
+          if (result.movedCount <= 0) return;
           showToast({
             title:
-              draggedNodes.length === 1
+              result.movedCount === 1
                 ? `Moved to "${targetName}"`
-                : `Moved ${draggedIds.length} items to "${targetName}"`,
+                : `Moved ${result.movedCount} items to "${targetName}"`,
             description: draggedNodes.length === 1 ? draggedNodes[0]?.name : undefined,
             uniqueID: "drive-dnd-move",
           });
@@ -255,7 +281,7 @@ export function useDriveActions({
     if (targets.length === 0) return;
 
     if (targets.length === 1 && targets[0]?.type === "FILE") {
-      window.location.assign(getNodeDownloadUrl(targets[0].id));
+      triggerBrowserFileDownload(getNodeDownloadUrl(targets[0].id));
       return;
     }
 
@@ -323,24 +349,28 @@ export function useDriveActions({
   };
 
   const handleConfirmFolderPicker = (targetParentId: string | null) => {
-    const targets = selection.selectedNodes;
-    if (targets.length === 0 || !folderPickerMode) return;
+    const targets = pickerTargets;
+    if (targets.length === 0 || !folderPickerMode || pickerSubmittingRef.current) return;
     const nodeIds = targets.map((node) => node.id);
+    pickerSubmittingRef.current = true;
 
     if (folderPickerMode === "move") {
-      setFolderPickerMode(null);
-      selection.clearSelection();
       moveNodes(
-        { nodeIds, targetParentId },
+        { nodeIds, targetParentId, skipOptimistic: true },
         {
-          onSuccess: () => {
-            showToast({
-              title:
-                targets.length === 1
-                  ? `Moved "${targets[0]?.name}"`
-                  : `Moved ${targets.length} items`,
-              uniqueID: "drive-move-batch",
-            });
+          onSuccess: (result) => {
+            if (result.movedCount > 0) {
+              showToast({
+                title:
+                  result.movedCount === 1
+                    ? `Moved "${targets[0]?.name}"`
+                    : `Moved ${result.movedCount} items`,
+                uniqueID: "drive-move-batch",
+              });
+            }
+            setFolderPickerMode(null);
+            setPickerTargets([]);
+            selection.clearSelection();
           },
           onError: (err) => {
             showToast({
@@ -348,6 +378,9 @@ export function useDriveActions({
               title: "Unable to move items",
               description: err instanceof Error ? err.message : undefined,
             });
+          },
+          onSettled: () => {
+            pickerSubmittingRef.current = false;
           },
         },
       );
@@ -366,6 +399,7 @@ export function useDriveActions({
             uniqueID: "drive-copy-batch",
           });
           setFolderPickerMode(null);
+          setPickerTargets([]);
           selection.clearSelection();
         },
         onError: (err) => {
@@ -374,6 +408,9 @@ export function useDriveActions({
             title: "Unable to copy items",
             description: err instanceof Error ? err.message : undefined,
           });
+        },
+        onSettled: () => {
+          pickerSubmittingRef.current = false;
         },
       },
     );
@@ -387,13 +424,14 @@ export function useDriveActions({
 
   const handleConfirmMoveToTrash = () => {
     const targets = trashingNodes;
-    if (targets.length === 0) return;
-    setTrashingNodes([]);
-    selection.clearSelection();
+    if (targets.length === 0 || trashSubmittingRef.current) return;
+    trashSubmittingRef.current = true;
     trashNodes(
-      targets.map((node) => node.id),
+      { nodeIds: targets.map((node) => node.id), skipOptimistic: true },
       {
         onSuccess: () => {
+          setTrashingNodes([]);
+          selection.clearSelection();
           showToast({
             title:
               targets.length === 1
@@ -408,6 +446,9 @@ export function useDriveActions({
             title: "Unable to move to Trash",
             description: err instanceof Error ? err.message : undefined,
           });
+        },
+        onSettled: () => {
+          trashSubmittingRef.current = false;
         },
       },
     );
@@ -441,14 +482,15 @@ export function useDriveActions({
   };
 
   const handleConfirmPermanentDelete = () => {
-    if (deletingNodes.length === 0) return;
+    if (deletingNodes.length === 0 || deleteSubmittingRef.current) return;
     const targets = deletingNodes;
-    setDeletingNodes([]);
-    selection.clearSelection();
+    deleteSubmittingRef.current = true;
     permanentlyDelete(
-      targets.map((node) => node.id),
+      { nodeIds: targets.map((node) => node.id), skipOptimistic: true },
       {
         onSuccess: () => {
+          setDeletingNodes([]);
+          selection.clearSelection();
           showToast({
             title:
               targets.length === 1
@@ -463,6 +505,9 @@ export function useDriveActions({
             title: "Unable to delete",
             description: err instanceof Error ? err.message : undefined,
           });
+        },
+        onSettled: () => {
+          deleteSubmittingRef.current = false;
         },
       },
     );
@@ -485,37 +530,41 @@ export function useDriveActions({
   };
 
   const handleConfirmEmptyTrash = () => {
-    if (activeItems.length === 0) {
-      setIsEmptyTrashConfirmOpen(false);
-      notifyTrashEmpty();
-      return;
-    }
-
-    setIsEmptyTrashConfirmOpen(false);
-    selection.clearSelection();
-    emptyTrash(undefined, {
-      onSuccess: ({ deletedCount }) => {
-        showToast({
-          title:
-            deletedCount === 1
-              ? "Deleted 1 item permanently"
-              : `Deleted ${deletedCount} items permanently`,
-          uniqueID: "drive-trash-emptied",
-        });
+    if (emptyTrashSubmittingRef.current) return;
+    emptyTrashSubmittingRef.current = true;
+    emptyTrash(
+      { skipOptimistic: true },
+      {
+        onSuccess: ({ deletedCount }) => {
+          setIsEmptyTrashConfirmOpen(false);
+          selection.clearSelection();
+          showToast({
+            title:
+              deletedCount === 1
+                ? "Deleted 1 item permanently"
+                : `Deleted ${deletedCount} items permanently`,
+            uniqueID: "drive-trash-emptied",
+          });
+        },
+        onError: (err) => {
+          showToast({
+            type: "error",
+            title: "Unable to empty Trash",
+            description: err instanceof Error ? err.message : undefined,
+          });
+        },
+        onSettled: () => {
+          emptyTrashSubmittingRef.current = false;
+        },
       },
-      onError: (err) => {
-        showToast({
-          type: "error",
-          title: "Unable to empty Trash",
-          description: err instanceof Error ? err.message : undefined,
-        });
-      },
-    });
+    );
   };
 
   return {
     folderPickerMode,
-    setFolderPickerMode,
+    pickerTargets,
+    openFolderPicker,
+    closeFolderPicker,
     trashingNodes,
     setTrashingNodes,
     deletingNodes,
@@ -524,7 +573,10 @@ export function useDriveActions({
     setIsEmptyTrashConfirmOpen,
     activeDragIds,
     activeDragNodes,
+    isMoving,
     isCopying,
+    isMovingToTrash,
+    isDeletingPermanently,
     isEmptyingTrash,
     isMutating,
     handleFilesSelected,

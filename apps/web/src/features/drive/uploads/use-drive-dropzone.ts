@@ -1,5 +1,10 @@
 import { type DragEvent, useCallback, useEffect, useRef, useState } from "react";
-import { extractDroppedItems } from "./dropped-items";
+import {
+  MAX_DROPPED_DEPTH,
+  MAX_DROPPED_EMPTY_FOLDERS,
+  MAX_DROPPED_FILES,
+  extractDroppedBatch,
+} from "./dropped-items";
 
 function hasFilesPayload(dataTransfer: DataTransfer | null): boolean {
   if (!dataTransfer) return false;
@@ -7,15 +12,18 @@ function hasFilesPayload(dataTransfer: DataTransfer | null): boolean {
 }
 
 /**
- * Handles OS drag-and-drop over the Drive canvas with balanced dragenter/dragleave
- * depth tracking and recursive directory extraction.
+ * Handles OS drag-and-drop over Drive and Public Share EDITOR canvases with balanced
+ * dragenter/dragleave depth tracking, recursive directory extraction, empty folder
+ * creation, and OS metadata filtering.
  */
 export function useDriveDropzone(params: {
   readonly isEnabled: boolean;
   readonly targetFolderId: string | null;
+  readonly shareToken?: string | null | undefined;
   readonly onError: (message: string) => void;
+  readonly onNotice?: ((title: string, description?: string) => void) | undefined;
 }) {
-  const { isEnabled, targetFolderId, onError } = params;
+  const { isEnabled, targetFolderId, shareToken = null, onError, onNotice } = params;
   const [isDragOver, setIsDragOver] = useState(false);
   const dragDepthRef = useRef(0);
 
@@ -89,17 +97,69 @@ export function useDriveDropzone(params: {
       dragDepthRef.current = 0;
       setIsDragOver(false);
 
-      void extractDroppedItems(event.dataTransfer)
-        .then(async (items) => {
-          if (items.length === 0) return;
-          const { enqueueStructuredUpload } = await import("./upload-engine");
-          return enqueueStructuredUpload(items, targetFolderId);
+      void extractDroppedBatch(event.dataTransfer)
+        .then(async (batch) => {
+          if (batch.filesTruncated) {
+            onNotice?.(
+              "Upload limit reached",
+              `Only the first ${MAX_DROPPED_FILES.toLocaleString()} files were queued.`,
+            );
+          } else if (batch.depthTruncated) {
+            onNotice?.(
+              "Folder nesting limit reached",
+              `Folders nested deeper than ${MAX_DROPPED_DEPTH} levels were skipped.`,
+            );
+          } else if (batch.foldersTruncated) {
+            onNotice?.(
+              "Empty folder limit reached",
+              `Only the first ${MAX_DROPPED_EMPTY_FOLDERS.toLocaleString()} empty folders were created.`,
+            );
+          }
+
+          if (batch.files.length === 0 && batch.emptyFolders.length === 0) {
+            if (batch.skippedJunkCount > 0) {
+              onNotice?.(
+                "No uploadable files found",
+                "Only system metadata files were inside the dropped selection.",
+              );
+            }
+            return;
+          }
+
+          const { enqueueStructuredUpload, createEmptyDroppedFolders } = await import(
+            "./upload-engine"
+          );
+
+          if (batch.files.length > 0) {
+            enqueueStructuredUpload(batch.files, targetFolderId, shareToken);
+          }
+
+          if (batch.emptyFolders.length > 0) {
+            const folderResult = await createEmptyDroppedFolders(
+              batch.emptyFolders,
+              targetFolderId,
+              shareToken,
+            );
+            if (folderResult.failedCount > 0) {
+              onError(
+                folderResult.failedCount === 1
+                  ? "1 empty folder could not be created."
+                  : `${folderResult.failedCount} empty folders could not be created.`,
+              );
+            } else if (batch.files.length === 0 && folderResult.createdCount > 0) {
+              onNotice?.(
+                folderResult.createdCount === 1
+                  ? "Folder created"
+                  : `${folderResult.createdCount} folders created`,
+              );
+            }
+          }
         })
         .catch((err) => {
           onError(err instanceof Error ? err.message : "Unable to read dropped files.");
         });
     },
-    [isEnabled, onError, targetFolderId],
+    [isEnabled, onError, onNotice, shareToken, targetFolderId],
   );
 
   return {

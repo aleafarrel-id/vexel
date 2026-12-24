@@ -63,6 +63,7 @@ export function resolveDraggedNodeIds(
 export function resolveInternalDropTarget(params: {
   readonly overId: string | number | null | undefined;
   readonly draggedNodeIds: readonly string[];
+  readonly draggedNodes?: readonly { readonly id: string; readonly parentId: string | null }[];
   readonly currentFolderId: string | null;
   readonly selectedTab?: DriveDestinationId;
   readonly isSearchActive?: boolean;
@@ -70,6 +71,7 @@ export function resolveInternalDropTarget(params: {
   const {
     overId,
     draggedNodeIds,
+    draggedNodes,
     currentFolderId,
     selectedTab = "my-files",
     isSearchActive = false,
@@ -81,6 +83,13 @@ export function resolveInternalDropTarget(params: {
   if (overId === DROP_SIDEBAR_MY_FILES) {
     if (isTrashView) return { type: "restore" };
     if (selectedTab === "my-files" && !isSearchActive && currentFolderId === null) return null;
+    if (
+      draggedNodes &&
+      draggedNodes.length > 0 &&
+      draggedNodes.every((node) => node.parentId === null)
+    ) {
+      return null;
+    }
     return { type: "move", targetParentId: null };
   }
 
@@ -102,6 +111,15 @@ export function resolveInternalDropTarget(params: {
 
   // No-op when dropping onto the folder the user is already viewing
   if (selectedTab === "my-files" && !isSearchActive && parsed.targetParentId === currentFolderId) {
+    return null;
+  }
+
+  // No-op when every dragged item already resides in the target parent folder (including Search/Starred)
+  if (
+    draggedNodes &&
+    draggedNodes.length > 0 &&
+    draggedNodes.every((node) => node.parentId === parsed.targetParentId)
+  ) {
     return null;
   }
 

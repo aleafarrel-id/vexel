@@ -17,6 +17,8 @@ const MAX_PART_ATTEMPTS = 3;
 const MAX_INIT_RATE_LIMIT_RETRIES = 2;
 const MAX_AUTO_RETRY_WAIT_MS = 15_000;
 const BASE_RETRY_DELAY_MS = 1000;
+const NON_RETRYABLE_UPLOAD_STATUSES = new Set([400, 403, 409, 413]);
+const NON_RETRYABLE_PART_STATUSES = new Set([400, 401, 403, 404, 409, 410, 413]);
 
 const activeControllers = new Map<string, AbortController>();
 const runningTaskIds = new Set<string>();
@@ -210,7 +212,13 @@ async function uploadPartWithRetry(params: {
         signal: params.signal,
       });
     } catch (err) {
-      if (isAbortError(err) || err instanceof LocalFileReadError) throw err;
+      if (
+        isAbortError(err) ||
+        err instanceof LocalFileReadError ||
+        (err instanceof ApiClientError && NON_RETRYABLE_PART_STATUSES.has(err.status))
+      ) {
+        throw err;
+      }
       lastError = err;
       if (attempt < MAX_PART_ATTEMPTS - 1) {
         const retryWaitMs =
@@ -269,27 +277,30 @@ async function runUploadTask(taskId: string): Promise<void> {
   activeControllers.set(taskId, controller);
   store.updateTask(taskId, { status: "uploading", errorMessage: null, bytesPerSec: 0 });
 
+  let currentUploadId = initialTask.uploadId;
+
   try {
     if (initialTask.totalBytes <= 0) {
       throw new Error("Empty files (0 bytes) cannot be uploaded.");
     }
 
     let resolvedParentId = initialTask.parentId;
-    if (initialTask.folderSegments && initialTask.folderSegments.length > 0) {
-      resolvedParentId = await ensureFolderPath(
+    if (!currentUploadId && initialTask.folderSegments && initialTask.folderSegments.length > 0) {
+      const resolvedFolder = await ensureFolderPath(
         initialTask.folderSegments,
-        initialTask.parentId,
+        initialTask.rootParentId,
         sharedFolderCache,
         controller.signal,
+        initialTask.shareToken,
       );
+      resolvedParentId = resolvedFolder.id;
       if (controller.signal.aborted) return;
       useUploadStore.getState().updateTask(taskId, {
         parentId: resolvedParentId,
-        folderSegments: undefined,
       });
     }
 
-    let uploadId = initialTask.uploadId;
+    let uploadId = currentUploadId;
     let chunkSize = initialTask.chunkSize;
     let totalParts = initialTask.totalParts;
     let directUpload = initialTask.directUpload;
@@ -308,6 +319,7 @@ async function runUploadTask(taskId: string): Promise<void> {
         return;
       }
       uploadId = session.uploadId;
+      currentUploadId = uploadId;
       chunkSize = session.chunkSize;
       totalParts = session.totalParts;
       directUpload = session.directUpload;
@@ -427,11 +439,41 @@ async function runUploadTask(taskId: string): Promise<void> {
             : "Upload failed.";
     const isExpiredOrMissingSession =
       err instanceof ApiClientError && (err.status === 404 || err.status === 410);
+    const isNonRetryable =
+      initialTask.totalBytes <= 0 ||
+      (err instanceof ApiClientError && NON_RETRYABLE_UPLOAD_STATUSES.has(err.status));
+
+    if (isExpiredOrMissingSession) {
+      invalidateFolderCacheForTask(
+        initialTask.shareToken,
+        initialTask.rootParentId,
+        initialTask.folderSegments,
+      );
+    }
+
+    if (isNonRetryable && currentUploadId) {
+      void abortServerUpload(currentUploadId, initialTask.shareToken);
+    }
+
     useUploadStore.getState().updateTask(taskId, {
       status: "error",
       bytesPerSec: 0,
       errorMessage: message,
-      ...(isExpiredOrMissingSession ? { uploadId: null, uploadedParts: [], loadedBytes: 0 } : {}),
+      retryable: !isNonRetryable,
+      ...(isExpiredOrMissingSession
+        ? {
+            parentId: initialTask.rootParentId,
+            uploadId: null,
+            uploadedParts: [],
+            loadedBytes: 0,
+          }
+        : {}),
+      ...(isNonRetryable
+        ? {
+            uploadId: null,
+            uploadedParts: [],
+          }
+        : {}),
     });
   } finally {
     if (activeControllers.get(taskId) === controller) {
@@ -478,6 +520,8 @@ export function resumeUploadTask(taskId: string): void {
 }
 
 export function retryUploadTask(taskId: string): void {
+  const task = useUploadStore.getState().tasks.find((t) => t.id === taskId);
+  if (!task || !task.retryable) return;
   useUploadStore.getState().updateTask(taskId, {
     status: "queued",
     errorMessage: null,
@@ -495,6 +539,20 @@ export function cancelUploadTask(taskId: string): void {
   if (task?.uploadId && task.status !== "completed") {
     void abortServerUpload(task.uploadId, task.shareToken);
   }
+}
+
+/**
+ * Dismisses completed and failed upload tasks while aborting any lingering server
+ * upload sessions on failed tasks so pending quota and multipart parts never leak.
+ */
+export function dismissFinishedUploadTasks(): void {
+  const tasks = useUploadStore.getState().tasks;
+  for (const task of tasks) {
+    if (task.status === "error" && task.uploadId) {
+      void abortServerUpload(task.uploadId, task.shareToken);
+    }
+  }
+  useUploadStore.getState().dismissFinished();
 }
 
 /**
@@ -532,10 +590,15 @@ export function resetAllUploadTasks(): void {
   useUploadStore.getState().clearAll();
 }
 
+interface ResolvedFolderEntry {
+  readonly id: string;
+  readonly created: boolean;
+}
+
 let uploadSessionEpoch = 0;
 let folderSessionController = new AbortController();
 const sharedFolderCache = new Map<string, string>();
-const inFlightFolderPromises = new Map<string, Promise<string | null>>();
+const inFlightFolderPromises = new Map<string, Promise<ResolvedFolderEntry>>();
 
 function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   if (!signal) return promise;
@@ -560,27 +623,114 @@ function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T>
 
 const MAX_FOLDER_LOOKUP_PAGES = 20;
 
+function normalizeFolderSegment(segment: string): string {
+  return segment.normalize("NFC").toLowerCase();
+}
+
+function buildFolderCacheRootKey(shareToken: string | null, rootParentId: string | null): string {
+  return `${shareToken ?? "drive"}::${rootParentId ?? "root"}`;
+}
+
+function invalidateFolderCacheForTask(
+  shareToken: string | null,
+  rootParentId: string | null,
+  folderSegments: readonly string[] | undefined,
+): void {
+  const rootKey = buildFolderCacheRootKey(shareToken, rootParentId);
+  if (!folderSegments || folderSegments.length === 0) {
+    const prefix = `${rootKey}/`;
+    for (const key of Array.from(sharedFolderCache.keys())) {
+      if (key === rootKey || key.startsWith(prefix)) {
+        sharedFolderCache.delete(key);
+      }
+    }
+    return;
+  }
+
+  let key = rootKey;
+  for (const segment of folderSegments) {
+    key = `${key}/${normalizeFolderSegment(segment)}`;
+    sharedFolderCache.delete(key);
+  }
+  const topPrefix = `${rootKey}/${normalizeFolderSegment(folderSegments[0] ?? "")}/`;
+  for (const existingKey of Array.from(sharedFolderCache.keys())) {
+    if (existingKey.startsWith(topPrefix)) {
+      sharedFolderCache.delete(existingKey);
+    }
+  }
+}
+
 async function createOrLookupSingleFolder(
   parentId: string | null,
   segment: string,
   signal?: AbortSignal,
-): Promise<string> {
+  shareToken: string | null = null,
+): Promise<ResolvedFolderEntry> {
   if (signal?.aborted) {
     throw new DOMException("Upload cancelled.", "AbortError");
   }
-  const res = await apiClient.api.nodes.folder.$post(
-    {
-      json: { parentId, name: segment },
-    },
-    { init: signal ? { signal } : undefined },
-  );
+
+  const res = shareToken
+    ? await apiClient.api.s[":token"].folder.$post(
+        {
+          param: { token: shareToken },
+          json: { name: segment, ...(parentId ? { parentId } : {}) },
+        },
+        { init: signal ? { signal } : undefined },
+      )
+    : await apiClient.api.nodes.folder.$post(
+        {
+          json: { parentId, name: segment },
+        },
+        { init: signal ? { signal } : undefined },
+      );
+
   if (res.ok) {
     const data = (await res.json()) as { node: { id: string } };
-    void queryClient.invalidateQueries({ queryKey: nodeKeys.all });
-    return data.node.id;
+    if (shareToken) {
+      void queryClient.invalidateQueries({ queryKey: publicShareKeys.byToken(shareToken) });
+    } else {
+      void queryClient.invalidateQueries({ queryKey: nodeKeys.all });
+    }
+    return { id: data.node.id, created: true };
   }
 
-  // Folder may already exist; paginate through children of parentId to find it.
+  // Only fall back to existing-folder lookup when creation failed with 409 NAME_CONFLICT.
+  // Never scan 20 pages on 400/403/404/429/500 errors.
+  const status: number = res.status;
+  if (status !== 409) {
+    throw await parseApiError(res, `Unable to create folder "${segment}".`);
+  }
+
+  const targetLower = normalizeFolderSegment(segment);
+
+  if (shareToken) {
+    if (signal?.aborted) {
+      throw new DOMException("Upload cancelled.", "AbortError");
+    }
+    const listRes = await apiClient.api.s[":token"].nodes.$get(
+      {
+        param: { token: shareToken },
+        query: parentId ? { parentId } : {},
+      },
+      { init: signal ? { signal } : undefined },
+    );
+    if (!listRes.ok) {
+      throw await parseApiError(listRes, `Unable to resolve existing folder "${segment}".`);
+    }
+    const listData = (await listRes.json()) as {
+      items: Array<{ id: string; name: string; type: string }>;
+    };
+    const match = listData.items.find(
+      (item) => item.type === "FOLDER" && normalizeFolderSegment(item.name) === targetLower,
+    );
+    if (match) {
+      return { id: match.id, created: false };
+    }
+    throw await parseApiError(res, `Unable to create folder "${segment}".`);
+  }
+
+  // Folder already exists in Drive; paginate through children of parentId to find it.
   let cursor: string | undefined;
   for (let page = 0; page < MAX_FOLDER_LOOKUP_PAGES; page += 1) {
     if (signal?.aborted) {
@@ -597,17 +747,17 @@ async function createOrLookupSingleFolder(
       { init: signal ? { signal } : undefined },
     );
     if (!listRes.ok) {
-      throw await parseApiError(res, `Unable to create folder "${segment}".`);
+      throw await parseApiError(listRes, `Unable to resolve existing folder "${segment}".`);
     }
     const listData = (await listRes.json()) as {
       items: Array<{ id: string; name: string; type: string }>;
       nextCursor?: string | null;
     };
     const match = listData.items.find(
-      (item) => item.type === "FOLDER" && item.name.toLowerCase() === segment.toLowerCase(),
+      (item) => item.type === "FOLDER" && normalizeFolderSegment(item.name) === targetLower,
     );
     if (match) {
-      return match.id;
+      return { id: match.id, created: false };
     }
     if (!listData.nextCursor) {
       break;
@@ -622,16 +772,18 @@ async function ensureFolderPath(
   rootParentId: string | null,
   cache: Map<string, string>,
   signal?: AbortSignal,
-): Promise<string | null> {
+  shareToken: string | null = null,
+): Promise<{ readonly id: string | null; readonly createdAny: boolean }> {
   const myEpoch = uploadSessionEpoch;
   let parentId = rootParentId;
-  let pathKey = rootParentId ?? "root";
+  let pathKey = buildFolderCacheRootKey(shareToken, rootParentId);
+  let createdAny = false;
 
   for (const segment of segments) {
     if (signal?.aborted) {
       throw new DOMException("Upload cancelled.", "AbortError");
     }
-    pathKey = `${pathKey}/${segment}`;
+    pathKey = `${pathKey}/${normalizeFolderSegment(segment)}`;
     const existing = cache.get(pathKey);
     if (existing) {
       parentId = existing;
@@ -648,12 +800,13 @@ async function ensureFolderPath(
         capturedParentId,
         segment,
         folderSessionController.signal,
+        shareToken,
       )
-        .then((id) => {
+        .then((entry) => {
           if (myEpoch === uploadSessionEpoch) {
-            cache.set(capturedPathKey, id);
+            cache.set(capturedPathKey, entry.id);
           }
-          return id;
+          return entry;
         })
         .finally(() => {
           if (inFlightFolderPromises.get(capturedPathKey) === pending) {
@@ -664,17 +817,20 @@ async function ensureFolderPath(
       inFlightFolderPromises.set(pathKey, pending);
     }
 
-    const resolvedId = await raceWithAbort(pending, signal);
+    const resolved = await raceWithAbort(pending, signal);
     if (signal?.aborted) {
       throw new DOMException("Upload cancelled.", "AbortError");
     }
-    if (!resolvedId) {
+    if (!resolved?.id) {
       throw new Error(`Unable to resolve folder "${segment}".`);
     }
-    parentId = resolvedId;
+    if (resolved.created) {
+      createdAny = true;
+    }
+    parentId = resolved.id;
   }
 
-  return parentId;
+  return { id: parentId, createdAny };
 }
 
 /**
@@ -684,6 +840,7 @@ async function ensureFolderPath(
 export function enqueueStructuredUpload(
   items: readonly { readonly file: File; readonly relativePath?: string | undefined }[],
   rootParentId: string | null,
+  shareToken: string | null = null,
 ): void {
   if (items.length === 0) return;
 
@@ -702,11 +859,80 @@ export function enqueueStructuredUpload(
     return {
       file: item.file,
       parentId: rootParentId,
+      shareToken,
       ...(folderSegments && folderSegments.length > 0 ? { folderSegments } : {}),
     };
   });
 
   enqueueFileUploads(entries);
+}
+
+export interface CreateEmptyFoldersOutcome {
+  readonly createdCount: number;
+  readonly existingCount: number;
+  readonly failedCount: number;
+}
+
+/**
+ * Creates dropped empty folder trees (including nested empty subfolders) that contain
+ * no uploadable files, preserving directory structure on Drive and Public Share EDITOR links.
+ * Continues past individual folder errors so one invalid folder name never aborts the rest.
+ */
+export async function createEmptyDroppedFolders(
+  emptyFolders: readonly (readonly string[])[],
+  rootParentId: string | null,
+  shareToken: string | null = null,
+): Promise<CreateEmptyFoldersOutcome> {
+  if (emptyFolders.length === 0) {
+    return { createdCount: 0, existingCount: 0, failedCount: 0 };
+  }
+
+  if (
+    activeFileCount === 0 &&
+    !useUploadStore.getState().tasks.some((t) => t.status === "queued")
+  ) {
+    sharedFolderCache.clear();
+  }
+
+  const seenPaths = new Set<string>();
+  let createdCount = 0;
+  let existingCount = 0;
+  let failedCount = 0;
+
+  for (const segments of emptyFolders) {
+    const cleaned = segments.map((s) => s.trim()).filter(Boolean);
+    if (cleaned.length === 0) continue;
+    const dedupeKey = cleaned.map(normalizeFolderSegment).join("/");
+    if (seenPaths.has(dedupeKey)) continue;
+    seenPaths.add(dedupeKey);
+
+    try {
+      const outcome = await ensureFolderPath(
+        cleaned,
+        rootParentId,
+        sharedFolderCache,
+        folderSessionController.signal,
+        shareToken,
+      );
+      if (outcome.createdAny) {
+        createdCount += 1;
+      } else {
+        existingCount += 1;
+      }
+    } catch {
+      failedCount += 1;
+    }
+  }
+
+  if (createdCount > 0) {
+    if (shareToken) {
+      await queryClient.invalidateQueries({ queryKey: publicShareKeys.byToken(shareToken) });
+    } else {
+      await queryClient.invalidateQueries({ queryKey: nodeKeys.all });
+    }
+  }
+
+  return { createdCount, existingCount, failedCount };
 }
 
 export { extractDroppedItems } from "./dropped-items";

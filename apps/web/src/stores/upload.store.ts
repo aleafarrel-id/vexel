@@ -8,9 +8,12 @@ export interface UploadTask {
   readonly file: File;
   readonly fileName: string;
   readonly parentId: string | null;
+  /** Original destination parent ID before lazy subfolder resolution (preserved for 404 retries). */
+  readonly rootParentId: string | null;
   readonly folderSegments?: readonly string[] | undefined;
   readonly shareToken: string | null;
   readonly status: UploadTaskStatus;
+  readonly retryable: boolean;
   readonly totalBytes: number;
   readonly loadedBytes: number;
   readonly bytesPerSec: number;
@@ -48,23 +51,76 @@ function createTaskId(): string {
   return `upload-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export const useUploadStore = create<UploadStoreState>((set) => ({
+function buildUploadBatchDedupeKey(params: {
+  readonly shareToken: string | null;
+  readonly rootParentId: string | null;
+  readonly folderSegments?: readonly string[] | undefined;
+  readonly fileName: string;
+}): string {
+  const segKey = (params.folderSegments ?? [])
+    .map((s) => s.normalize("NFC").toLowerCase())
+    .join("/");
+  return `${params.shareToken ?? ""}::${params.rootParentId ?? "root"}::${segKey}::${params.fileName.normalize("NFC").toLowerCase()}`;
+}
+
+export const useUploadStore = create<UploadStoreState>((set, get) => ({
   tasks: [],
   isCollapsed: false,
   addTasks: (entries) => {
     const now = Date.now();
+    // Track case-insensitive destination paths of already active tasks + earlier entries in this batch
+    // so duplicate filenames are caught immediately instead of uploading 100% into a guaranteed 409.
+    const activeKeys = new Set<string>();
+    for (const existing of get().tasks) {
+      if (
+        existing.status === "queued" ||
+        existing.status === "uploading" ||
+        existing.status === "paused"
+      ) {
+        activeKeys.add(
+          buildUploadBatchDedupeKey({
+            shareToken: existing.shareToken,
+            rootParentId: existing.rootParentId,
+            folderSegments: existing.folderSegments,
+            fileName: existing.fileName,
+          }),
+        );
+      }
+    }
+
     const created: UploadTask[] = entries.map((entry) => {
+      const shareToken = entry.shareToken ?? null;
+      const folderSegments =
+        entry.folderSegments && entry.folderSegments.length > 0 ? entry.folderSegments : undefined;
       const isEmpty = entry.file.size <= 0;
+      const dedupeKey = buildUploadBatchDedupeKey({
+        shareToken,
+        rootParentId: entry.parentId,
+        folderSegments,
+        fileName: entry.file.name,
+      });
+      const isDuplicate = !isEmpty && activeKeys.has(dedupeKey);
+      if (!isEmpty && !isDuplicate) {
+        activeKeys.add(dedupeKey);
+      }
+
+      const status: UploadTaskStatus = isEmpty || isDuplicate ? "error" : "queued";
+      const errorMessage = isEmpty
+        ? "Empty files (0 B) cannot be uploaded."
+        : isDuplicate
+          ? "Duplicate file name already queued in this folder."
+          : null;
+
       return {
         id: createTaskId(),
         file: entry.file,
         fileName: entry.file.name,
         parentId: entry.parentId,
-        ...(entry.folderSegments && entry.folderSegments.length > 0
-          ? { folderSegments: entry.folderSegments }
-          : {}),
-        shareToken: entry.shareToken ?? null,
-        status: isEmpty ? "error" : "queued",
+        rootParentId: entry.parentId,
+        ...(folderSegments ? { folderSegments } : {}),
+        shareToken,
+        status,
+        retryable: !isEmpty && !isDuplicate,
         totalBytes: entry.file.size,
         loadedBytes: 0,
         bytesPerSec: 0,
@@ -73,7 +129,7 @@ export const useUploadStore = create<UploadStoreState>((set) => ({
         totalParts: 0,
         directUpload: false,
         uploadedParts: [],
-        errorMessage: isEmpty ? "Empty files (0 B) cannot be uploaded." : null,
+        errorMessage,
         createdAt: now,
       };
     });

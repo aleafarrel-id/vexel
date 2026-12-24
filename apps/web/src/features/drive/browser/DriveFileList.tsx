@@ -82,6 +82,7 @@ export interface DriveFileListProps {
   readonly isFetchingNextPage?: boolean | undefined;
   readonly onLoadMore?: (() => void) | undefined;
   readonly scrollResetKey?: string | undefined;
+  readonly scrollToIndexRef?: MutableRefObject<((index: number) => void) | null> | undefined;
 }
 
 export const DriveFileList = memo(function DriveFileList({
@@ -109,6 +110,7 @@ export const DriveFileList = memo(function DriveFileList({
   isFetchingNextPage = false,
   onLoadMore,
   scrollResetKey,
+  scrollToIndexRef,
 }: DriveFileListProps) {
   const columnWidths = useViewStore((s) => s.columnWidths);
   const setColumnWidths = useViewStore((s) => s.setColumnWidths);
@@ -253,6 +255,30 @@ export const DriveFileList = memo(function DriveFileList({
       syncListWindowRef.current(true);
     }
   }, [scrollResetKey, tableScrollEl]);
+
+  // Register imperative virtualizer scroll helper for keyboard Home/End/Arrow jumps.
+  useEffect(() => {
+    if (!scrollToIndexRef || !isListActive) return;
+    scrollToIndexRef.current = (index: number) => {
+      if (!tableScrollEl || items.length === 0) return;
+      const clamped = Math.max(0, Math.min(items.length - 1, index));
+      const rowH = rowHeightRef.current;
+      const targetTop = clamped * rowH;
+      const targetBottom = targetTop + rowH;
+      const viewTop = tableScrollEl.scrollTop;
+      const viewHeight = tableScrollEl.clientHeight > 0 ? tableScrollEl.clientHeight : 720;
+      const viewBottom = viewTop + viewHeight;
+      if (targetTop < viewTop) {
+        tableScrollEl.scrollTop = targetTop;
+      } else if (targetBottom > viewBottom) {
+        tableScrollEl.scrollTop = Math.max(0, targetBottom - viewHeight);
+      }
+      syncListWindowRef.current(false);
+    };
+    return () => {
+      scrollToIndexRef.current = null;
+    };
+  }, [isListActive, items.length, scrollToIndexRef, tableScrollEl]);
 
   const firstVisibleIndex = isListActive ? Math.min(windowRange.start, items.length - 1) : 0;
   const lastVisibleIndex = isListActive ? Math.min(windowRange.end, items.length - 1) : -1;
@@ -552,6 +578,7 @@ export const DriveFileList = memo(function DriveFileList({
           isFetchingNextPage={isFetchingNextPage}
           onLoadMore={onLoadMore}
           scrollResetKey={scrollResetKey}
+          scrollToIndexRef={scrollToIndexRef}
         />
       </Suspense>
     );

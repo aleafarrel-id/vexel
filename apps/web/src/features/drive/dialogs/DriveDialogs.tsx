@@ -3,11 +3,12 @@ import { Dialog, DialogHeader } from "@astryxdesign/core/Dialog";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
 import { TextInput } from "@astryxdesign/core/TextInput";
-import { type NodeDto, preserveFileExtension, splitFileNameExtension } from "@vexel/shared/core";
-import { useEffect, useState } from "react";
+import { type NodeDto, splitFileNameExtension } from "@vexel/shared/core";
+import { useEffect, useRef, useState } from "react";
 import { useCreateFolder, useRenameNode } from "../../../lib/queries/nodes.queries";
 import { useAppToast } from "../../../lib/toast";
 import { handleDialogActionsKeyDown, useDialogAutoFocus } from "../../../lib/use-dialog-auto-focus";
+import { validateFolderNameInput, validateRenameNodeInput } from "./node-name-validation";
 
 interface CreateFolderDialogProps {
   readonly isOpen: boolean;
@@ -19,41 +20,61 @@ export function CreateFolderDialog({ isOpen, onOpenChange, parentId }: CreateFol
   const [name, setName] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const { mutate: createFolder, isPending } = useCreateFolder();
+  const submittingRef = useRef(false);
+  const openSessionRef = useRef(0);
   const showToast = useAppToast();
   const nameInputRef = useDialogAutoFocus(isOpen);
 
   useEffect(() => {
+    openSessionRef.current += 1;
     if (isOpen) {
       setName("");
       setErrorMessage(null);
+      submittingRef.current = false;
     }
   }, [isOpen]);
 
+  const handleCloseIfIdle = (open: boolean) => {
+    if (!open && !isPending && !submittingRef.current) {
+      onOpenChange(false);
+    }
+  };
+
   const handleSubmit = () => {
-    const trimmed = name.trim();
-    if (!trimmed) {
-      setErrorMessage("Enter a folder name.");
+    if (submittingRef.current || isPending) return;
+    const validation = validateFolderNameInput(name);
+    if (!validation.ok) {
+      setErrorMessage(validation.error);
       return;
     }
     setErrorMessage(null);
+    submittingRef.current = true;
+    const submittedSession = openSessionRef.current;
     createFolder(
-      { parentId, name: trimmed },
+      { parentId, name: validation.sanitized },
       {
         onSuccess: (created) => {
           showToast({ title: `Created "${created.name}"`, uniqueID: "drive-folder-created" });
-          onOpenChange(false);
+          if (openSessionRef.current === submittedSession) {
+            onOpenChange(false);
+          }
         },
         onError: (err) => {
-          setErrorMessage(err instanceof Error ? err.message : "Unable to create folder.");
+          if (openSessionRef.current === submittedSession) {
+            setErrorMessage(err instanceof Error ? err.message : "Unable to create folder.");
+          }
+        },
+        onSettled: () => {
+          submittingRef.current = false;
         },
       },
     );
   };
 
   return (
-    <Dialog isOpen={isOpen} onOpenChange={onOpenChange} purpose="info" width={420} padding={0}>
+    <Dialog isOpen={isOpen} onOpenChange={handleCloseIfIdle} purpose="info" width={420} padding={0}>
       <VStack padding={4}>
-        <DialogHeader title="New folder" onOpenChange={onOpenChange} />
+        <DialogHeader title="New folder" onOpenChange={handleCloseIfIdle} />
       </VStack>
       <VStack gap={4} padding={4}>
         <TextInput
@@ -76,7 +97,7 @@ export function CreateFolderDialog({ isOpen, onOpenChange, parentId }: CreateFol
           <Button
             variant="secondary"
             label="Cancel"
-            onClick={() => onOpenChange(false)}
+            onClick={() => handleCloseIfIdle(false)}
             isDisabled={isPending}
           />
         </HStack>
@@ -94,11 +115,16 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
   const [latchedNode, setLatchedNode] = useState<NodeDto | null>(null);
   const [name, setName] = useState("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const { mutate: renameNode, isPending } = useRenameNode();
+  const [submittingNodeId, setSubmittingNodeId] = useState<string | null>(null);
+  const { mutate: renameNode } = useRenameNode();
+  const submittingRef = useRef(false);
+  const openSessionRef = useRef(0);
   const showToast = useAppToast();
   const nameInputRef = useDialogAutoFocus(node !== null, { selectAll: true });
 
   useEffect(() => {
+    openSessionRef.current += 1;
+    submittingRef.current = false;
     if (node) {
       setLatchedNode(node);
       setName(node.type === "FILE" ? splitFileNameExtension(node.name).stem : node.name);
@@ -109,24 +135,41 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
   const displayNode = node ?? latchedNode;
   const lockedExtension =
     displayNode?.type === "FILE" ? splitFileNameExtension(displayNode.name).extension : "";
+  // Scope pending UI lock strictly to the currently open node so a sticky-mounted
+  // dialog reopened for another item never inherits a stale pending freeze.
+  const isSubmittingCurrent =
+    node !== null && submittingNodeId !== null && submittingNodeId === node.id;
+
+  const handleCloseIfIdle = (open: boolean) => {
+    if (!open && !isSubmittingCurrent) {
+      onClose();
+    }
+  };
 
   const handleSubmit = () => {
-    if (!node) return;
-    const trimmed = name.trim();
-    if (!trimmed) {
-      setErrorMessage("Enter a new name.");
+    if (!node || isSubmittingCurrent || submittingRef.current) return;
+    const validation = validateRenameNodeInput({
+      currentName: node.name,
+      nodeType: node.type,
+      rawInput: name,
+    });
+    if (!validation.ok) {
+      setErrorMessage(validation.error);
       return;
     }
-    const finalName = node.type === "FILE" ? preserveFileExtension(node.name, trimmed) : trimmed;
-    if (finalName === node.name) {
+    if (validation.unchanged) {
       onClose();
       return;
     }
+
     setErrorMessage(null);
     const targetId = node.id;
-    onClose();
+    const submittedSession = openSessionRef.current;
+    submittingRef.current = true;
+    setSubmittingNodeId(targetId);
+
     renameNode(
-      { id: targetId, name: finalName },
+      { id: targetId, name: validation.sanitized, skipOptimistic: true },
       {
         onSuccess: (updated) => {
           showToast({
@@ -134,14 +177,26 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
             description: updated.name,
             uniqueID: "drive-node-renamed",
           });
+          if (openSessionRef.current === submittedSession) {
+            onClose();
+          }
         },
         onError: (err) => {
-          showToast({
-            type: "error",
-            title: "Unable to rename item",
-            description: err instanceof Error ? err.message : undefined,
-            uniqueID: "drive-node-rename-error",
-          });
+          const message = err instanceof Error ? err.message : "Unable to rename item.";
+          if (openSessionRef.current === submittedSession) {
+            setErrorMessage(message);
+          } else {
+            showToast({
+              type: "error",
+              title: "Unable to rename item",
+              description: message,
+              uniqueID: "drive-node-rename-error",
+            });
+          }
+        },
+        onSettled: () => {
+          submittingRef.current = false;
+          setSubmittingNodeId((prev) => (prev === targetId ? null : prev));
         },
       },
     );
@@ -150,9 +205,7 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
   return (
     <Dialog
       isOpen={node !== null}
-      onOpenChange={(open) => {
-        if (!open && !isPending) onClose();
-      }}
+      onOpenChange={handleCloseIfIdle}
       purpose="form"
       width={420}
       padding={0}
@@ -160,9 +213,7 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
       <VStack padding={4}>
         <DialogHeader
           title={displayNode?.type === "FOLDER" ? "Rename folder" : "Rename file"}
-          onOpenChange={(open) => {
-            if (!open && !isPending) onClose();
-          }}
+          onOpenChange={handleCloseIfIdle}
         />
       </VStack>
       <VStack gap={4} padding={4}>
@@ -182,12 +233,22 @@ export function RenameNodeDialog({ node, onClose }: RenameNodeDialogProps) {
           onEnter={handleSubmit}
           status={errorMessage ? { type: "error", message: errorMessage } : undefined}
           hasAutoFocus
-          isDisabled={isPending}
+          isDisabled={isSubmittingCurrent}
           width="100%"
         />
         <HStack hAlign="end" gap={2} onKeyDown={handleDialogActionsKeyDown}>
-          <Button variant="primary" label="Save" isLoading={isPending} onClick={handleSubmit} />
-          <Button variant="secondary" label="Cancel" onClick={onClose} isDisabled={isPending} />
+          <Button
+            variant="primary"
+            label="Save"
+            isLoading={isSubmittingCurrent}
+            onClick={handleSubmit}
+          />
+          <Button
+            variant="secondary"
+            label="Cancel"
+            onClick={() => handleCloseIfIdle(false)}
+            isDisabled={isSubmittingCurrent}
+          />
         </HStack>
       </VStack>
     </Dialog>
