@@ -13,12 +13,15 @@ import {
   StarNodeRequestSchema,
 } from "@vexel/shared";
 import { Hono } from "hono";
+import type { Logger } from "pino";
 import type { AppEnv } from "../config/env";
 import type { Repositories } from "../db";
+import { emitAuditEvent } from "../lib/audit-log";
 import { createRequireAuth } from "../middleware/auth.middleware";
 import {
   type SlidingWindowRateLimiter,
   createRateLimitMiddleware,
+  resolveClientIp,
 } from "../middleware/rate-limit.middleware";
 import { zodHook } from "../middleware/validate";
 import type { NodeService } from "../services/node.service";
@@ -35,6 +38,7 @@ export interface NodesRouteDeps {
   readonly repos: Repositories;
   readonly nodeService: NodeService;
   readonly rateLimiter: SlidingWindowRateLimiter;
+  readonly logger?: Logger | undefined;
 }
 
 export function createNodesRoutes(deps: NodesRouteDeps) {
@@ -152,23 +156,60 @@ export function createNodesRoutes(deps: NodesRouteDeps) {
       const user = c.get("user");
       const { nodeIds } = c.req.valid("json");
       const result = await deps.nodeService.trashNodes(user.id, nodeIds);
+      emitAuditEvent(deps.logger, {
+        action: "node.trashed",
+        actorType: user.role === "ADMIN" ? "admin" : "user",
+        actorId: user.id,
+        targetId: nodeIds.length === 1 ? nodeIds[0] : undefined,
+        targetCount: result.trashedCount,
+        ip: resolveClientIp(c, deps.env),
+        requestId: c.get("requestId"),
+      });
       return c.json(result, 200);
     })
     .post("/restore", zValidator("json", BatchNodeIdsRequestSchema, zodHook), async (c) => {
       const user = c.get("user");
       const { nodeIds } = c.req.valid("json");
       const result = await deps.nodeService.restoreNodes(user.id, nodeIds);
+      emitAuditEvent(deps.logger, {
+        action: "node.restored",
+        actorType: user.role === "ADMIN" ? "admin" : "user",
+        actorId: user.id,
+        targetId: nodeIds.length === 1 ? nodeIds[0] : undefined,
+        targetCount: result.restoredCount,
+        ip: resolveClientIp(c, deps.env),
+        requestId: c.get("requestId"),
+      });
       return c.json(result, 200);
     })
     .delete("/permanent", zValidator("json", BatchNodeIdsRequestSchema, zodHook), async (c) => {
       const user = c.get("user");
       const { nodeIds } = c.req.valid("json");
       const result = await deps.nodeService.permanentlyDeleteNodes(user.id, nodeIds);
+      emitAuditEvent(deps.logger, {
+        action: "node.permanently_deleted",
+        actorType: user.role === "ADMIN" ? "admin" : "user",
+        actorId: user.id,
+        targetId: nodeIds.length === 1 ? nodeIds[0] : undefined,
+        targetCount: result.deletedCount,
+        ip: resolveClientIp(c, deps.env),
+        requestId: c.get("requestId"),
+        meta: { freedBytes: result.freedBytes },
+      });
       return c.json(result, 200);
     })
     .delete("/trash/empty", async (c) => {
       const user = c.get("user");
       const result = await deps.nodeService.emptyTrash(user.id);
+      emitAuditEvent(deps.logger, {
+        action: "node.trash_emptied",
+        actorType: user.role === "ADMIN" ? "admin" : "user",
+        actorId: user.id,
+        targetCount: result.deletedCount,
+        ip: resolveClientIp(c, deps.env),
+        requestId: c.get("requestId"),
+        meta: { freedBytes: result.freedBytes },
+      });
       return c.json(result, 200);
     })
     .get(

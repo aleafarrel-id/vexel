@@ -2,13 +2,16 @@ import { zValidator } from "@hono/zod-validator";
 import { CompleteUploadSchema, InitUploadSchema, UUID_V7_REGEX } from "@vexel/shared";
 import { type Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
+import type { Logger } from "pino";
 import { z } from "zod";
 import type { AppEnv } from "../config/env";
 import type { Repositories } from "../db";
+import { emitAuditEvent } from "../lib/audit-log";
 import { authenticateSession } from "../middleware/auth.middleware";
 import {
   type SlidingWindowRateLimiter,
   createRateLimitMiddleware,
+  resolveClientIp,
 } from "../middleware/rate-limit.middleware";
 import { zodHook } from "../middleware/validate";
 import {
@@ -25,6 +28,7 @@ export interface UploadsRouteDeps {
   readonly uploadService: UploadService;
   readonly shareService: ShareService;
   readonly rateLimiter: SlidingWindowRateLimiter;
+  readonly logger?: Logger | undefined;
 }
 
 const UploadIdParamSchema = z.object({
@@ -166,6 +170,18 @@ export function createUploadsRoutes(deps: UploadsRouteDeps) {
             input,
             maxFileSizeBytes: settings.max_file_size_bytes,
           });
+
+          if (actor.shareCtx) {
+            emitAuditEvent(deps.logger, {
+              action: "share.guest.upload_completed",
+              actorType: "guest",
+              shareId: actor.shareCtx.share.id,
+              targetId: node.id,
+              ip: resolveClientIp(c, env),
+              requestId: c.get("requestId"),
+              meta: { ownerId: actor.ownerId, size: node.size },
+            });
+          }
 
           return c.json({ node }, 201);
         },

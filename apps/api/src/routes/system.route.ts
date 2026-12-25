@@ -3,9 +3,11 @@ import { zValidator } from "@hono/zod-validator";
 import { SetupRequestSchema } from "@vexel/shared";
 import { type Context, Hono } from "hono";
 import { deleteCookie, setCookie } from "hono/cookie";
+import type { Logger } from "pino";
 import { type AppEnv, resolveCookieSecure } from "../config/env";
 import type { DatabaseContext } from "../db";
 import { AppError } from "../errors/app-error";
+import { emitAuditEvent } from "../lib/audit-log";
 import type { MetricsRegistry, MetricsSnapshotSources } from "../lib/metrics";
 import { authenticateSession, createRequireAuth } from "../middleware/auth.middleware";
 import {
@@ -75,6 +77,7 @@ export interface SystemRouteDeps {
   readonly metrics?: MetricsRegistry | undefined;
   readonly metricsSources?: MetricsSnapshotSources | undefined;
   readonly isDraining?: (() => boolean) | undefined;
+  readonly logger?: Logger | undefined;
 }
 
 export function createSystemRoutes(deps: SystemRouteDeps) {
@@ -179,12 +182,20 @@ export function createSystemRoutes(deps: SystemRouteDeps) {
     })
     .post("/setup", setupRateLimit, zValidator("json", SetupRequestSchema, zodHook), async (c) => {
       const input = c.req.valid("json");
+      const clientIp = resolveClientIp(c, deps.env);
       const result = await deps.authService.setupFirstAdmin(input, {
-        ipAddress: resolveClientIp(c, deps.env),
+        ipAddress: clientIp,
         userAgent: c.req.header("user-agent"),
       });
 
       writeSessionCookie(c, result.rawSessionToken, deps.env);
+      emitAuditEvent(deps.logger, {
+        action: "auth.setup",
+        actorType: "admin",
+        actorId: result.user.id,
+        ip: clientIp,
+        requestId: c.get("requestId"),
+      });
       return c.json({ user: result.user }, 201);
     })
     .get("/metrics", async (c) => {

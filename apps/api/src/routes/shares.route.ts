@@ -13,14 +13,17 @@ import {
 } from "@vexel/shared";
 import { Hono } from "hono";
 import { getCookie, setCookie } from "hono/cookie";
+import type { Logger } from "pino";
 import { z } from "zod";
 import { type AppEnv, resolveCookieSecure } from "../config/env";
 import type { Repositories } from "../db";
 import { AppError } from "../errors/app-error";
+import { emitAuditEvent } from "../lib/audit-log";
 import { createRequireAuth } from "../middleware/auth.middleware";
 import {
   type SlidingWindowRateLimiter,
   createRateLimitMiddleware,
+  resolveClientIp,
 } from "../middleware/rate-limit.middleware";
 import { zodHook } from "../middleware/validate";
 import { hashOpaqueToken } from "../services/auth.service";
@@ -43,6 +46,7 @@ export interface SharesRouteDeps {
   readonly shareService: ShareService;
   readonly rateLimiter: SlidingWindowRateLimiter;
   readonly unlockRateLimiter?: SlidingWindowRateLimiter | undefined;
+  readonly logger?: Logger | undefined;
 }
 
 const ShareIdParamSchema = z.object({ id: z.string().regex(UUID_V7_REGEX, "Invalid share ID.") });
@@ -142,6 +146,20 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
       const user = c.get("user");
       const input = c.req.valid("json");
       const share = await shareService.createShare(user.id, input);
+      emitAuditEvent(deps.logger, {
+        action: "share.created",
+        actorType: user.role === "ADMIN" ? "admin" : "user",
+        actorId: user.id,
+        shareId: share.id,
+        targetId: share.nodeId,
+        ip: resolveClientIp(c, env),
+        requestId: c.get("requestId"),
+        meta: {
+          permission: share.permission,
+          allowDownload: share.allowDownload,
+          requiresPassword: share.requiresPassword,
+        },
+      });
       return c.json({ share }, 201);
     })
     .patch(
@@ -153,6 +171,20 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
         const { id } = c.req.valid("param");
         const input = c.req.valid("json");
         const share = await shareService.updateShare(id, user.id, input);
+        emitAuditEvent(deps.logger, {
+          action: "share.updated",
+          actorType: user.role === "ADMIN" ? "admin" : "user",
+          actorId: user.id,
+          shareId: share.id,
+          targetId: share.nodeId,
+          ip: resolveClientIp(c, env),
+          requestId: c.get("requestId"),
+          meta: {
+            permission: share.permission,
+            allowDownload: share.allowDownload,
+            requiresPassword: share.requiresPassword,
+          },
+        });
         return c.json({ share }, 200);
       },
     )
@@ -160,6 +192,15 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
       const user = c.get("user");
       const { id } = c.req.valid("param");
       await shareService.revokeShare(id, user.id);
+      emitAuditEvent(deps.logger, {
+        action: "share.revoked",
+        actorType: user.role === "ADMIN" ? "admin" : "user",
+        actorId: user.id,
+        shareId: id,
+        targetId: id,
+        ip: resolveClientIp(c, env),
+        requestId: c.get("requestId"),
+      });
       return c.json({ success: true as const }, 200);
     });
 
@@ -202,7 +243,22 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           );
         }
 
-        const { shareId, cookieValue } = await shareService.unlockShare(token, password);
+        let shareId: string;
+        let cookieValue: string;
+        try {
+          const unlocked = await shareService.unlockShare(token, password);
+          shareId = unlocked.shareId;
+          cookieValue = unlocked.cookieValue;
+        } catch (err) {
+          emitAuditEvent(deps.logger, {
+            action: "share.unlock.failed",
+            actorType: "guest",
+            ip: resolveClientIp(c, env),
+            requestId: c.get("requestId"),
+            meta: { tokenHash: hashOpaqueToken(token).slice(0, 12) },
+          });
+          throw err;
+        }
 
         const isSecure = resolveCookieSecure({
           cookieSecureEnv: env.COOKIE_SECURE,
@@ -407,6 +463,15 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           getUnlockCookie: (shareId) => getCookie(c, shareUnlockCookieName(shareId)),
         });
         const node = await shareService.createGuestFolder(ctx, name, parentId ?? null);
+        emitAuditEvent(deps.logger, {
+          action: "share.guest.folder_created",
+          actorType: "guest",
+          shareId: ctx.share.id,
+          targetId: node.id,
+          ip: resolveClientIp(c, env),
+          requestId: c.get("requestId"),
+          meta: { ownerId: ctx.rootNode.ownerId },
+        });
         return c.json({ node }, 201);
       },
     )
@@ -425,6 +490,15 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           getUnlockCookie: (shareId) => getCookie(c, shareUnlockCookieName(shareId)),
         });
         const node = await shareService.renameGuestNode(ctx, nodeId, name);
+        emitAuditEvent(deps.logger, {
+          action: "share.guest.node_renamed",
+          actorType: "guest",
+          shareId: ctx.share.id,
+          targetId: node.id,
+          ip: resolveClientIp(c, env),
+          requestId: c.get("requestId"),
+          meta: { ownerId: ctx.rootNode.ownerId },
+        });
         return c.json({ node }, 200);
       },
     )
@@ -441,6 +515,15 @@ export function createSharesRoutes(deps: SharesRouteDeps) {
           getUnlockCookie: (shareId) => getCookie(c, shareUnlockCookieName(shareId)),
         });
         await shareService.deleteGuestNode(ctx, nodeId);
+        emitAuditEvent(deps.logger, {
+          action: "share.guest.node_deleted",
+          actorType: "guest",
+          shareId: ctx.share.id,
+          targetId: nodeId,
+          ip: resolveClientIp(c, env),
+          requestId: c.get("requestId"),
+          meta: { ownerId: ctx.rootNode.ownerId },
+        });
         return c.json({ success: true as const }, 200);
       },
     );

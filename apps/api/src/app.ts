@@ -194,6 +194,7 @@ export function createApp(deps: AppDependencies) {
     shareService,
     rateLimiter: shareRateLimiter,
     unlockRateLimiter: shareUnlockRateLimiter,
+    logger,
   });
 
   const app = baseApp
@@ -214,6 +215,7 @@ export function createApp(deps: AppDependencies) {
           }),
         },
         isDraining,
+        logger,
       }),
     )
     .route(
@@ -223,6 +225,7 @@ export function createApp(deps: AppDependencies) {
         repos: deps.db.repos,
         authService,
         rateLimiter: authRateLimiter,
+        logger,
       }),
     )
     .route(
@@ -232,6 +235,7 @@ export function createApp(deps: AppDependencies) {
         repos: deps.db.repos,
         nodeService,
         rateLimiter: apiRateLimiter,
+        logger,
       }),
     )
     .route("/api/shares", shareRoutes.ownerRoutes)
@@ -244,13 +248,16 @@ export function createApp(deps: AppDependencies) {
         uploadService,
         shareService,
         rateLimiter: apiRateLimiter,
+        logger,
       }),
     )
     .route(
       "/api/admin",
       createAdminRoutes({
+        env: deps.env,
         repos: deps.db.repos,
         adminService,
+        logger,
       }),
     );
 
