@@ -1077,6 +1077,7 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
         await acquireOwnerTreeLock(tx, params.ownerId);
 
         let roots: string[];
+        let verifiedRootRows: Array<{ id: string; path: string; deletedAt: Date }> = [];
         if (params.nodeIds && params.nodeIds.length > 0) {
           const freshRows = await tx
             .select({
@@ -1103,6 +1104,9 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
                 rejectedNotTrashed: true,
               };
             }
+            verifiedRootRows = freshRows.filter(
+              (r): r is { id: string; path: string; deletedAt: Date } => r.deletedAt !== null,
+            );
             roots = deduplicateRootPaths(freshRows.map((r) => r.path));
           }
         } else if (params.requireTrashed || params.deletedBeforeMs !== undefined) {
@@ -1119,9 +1123,16 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
               rootConditions.push(lte(nodesPg.deletedAt, toPgDate(params.deletedBeforeMs)));
             }
             const verifiedRoots = await tx
-              .select({ path: nodesPg.path })
+              .select({
+                id: nodesPg.id,
+                path: nodesPg.path,
+                deletedAt: nodesPg.deletedAt,
+              })
               .from(nodesPg)
               .where(and(...rootConditions));
+            verifiedRootRows = verifiedRoots.filter(
+              (r): r is { id: string; path: string; deletedAt: Date } => r.deletedAt !== null,
+            );
             roots = deduplicateRootPaths(verifiedRoots.map((r) => r.path));
           }
         } else {
@@ -1130,6 +1141,78 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
 
         if (roots.length === 0) {
           return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
+        }
+
+        // Preserve independently trashed descendants (deleted strictly BEFORE an explicitly
+        // deleted ancestor) by detaching them to Trash root unless they were also selected.
+        if (
+          params.requireTrashed &&
+          params.deletedBeforeMs === undefined &&
+          verifiedRootRows.length > 0
+        ) {
+          const explicitIds = new Set(verifiedRootRows.map((r) => r.id));
+          const deepestFirst = [...verifiedRootRows].sort((a, b) => b.path.length - a.path.length);
+          for (const rootRow of deepestFirst) {
+            const deeperExplicitPaths = verifiedRootRows
+              .filter(
+                (other) =>
+                  other.id !== rootRow.id &&
+                  other.path.length > rootRow.path.length &&
+                  other.path.startsWith(rootRow.path),
+              )
+              .map((other) => other.path);
+
+            const rootLikePrefix = `${escapeLikePattern(rootRow.path)}%`;
+            const earlierDescendants = (
+              await tx
+                .select({ id: nodesPg.id, path: nodesPg.path })
+                .from(nodesPg)
+                .where(
+                  and(
+                    eq(nodesPg.ownerId, params.ownerId),
+                    sql`${nodesPg.path} LIKE ${rootLikePrefix} ESCAPE '\\'`,
+                    ne(nodesPg.id, rootRow.id),
+                    isNotNull(nodesPg.deletedAt),
+                    lt(nodesPg.deletedAt, rootRow.deletedAt),
+                  ),
+                )
+                .orderBy(asc(nodesPg.path))
+            ).filter(
+              (row) =>
+                !explicitIds.has(row.id) &&
+                !deeperExplicitPaths.some((p) => row.path.startsWith(p)),
+            );
+
+            if (earlierDescendants.length === 0) continue;
+
+            const earlierRootPaths = new Set(
+              deduplicateRootPaths(earlierDescendants.map((row) => row.path)),
+            );
+            for (const subRoot of earlierDescendants) {
+              if (!earlierRootPaths.has(subRoot.path)) continue;
+              const newRootPath = `/${subRoot.id}/`;
+              const oldLenPlusOne = subRoot.path.length + 1;
+              const subRootLikePrefix = `${escapeLikePattern(subRoot.path)}%`;
+
+              await tx
+                .update(nodesPg)
+                .set({ parentId: null, updatedAt: nowDate })
+                .where(and(eq(nodesPg.id, subRoot.id), eq(nodesPg.ownerId, params.ownerId)));
+
+              await tx
+                .update(nodesPg)
+                .set({
+                  path: sql`CAST(${newRootPath} AS TEXT) || SUBSTR(${nodesPg.path}, CAST(${oldLenPlusOne} AS INTEGER))`,
+                  updatedAt: nowDate,
+                })
+                .where(
+                  and(
+                    eq(nodesPg.ownerId, params.ownerId),
+                    sql`${nodesPg.path} LIKE ${subRootLikePrefix} ESCAPE '\\'`,
+                  ),
+                );
+            }
+          }
         }
 
         const pathPredicates = roots.map(

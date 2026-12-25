@@ -38,11 +38,13 @@ export function summarizePermanentDeletion(
 }
 
 /**
- * Restricts a `nodes` query to trash roots: rows whose parent is absent or still active.
+ * Restricts a `nodes` query to trash roots: rows whose parent is absent, still active, or
+ * was trashed strictly AFTER this node (so items explicitly trashed before their parent
+ * remain independently visible and restorable in Trash, matching Google Drive / Box semantics).
  * Columns are qualified explicitly so the correlated subquery never shadows the outer table.
  */
 export const TRASH_ROOT_ONLY_SQL = sql.raw(
-  'NOT EXISTS (SELECT 1 FROM "nodes" AS "trash_parent" WHERE "trash_parent"."id" = "nodes"."parent_id" AND "trash_parent"."deleted_at" IS NOT NULL)',
+  'NOT EXISTS (SELECT 1 FROM "nodes" AS "trash_parent" WHERE "trash_parent"."id" = "nodes"."parent_id" AND "trash_parent"."deleted_at" IS NOT NULL AND "trash_parent"."deleted_at" <= "nodes"."deleted_at")',
 );
 
 const UUID_ANY_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

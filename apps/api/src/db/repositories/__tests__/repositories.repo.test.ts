@@ -750,6 +750,205 @@ describe.each<TestDialect>(["sqlite", "postgres"])(
       expect((await db.repos.nodes.findByIdForOwner(ownerId, oldFileId))?.deletedAt).not.toBeNull();
     });
 
+    it("keeps earlier-trashed children independently visible in Trash and preserves them when parent is permanently deleted", async () => {
+      const setup = await db.repos.users.createFirstAdminWithSession({
+        user: {
+          email: "trash-indep@vexel.local",
+          name: "Trash Enterprise Admin",
+          passwordHash: "hash",
+          role: "ADMIN",
+          storageQuota: -1,
+        },
+        session: { tokenHash: "s-trash-indep", expiresAt: Date.now() + 60_000 },
+      });
+      if (!setup.ok) throw new Error("setup failed");
+      const ownerId = setup.user.id;
+
+      const t0 = Date.now() - 40_000;
+      const t1 = t0 + 10_000;
+      const t2 = t1 + 10_000;
+      const t3 = t2 + 10_000;
+
+      // Tree 1: FolderA (trashed at T2) with early.txt (trashed at T1) and stay.txt (trashed at T2)
+      const folderAId = Bun.randomUUIDv7();
+      const earlyId = Bun.randomUUIDv7();
+      const stayId = Bun.randomUUIDv7();
+      await db.repos.nodes.createFolderNode({
+        id: folderAId,
+        ownerId,
+        parentId: null,
+        type: "FOLDER",
+        name: "FolderA",
+        path: `/${folderAId}/`,
+      });
+      await db.repos.nodes.insertFileNodeWithQuota({
+        id: earlyId,
+        ownerId,
+        parentId: folderAId,
+        type: "FILE",
+        name: "early.txt",
+        path: `/${folderAId}/${earlyId}/`,
+        size: 100,
+        storageKey: `blobs/${earlyId}`,
+      });
+      await db.repos.nodes.insertFileNodeWithQuota({
+        id: stayId,
+        ownerId,
+        parentId: folderAId,
+        type: "FILE",
+        name: "stay.txt",
+        path: `/${folderAId}/${stayId}/`,
+        size: 250,
+        storageKey: `blobs/${stayId}`,
+      });
+
+      await db.repos.nodes.trashSubtrees({
+        ownerId,
+        nodeIds: [earlyId],
+        rootPaths: [`/${folderAId}/${earlyId}/`],
+        now: t1,
+      });
+      await db.repos.nodes.trashSubtrees({
+        ownerId,
+        nodeIds: [folderAId],
+        rootPaths: [`/${folderAId}/`],
+        now: t2,
+      });
+
+      // 1. Both FolderA (T2) and early.txt (T1) must appear in Trash; stay.txt (T2) stays nested inside FolderA
+      const trashList = await db.repos.nodes.listNodes({
+        ownerId,
+        parentId: null,
+        trashed: true,
+        sortBy: "name",
+        sortDir: "asc",
+        limit: 50,
+      });
+      expect(trashList.items.map((n) => n.name)).toEqual(["FolderA", "early.txt"]);
+
+      // 2. Permanently deleting FolderA alone must preserve early.txt (detached to Trash root) and only free stay.txt's bytes
+      const permA = await db.repos.nodes.permanentlyDeleteSubtrees({
+        ownerId,
+        nodeIds: [folderAId],
+        rootPaths: [`/${folderAId}/`],
+        requireTrashed: true,
+      });
+      expect(permA.deletedCount).toBe(2); // FolderA + stay.txt
+      expect(permA.freedBytes).toBe(250);
+      expect(permA.blobKeysToDelete).toEqual([`blobs/${stayId}`]);
+
+      const survivingEarly = await db.repos.nodes.findByIdForOwner(ownerId, earlyId);
+      expect(survivingEarly).not.toBeNull();
+      expect(survivingEarly?.deletedAt).toBe(t1);
+      expect(survivingEarly?.parentId).toBeNull();
+      expect(survivingEarly?.path).toBe(`/${earlyId}/`);
+
+      // Restoring surviving early.txt restores cleanly to Drive Root
+      if (!survivingEarly) throw new Error("expected surviving early.txt");
+      const restoredEarly = await db.repos.nodes.restoreSubtrees({
+        ownerId,
+        nodesToRestore: [survivingEarly],
+      });
+      expect(restoredEarly).toBe(1);
+      const activeEarly = await db.repos.nodes.findByIdForOwner(ownerId, earlyId);
+      expect(activeEarly?.deletedAt).toBeNull();
+      expect(activeEarly?.parentId).toBeNull();
+      expect(activeEarly?.path).toBe(`/${earlyId}/`);
+
+      // 3. Multi-level nesting: GP (T3) -> Sub (T1) -> { subStay (T1), subEarlier (T0) }
+      // Selecting BOTH GP and Sub for permanent delete must delete GP + Sub + subStay,
+      // while detaching unselected subEarlier (T0 < T1) to Trash root.
+      const gpId = Bun.randomUUIDv7();
+      const subId = Bun.randomUUIDv7();
+      const subStayId = Bun.randomUUIDv7();
+      const subEarlierId = Bun.randomUUIDv7();
+      await db.repos.nodes.createFolderNode({
+        id: gpId,
+        ownerId,
+        parentId: null,
+        type: "FOLDER",
+        name: "GrandParent",
+        path: `/${gpId}/`,
+      });
+      await db.repos.nodes.createFolderNode({
+        id: subId,
+        ownerId,
+        parentId: gpId,
+        type: "FOLDER",
+        name: "Sub",
+        path: `/${gpId}/${subId}/`,
+      });
+      await db.repos.nodes.insertFileNodeWithQuota({
+        id: subStayId,
+        ownerId,
+        parentId: subId,
+        type: "FILE",
+        name: "sub-stay.txt",
+        path: `/${gpId}/${subId}/${subStayId}/`,
+        size: 40,
+        storageKey: `blobs/${subStayId}`,
+      });
+      await db.repos.nodes.insertFileNodeWithQuota({
+        id: subEarlierId,
+        ownerId,
+        parentId: subId,
+        type: "FILE",
+        name: "sub-earlier.txt",
+        path: `/${gpId}/${subId}/${subEarlierId}/`,
+        size: 60,
+        storageKey: `blobs/${subEarlierId}`,
+      });
+
+      await db.repos.nodes.trashSubtrees({
+        ownerId,
+        nodeIds: [subEarlierId],
+        rootPaths: [`/${gpId}/${subId}/${subEarlierId}/`],
+        now: t0,
+      });
+      await db.repos.nodes.trashSubtrees({
+        ownerId,
+        nodeIds: [subId],
+        rootPaths: [`/${gpId}/${subId}/`],
+        now: t1,
+      });
+      await db.repos.nodes.trashSubtrees({
+        ownerId,
+        nodeIds: [gpId],
+        rootPaths: [`/${gpId}/`],
+        now: t3,
+      });
+
+      const multiTrashList = await db.repos.nodes.listNodes({
+        ownerId,
+        parentId: null,
+        trashed: true,
+        sortBy: "name",
+        sortDir: "asc",
+        limit: 50,
+      });
+      expect(multiTrashList.items.map((n) => n.name)).toEqual([
+        "GrandParent",
+        "Sub",
+        "sub-earlier.txt",
+      ]);
+
+      const permMulti = await db.repos.nodes.permanentlyDeleteSubtrees({
+        ownerId,
+        nodeIds: [gpId, subId],
+        rootPaths: [`/${gpId}/`, `/${gpId}/${subId}/`],
+        requireTrashed: true,
+      });
+      expect(permMulti.deletedCount).toBe(3); // GP + Sub + sub-stay.txt
+      expect(permMulti.freedBytes).toBe(40);
+      expect(permMulti.blobKeysToDelete).toEqual([`blobs/${subStayId}`]);
+
+      const survivingSubEarlier = await db.repos.nodes.findByIdForOwner(ownerId, subEarlierId);
+      expect(survivingSubEarlier).not.toBeNull();
+      expect(survivingSubEarlier?.deletedAt).toBe(t0);
+      expect(survivingSubEarlier?.parentId).toBeNull();
+      expect(survivingSubEarlier?.path).toBe(`/${subEarlierId}/`);
+    });
+
     it("paginates Unicode filenames without skips/duplicates and guards updateThumbnailState by onlyFromStatuses (Plan 014)", async () => {
       const setup = await db.repos.users.createFirstAdminWithSession({
         user: {

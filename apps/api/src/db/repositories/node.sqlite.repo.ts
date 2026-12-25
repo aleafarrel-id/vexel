@@ -1097,6 +1097,7 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
 
       return db.transaction((tx): PermanentDeleteOutcome => {
         let roots: string[];
+        let verifiedRootRows: Array<{ id: string; path: string; deletedAt: number }> = [];
         if (params.nodeIds && params.nodeIds.length > 0) {
           const freshRows = tx
             .select({
@@ -1125,6 +1126,9 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
                 rejectedNotTrashed: true,
               };
             }
+            verifiedRootRows = freshRows.filter(
+              (r): r is { id: string; path: string; deletedAt: number } => r.deletedAt !== null,
+            );
             roots = deduplicateRootPaths(freshRows.map((r) => r.path));
           }
         } else if (params.requireTrashed || params.deletedBeforeMs !== undefined) {
@@ -1141,10 +1145,17 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
               rootConditions.push(lte(nodesSqlite.deletedAt, params.deletedBeforeMs));
             }
             const verifiedRoots = tx
-              .select({ path: nodesSqlite.path })
+              .select({
+                id: nodesSqlite.id,
+                path: nodesSqlite.path,
+                deletedAt: nodesSqlite.deletedAt,
+              })
               .from(nodesSqlite)
               .where(and(...rootConditions))
               .all();
+            verifiedRootRows = verifiedRoots.filter(
+              (r): r is { id: string; path: string; deletedAt: number } => r.deletedAt !== null,
+            );
             roots = deduplicateRootPaths(verifiedRoots.map((r) => r.path));
           }
         } else {
@@ -1153,6 +1164,76 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
 
         if (roots.length === 0) {
           return { deletedCount: 0, freedBytes: 0, blobKeysToDelete: [] };
+        }
+
+        // Preserve independently trashed descendants (deleted strictly BEFORE an explicitly
+        // deleted ancestor) by detaching them to Trash root unless they were also selected.
+        if (
+          params.requireTrashed &&
+          params.deletedBeforeMs === undefined &&
+          verifiedRootRows.length > 0
+        ) {
+          const explicitIds = new Set(verifiedRootRows.map((r) => r.id));
+          const deepestFirst = [...verifiedRootRows].sort((a, b) => b.path.length - a.path.length);
+          for (const rootRow of deepestFirst) {
+            const deeperExplicitPaths = verifiedRootRows
+              .filter(
+                (other) =>
+                  other.id !== rootRow.id &&
+                  other.path.length > rootRow.path.length &&
+                  other.path.startsWith(rootRow.path),
+              )
+              .map((other) => other.path);
+
+            const earlierDescendants = tx
+              .select({ id: nodesSqlite.id, path: nodesSqlite.path })
+              .from(nodesSqlite)
+              .where(
+                and(
+                  eq(nodesSqlite.ownerId, params.ownerId),
+                  sqlitePathPrefixCondition(rootRow.path),
+                  ne(nodesSqlite.id, rootRow.id),
+                  isNotNull(nodesSqlite.deletedAt),
+                  lt(nodesSqlite.deletedAt, rootRow.deletedAt),
+                ),
+              )
+              .orderBy(asc(nodesSqlite.path))
+              .all()
+              .filter(
+                (row) =>
+                  !explicitIds.has(row.id) &&
+                  !deeperExplicitPaths.some((p) => row.path.startsWith(p)),
+              );
+
+            if (earlierDescendants.length === 0) continue;
+
+            const earlierRootPaths = new Set(
+              deduplicateRootPaths(earlierDescendants.map((row) => row.path)),
+            );
+            for (const subRoot of earlierDescendants) {
+              if (!earlierRootPaths.has(subRoot.path)) continue;
+              const newRootPath = `/${subRoot.id}/`;
+              const oldLenPlusOne = subRoot.path.length + 1;
+
+              tx.update(nodesSqlite)
+                .set({ parentId: null, updatedAt: now })
+                .where(and(eq(nodesSqlite.id, subRoot.id), eq(nodesSqlite.ownerId, params.ownerId)))
+                .run();
+
+              tx.update(nodesSqlite)
+                .set({
+                  path: sql`${newRootPath} || SUBSTR(${nodesSqlite.path}, ${oldLenPlusOne})`,
+                  updatedAt: now,
+                })
+                .where(
+                  and(
+                    eq(nodesSqlite.ownerId, params.ownerId),
+                    sqlitePathPrefixCondition(subRoot.path),
+                  ),
+                )
+                .run();
+            }
+          }
         }
 
         const pathPredicates = roots.map((p) => sqlitePathPrefixCondition(p));
