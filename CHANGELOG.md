@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-25
+
 > **Upgrade Note (Backup Recommended):** Migration `0007_active_sibling_uniqueness` enforces database-level case-insensitive active sibling uniqueness (`name_lower` + partial unique indexes) on both SQLite and PostgreSQL. Any pre-existing active duplicate filenames within the same folder (including case-only collisions such as `Report.pdf` and `report.pdf`) are automatically renamed with a unique suffix during migration. Back up your database before upgrading.
 
 ### Added
@@ -20,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Hardened `HousekeepingJob` expired-trash purges with atomic `requireTrashed` + `deletedBeforeMs` guards so concurrently restored active folders can never be purged.
 
 ### Fixed
+- Aligned Trash visibility and permanent deletion with enterprise independent-deletion semantics (`trash_parent.deleted_at <= nodes.deleted_at`): items trashed prior to their parent folder remain independently visible and restorable to Root (`My Files`) in Trash, and permanently deleting the parent detaches rather than silently destroying earlier-trashed descendants.
 - Enforced unified per-owner transactional tree serialization (`createFolderAtomic`, `insertFileNodeWithQuota`, `renameNodeAtomic`, `moveSubtrees`, `trashSubtrees`, `restoreSubtrees`, `permanentlyDeleteSubtrees`), SQLite Unicode `name_lower` startup sync, and same-millisecond restore descendant disambiguation.
 - Added atomic copy limits, concurrency caps, and best-effort mid-copy partial rollback; hardened batch ZIP empty-folder preservation, case-insensitive archive name disambiguation, RAR symlink/duplicate blocking, and `LocalDiskAdapter`/`S3CompatibleAdapter` missing-upload `404` mapping.
 - Fixed `FolderPickerDialog` self/descendant destination guards, disabled selected rows, error states, and `409` recovery; added inline `sanitizeNodeName` validation, generation-guarded optimistic rollbacks, honest paginated `Ctrl+A` labels, Starred `Delete` shortcut blocking, virtualized `Home`/`End` scrolling, `<a download>` single-file downloads (preventing `beforeunload` prompts during paused uploads), and orphaned `?preview` URL cleanup.
