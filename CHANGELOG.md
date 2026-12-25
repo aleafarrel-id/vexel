@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+> **Upgrade Note (Backup Recommended):** Migration `0007_active_sibling_uniqueness` enforces database-level case-insensitive active sibling uniqueness (`name_lower` + partial unique indexes) on both SQLite and PostgreSQL. Any pre-existing active duplicate filenames within the same folder (including case-only collisions such as `Report.pdf` and `report.pdf`) are automatically renamed with a unique suffix during migration. Back up your database before upgrading.
+
+### Added
+- Lightweight structured `pino` security & mutation audit logging (`audit: true`) covering authentication, admin actions, share lifecycle, destructive node operations (trash, restore, permanent delete, empty trash), and guest `EDITOR` mutations — zero database overhead and zero secret/token leakage.
+- Global OS file-drop navigation guard preventing accidental browser `file://` navigation outside active upload dropzones, plus full OS drag-and-drop folder/file upload parity for Public Share `EDITOR` links.
+- Empty dropped folder creation, OS metadata junk filtering (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`), bounded traversal caps, and priority-ordered upload queue rendering.
+
+### Security
+- Prevented `HEAD` requests on `/content`, `/thumbnail`, and `/archive-extract` from opening storage streams, leaking extraction semaphores, minting S3 presigned `GetObject` URLs (closing a `maxDownloads` bypass on S3 direct-transfer), or burning share download limits.
+- Isolated guest `EDITOR` pending upload reservations and concurrency caps from owner/workspace uploads, and automatically aborted active uploads on `EDITOR -> VIEWER` downgrade, share revocation, folder trash, and guest deletion.
+- Hardened `sanitizeNodeName()` across backend and frontend dialogs to reject unpaired UTF-16 surrogates, Unicode BiDi overrides, C1 controls, trailing dots, and Windows-illegal/reserved device names (`CON`, `NUL`, `COM1`, etc.).
+- Hardened `HousekeepingJob` expired-trash purges with atomic `requireTrashed` + `deletedBeforeMs` guards so concurrently restored active folders can never be purged.
+
+### Fixed
+- Enforced unified per-owner transactional tree serialization (`createFolderAtomic`, `insertFileNodeWithQuota`, `renameNodeAtomic`, `moveSubtrees`, `trashSubtrees`, `restoreSubtrees`, `permanentlyDeleteSubtrees`), SQLite Unicode `name_lower` startup sync, and same-millisecond restore descendant disambiguation.
+- Added atomic copy limits, concurrency caps, and best-effort mid-copy partial rollback; hardened batch ZIP empty-folder preservation, case-insensitive archive name disambiguation, RAR symlink/duplicate blocking, and `LocalDiskAdapter`/`S3CompatibleAdapter` missing-upload `404` mapping.
+- Fixed `FolderPickerDialog` self/descendant destination guards, disabled selected rows, error states, and `409` recovery; added inline `sanitizeNodeName` validation, generation-guarded optimistic rollbacks, honest paginated `Ctrl+A` labels, Starred `Delete` shortcut blocking, virtualized `Home`/`End` scrolling, `<a download>` single-file downloads (preventing `beforeunload` prompts during paused uploads), and orphaned `?preview` URL cleanup.
+
 ## [1.5.0] - 2026-12-24
 
 ### Added
