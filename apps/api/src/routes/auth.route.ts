@@ -247,11 +247,12 @@ export function createAuthRoutes(deps: AuthRouteDeps) {
       zValidator("json", ResetPasswordRequestSchema, zodHook),
       async (c) => {
         const input = c.req.valid("json");
-        await deps.authService.resetPassword(input);
+        const { userId } = await deps.authService.resetPassword(input);
         clearSessionCookie(c, deps.env);
         emitAuditEvent(deps.logger, {
           action: "auth.password_reset",
           actorType: "anonymous",
+          targetId: userId,
           ip: resolveClientIp(c, deps.env),
           requestId: c.get("requestId"),
         });

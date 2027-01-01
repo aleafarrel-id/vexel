@@ -324,7 +324,7 @@ export class AuthService {
     await this.repos.sessions.deleteByTokenHash(tokenHash);
   }
 
-  public async resetPassword(input: ResetPasswordRequest): Promise<void> {
+  public async resetPassword(input: ResetPasswordRequest): Promise<{ readonly userId: string }> {
     const tokenHash = hashOpaqueToken(input.token);
     const newPasswordHash = await Bun.password.hash(input.newPassword, ARGON2_OPTIONS);
 
@@ -340,6 +340,8 @@ export class AuthService {
         "This password reset link is invalid or has already been used.",
       );
     }
+
+    return { userId: outcome.userId };
   }
 
   public async updateProfile(userId: string, input: UpdateProfileRequest): Promise<PublicUser> {

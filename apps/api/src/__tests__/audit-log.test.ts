@@ -210,6 +210,24 @@ describe("Lightweight Structured Security & Mutation Audit Logging", () => {
       });
       expect(revokeRes.status).toBe(200);
 
+      // 6. Admin issues password reset link -> anonymous caller consumes it -> targetId must be attributed
+      const resetLinkRes = await app.request(`/api/admin/users/${user.id}/reset-link`, {
+        method: "POST",
+        headers: { Origin: "http://localhost:8080", Cookie: cookie },
+      });
+      expect(resetLinkRes.status).toBe(201);
+      const { resetUrl } = (await resetLinkRes.json()) as { resetUrl: string };
+      const resetToken = new URL(resetUrl).searchParams.get("token") ?? "";
+      expect(resetToken.length).toBeGreaterThan(10);
+
+      const newResetPassword = "BrandNewResetPassword99!";
+      const resetRes = await app.request("/api/auth/reset-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "http://localhost:8080" },
+        body: JSON.stringify({ token: resetToken, newPassword: newResetPassword }),
+      });
+      expect(resetRes.status).toBe(200);
+
       // Verify all expected audit actions were emitted with proper structure
       const actions = records.map((r) => r.payload.action);
       expect(actions).toEqual([
@@ -223,6 +241,8 @@ describe("Lightweight Structured Security & Mutation Audit Logging", () => {
         "share.guest.folder_created",
         "share.guest.node_deleted",
         "share.revoked",
+        "admin.password_reset_issued",
+        "auth.password_reset",
       ]);
 
       // Verify warn level for security failures
@@ -230,6 +250,17 @@ describe("Lightweight Structured Security & Mutation Audit Logging", () => {
       const unlockFail = records.find((r) => r.payload.action === "share.unlock.failed");
       expect(loginFail?.level).toBe("warn");
       expect(unlockFail?.level).toBe("warn");
+
+      // Verify password reset links anonymous caller to targetId without leaking token/password
+      const resetIssuedAudit = records.find(
+        (r) => r.payload.action === "admin.password_reset_issued",
+      );
+      const resetAudit = records.find((r) => r.payload.action === "auth.password_reset");
+      expect(resetIssuedAudit?.payload.targetId).toBe(user.id);
+      expect(resetAudit?.payload.actorType).toBe("anonymous");
+      expect(resetAudit?.payload.actorId).toBeUndefined();
+      expect(resetAudit?.payload.targetId).toBe(user.id);
+      expect(resetAudit?.payload.requestId).toBeString();
 
       // Verify guest deletion links opaque shareId + targetId + ownerId
       const guestDelAudit = records.find((r) => r.payload.action === "share.guest.node_deleted");
@@ -239,13 +270,15 @@ describe("Lightweight Structured Security & Mutation Audit Logging", () => {
       expect(guestDelAudit?.payload.requestId).toBeString();
       expect((guestDelAudit?.payload.meta as Record<string, unknown>)?.ownerId).toBe(user.id);
 
-      // Secret redaction invariant: NO audit record may ever contain raw passwords or raw share tokens!
+      // Secret redaction invariant: NO audit record may ever contain raw passwords or raw share/reset tokens!
       const serialized = JSON.stringify(records);
       expect(serialized).not.toContain(secretPassword);
       expect(serialized).not.toContain(sharePassword);
+      expect(serialized).not.toContain(newResetPassword);
       expect(serialized).not.toContain("WrongPassword99!");
       expect(serialized).not.toContain("WrongSharePassword!");
       expect(serialized).not.toContain(share.token);
+      expect(serialized).not.toContain(resetToken);
     } finally {
       await db.close();
     }

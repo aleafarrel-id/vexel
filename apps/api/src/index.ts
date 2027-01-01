@@ -125,6 +125,8 @@ logger.info(
     storageDriver: env.STORAGE_DRIVER,
     enableWorkers: env.ENABLE_WORKERS,
     thumbnailCacheMaxMb: env.THUMBNAIL_CACHE_MAX_MB,
+    trustProxy: env.TRUST_PROXY,
+    trustCloudflare: env.TRUST_CLOUDFLARE,
   },
   "Vexel API server listening",
 );
