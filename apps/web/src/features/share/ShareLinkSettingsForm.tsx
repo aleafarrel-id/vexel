@@ -59,7 +59,11 @@ export function ShareLinkSettingsForm({
       {/* Allow Downloads */}
       <Switch
         label="Allow downloads"
-        description="People with the link can download a copy."
+        description={
+          draft.allowDownload
+            ? "People with the link can download a copy."
+            : "Hides download options. People can still preview supported files in their browser."
+        }
         labelPosition="start"
         labelSpacing="spread"
         size="sm"
@@ -134,11 +138,15 @@ export function ShareLinkSettingsForm({
         )}
       </VStack>
 
-      {/* Download Limit */}
+      {/* View & Download Limit */}
       <VStack gap={2} width="100%">
         <Switch
-          label="Download limit"
-          description="Automatically stop downloads after a set number."
+          label="View & download limit"
+          description={
+            draft.allowDownload
+              ? "Stop previews and downloads after a set number of opens."
+              : "Stop file previews after a set number of opens."
+          }
           labelPosition="start"
           labelSpacing="spread"
           size="sm"
@@ -151,7 +159,7 @@ export function ShareLinkSettingsForm({
           <TextInput
             size="md"
             inputMode="numeric"
-            label="Maximum downloads"
+            label="Maximum views and downloads"
             isLabelHidden
             placeholder="e.g. 10"
             value={draft.maxDownloadsInput}

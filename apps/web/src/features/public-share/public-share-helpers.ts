@@ -28,9 +28,9 @@ export function classifyPublicShareError(error: unknown): PublicShareErrorPresen
     if (error.code === "SHARE_DOWNLOAD_LIMIT_REACHED") {
       return {
         kind: "download-limit",
-        shellTitle: "Download limit reached",
-        shellSubtitle: "This shared link can no longer be downloaded.",
-        emptyTitle: "Maximum downloads reached",
+        shellTitle: "Limit reached",
+        shellSubtitle: "This shared link has reached its view and download limit.",
+        emptyTitle: "Maximum opens reached",
         emptyDescription: "Ask the owner to raise the limit or share a fresh link.",
         canRetry: false,
       };

@@ -90,7 +90,7 @@ export function validateShareDraft(
     return "Password must be 128 characters or fewer.";
   }
   if (draft.hasDownloadLimit && parseMaxDownloads(draft.maxDownloadsInput) === null) {
-    return "Enter a valid download limit (1 or higher).";
+    return "Enter a valid limit (1 or higher).";
   }
   return null;
 }
@@ -173,7 +173,7 @@ export function getShareStateLabel(
     return { label: "Expired", tone: "inactive" };
   }
   if (share.maxDownloads !== null && share.downloadCount >= share.maxDownloads) {
-    return { label: "Download limit reached", tone: "inactive" };
+    return { label: "Limit reached", tone: "inactive" };
   }
   return { label: "Active", tone: "active" };
 }

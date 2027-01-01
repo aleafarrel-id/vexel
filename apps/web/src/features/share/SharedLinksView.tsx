@@ -301,8 +301,8 @@ export function SharedLinksView({
           }`;
           const downloadsLabel =
             share.maxDownloads !== null
-              ? `${share.downloadCount}/${share.maxDownloads} downloads`
-              : `${share.downloadCount} ${share.downloadCount === 1 ? "download" : "downloads"}`;
+              ? `${share.downloadCount}/${share.maxDownloads} opens`
+              : `${share.downloadCount} ${share.downloadCount === 1 ? "open" : "opens"}`;
 
           return (
             <VStack data-vexel-name-cell-wrap="" gap={0.5} width="100%">
@@ -373,7 +373,7 @@ export function SharedLinksView({
             } satisfies TableColumn<ShareDto>,
             {
               key: "downloads",
-              header: "Downloads",
+              header: "Opens",
               sortable: true,
               width: proportional(0.75, { minWidth: 112 }),
               renderCell: (share: ShareDto) => (

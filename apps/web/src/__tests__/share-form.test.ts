@@ -73,9 +73,7 @@ describe("share-form helpers", () => {
       hasDownloadLimit: true,
       maxDownloadsInput: "0",
     };
-    expect(validateShareDraft(invalidLimitDraft, null)).toBe(
-      "Enter a valid download limit (1 or higher).",
-    );
+    expect(validateShareDraft(invalidLimitDraft, null)).toBe("Enter a valid limit (1 or higher).");
   });
 
   test("buildCreateSharePayload forces VIEWER on single files and attaches optional fields", () => {
@@ -142,7 +140,7 @@ describe("share-form helpers", () => {
       tone: "inactive",
     });
     expect(getShareStateLabel(makeShare({ maxDownloads: 3, downloadCount: 3 }), NOW_MS)).toEqual({
-      label: "Download limit reached",
+      label: "Limit reached",
       tone: "inactive",
     });
     expect(

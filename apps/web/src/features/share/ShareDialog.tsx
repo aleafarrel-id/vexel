@@ -306,8 +306,8 @@ export function ShareDialog({ node, shareId, onClose }: ShareDialogProps) {
                   </HStack>
                   <Text type="supporting" size="xsm" hasTabularNumbers>
                     {activeShare.maxDownloads !== null
-                      ? `${activeShare.downloadCount} / ${activeShare.maxDownloads} downloads`
-                      : `${activeShare.downloadCount} ${activeShare.downloadCount === 1 ? "download" : "downloads"}`}
+                      ? `${activeShare.downloadCount} / ${activeShare.maxDownloads} opens`
+                      : `${activeShare.downloadCount} ${activeShare.downloadCount === 1 ? "open" : "opens"}`}
                     {activeShare.expiresAt !== null
                       ? ` · Ends ${formatShareDate(activeShare.expiresAt)}`
                       : ""}
