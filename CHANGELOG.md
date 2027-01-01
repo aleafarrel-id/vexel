@@ -6,6 +6,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.7.1] - 2027-01-01
+
+### Security
+- Re-verified share existence, `EDITOR` permission, and expiry inside `UploadService.completeUpload` immediately before committing guest files (closing a mid-assembly revocation/downgrade race) and enforced `NODE_OUT_OF_SHARE_SCOPE` when `deleteGuestNode` finds `trashedCount === 0`.
+
+### Fixed
+- Fixed `HEAD /api/admin/backups/:name` permanently leaking `activeDownloads` refcounts and file stream readers by adding `statDownload()` (returning headers without opening a stream or incrementing `activeDownloads`).
+- Deferred `pre-restore` snapshot pruning in `SqliteBackupManager.scheduleRestore` until after staging `copyFileSync` so restoring the oldest `pre-restore` snapshot never deletes the target file before it is copied; included `-wal` file size in backup disk headroom checks.
+- Hardened `UploadService.completeUpload` post-commit thumbnail enqueue outside the orphan-blob cleanup catch and aborted provider multipart parts when `!canReopen`.
+- Fixed `DriveTileCard` `onDoubleClick` ignoring interactive targets (`CheckboxInput`) and coarse-pointer multi-select taps, made `MiddleTruncateName` code-point-safe for 4-byte emoji/CJK characters and long dotted filenames, and replaced raw `window.history.replaceState` calls in `RegisterPage` and `ResetPasswordPage` with TanStack `navigate({ replace: true })` so router history indices stay intact.
+
+### Improved
+- Upgraded mobile navigation and touch feel to behave natively across Private Drive and Public Share:
+  - Fixed file preview Back-reopen loop using TanStack Router native `HistoryState` (`vexelPreviewPushed` + `flush()` + double-tap guard) with safe `replace: true` fallback for cold-loaded `?preview=` links, plus a `24px` edge-swipe margin in `FilePreviewModal` so image swiping never conflicts with OS back gestures.
+  - Adopted Home-Rooted Single-Top Secondary Tabs (`My Files` as Home; `Starred`/`Shared`/`Trash` replace each other so one Back press returns directly to `My Files`) and added a custom in-app Astryx **Leave Vexel?** confirmation dialog (`role="alertdialog"`, `useMobileExitGuard` gated on `isCoarsePointer` and `!canGoBack()`, `Stay` primary auto-focused using `router.history.forward()`, transfer-aware warning with `beforeunload` suppression, non-modal toast fallback for fresh tabs / standalone PWAs, and BFCache `pageshow` sync).
+  - Added Flutter `RefreshIndicator`-style mobile **Pull-to-Refresh** (`PullToRefreshSurface`) dropping a `44x44px` circular floating indicator from the top of the screen (`env(safe-area-inset-top)`, single clockwise `RotateRightIcon` -> Astryx `<Spinner size="md" aria-label="Refreshing" />` with zero visible text, multi-touch reset, unmount cleanup, and `overscroll-behavior-y: contain`; desktop unchanged).
+  - Suppressed separate text-button tap/press/underline feedback on `(pointer: coarse)` touch devices while keeping Desktop (`pointer: fine`) 100% identical, added scroll-safe whole-row/whole-tile Astryx `usePressFeedback()` tints, fixed touch multi-select filename taps so they toggle selection instead of opening items, added `-webkit-touch-callout: none` on touch rows/tiles/thumbnails, and added `VisuallyHidden` full-name announcement in `MiddleTruncateName`.
+
 ## [1.7.0] - 2027-01-01
 
 ### Added

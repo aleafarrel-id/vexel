@@ -4,7 +4,7 @@ description: Responsive breakpoints, touch-first ergonomics, portrait navigation
 type: reference
 quadrant: reference
 status: active
-updated: 2026-12-08
+updated: 2027-01-01
 tags:
   - vexel/reference
   - vexel/ui
@@ -23,7 +23,7 @@ related:
 # Mobile & Portrait Tablet UI/UX Specification
 
 > [!note] Delivery Status
-> Core Phase 5 mobile & portrait adaptations (responsive `AppShell` navigation drawer below `1024px`, phone portrait bottom destination bar `< 640px`, collapsible mobile search bar, coarse-pointer tap-to-open & disabled marquee/DnD, 2-column portrait Tile Grid, compact 2-line Phone List layout, responsive `DriveDetailsPane` Drawer/BottomSheet, upload tray safe-area offset, and collapsed-by-default PDF/Office thumbnail rails below `768px`) are **implemented** and typechecked/built cleanly. Live browser E2E viewport verification (`390×844` and `768×1024`) remains tracked in [[Implementation-Roadmap]].
+> Core Phase 5 mobile & portrait adaptations (responsive `AppShell` navigation drawer below `1024px`, phone portrait bottom destination bar `< 640px`, collapsible mobile search bar, coarse-pointer tap-to-open & disabled marquee/DnD, 2-column portrait Tile Grid, compact 2-line Phone List layout, responsive `DriveDetailsPane` Drawer/BottomSheet, upload tray safe-area offset, collapsed-by-default PDF/Office thumbnail rails below `768px`, native Back history stack with Home-Rooted Single-Top Secondary Tabs, Flutter-style Pull-to-Refresh, and custom Astryx `"Leave Vexel?"` exit confirmation dialog) are **implemented** and verified across unit tests and live Chrome mobile (`390x844` touch) E2E. Full tablet (`768x1024`) viewport E2E coverage remains tracked in [[Implementation-Roadmap]].
 
 > [!important] Core Principle: One Calm Workspace, Zero Compromised Touch Ergonomics
 > Keep the consumer-simple OneDrive/iCloud Drive clarity on every screen size. Never shrink desktop tables, `580px` dialogs, or hover-dependent interactions onto a `390px` portrait screen - adapt the layout shell, touch targets, and gesture rules cleanly using **Astryx Design System** components and tokens.
@@ -63,7 +63,12 @@ flowchart LR
 3. **Disable Desktop Pointer Conflicts on Touch:**
    - Disable `useMarqueeSelection` on coarse pointers so vertical finger scrolling never draws a selection box.
    - Disable `@dnd-kit` `MouseSensor` / `PointerSensor` row dragging on `< 1024px` or coarse pointers so finger scrolling never accidentally drags files into folders (use `Move to` in the Selection Action Bar instead).
-4. **Native Touch Scrolling:** Preserve native momentum scrolling (`-webkit-overflow-scrolling: touch`, `overscroll-behavior-y: contain` inside modals/drawers) and keep custom scrollbars scoped to `@media (hover: hover) and (pointer: fine)`.
+4. **Native Touch Scrolling & Calm Tap Feedback:** Preserve native momentum scrolling (`-webkit-overflow-scrolling: touch`, `overscroll-behavior-y: contain` inside modals/drawers and pull-to-refresh hosts) and keep custom scrollbars scoped to `@media (hover: hover) and (pointer: fine)`. On `@media (pointer: coarse)`, suppress separate text-button underline/pill/scale feedback on `[data-vexel-node-open]` and apply a unified, scroll-safe whole-row/whole-tile Astryx `usePressFeedback()` tint plus `-webkit-touch-callout: none` while keeping desktop (`pointer: fine`) hover and click behavior unchanged.
+5. **Native Back Navigation, Pull-to-Refresh & Mobile Exit Guard (`history-navigation.ts`, `PullToRefreshSurface`):**
+   - **Preview Back Stack:** Opening `FilePreviewModal` records `vexelPreviewPushed` in TanStack Router `HistoryState`. Pressing Back closes the preview without re-opening it (cold-loaded `?preview=` links fall back to `replace: true`), and `FilePreviewModal` reserves a `24px` horizontal edge margin so image swipes never conflict with OS Back gestures.
+   - **Home-Rooted Single-Top Secondary Tabs:** `My Files` acts as Home; switching between secondary tabs (`Starred`, `Shared`, `Trash`) replaces the active secondary entry so one Back press returns directly to `My Files`.
+   - **Custom Mobile Exit Confirmation (`useMobileExitGuard`):** Active only on coarse-pointer devices at `My Files` root (gated on `!router.history.canGoBack()`), presenting an Astryx `<Dialog role="alertdialog">` (`"Leave Vexel?"`, primary auto-focused **Stay** using `router.history.forward()`, secondary **Leave**, transfer-aware warning + `beforeunload` suppression when uploads are active, and a non-modal `"Press Back again to close"` toast fallback for fresh tabs / standalone PWAs).
+   - **Flutter-Style Pull-to-Refresh (`PullToRefreshSurface`):** On touch devices in Private Drive and Public Share, pulling down at `scrollTop <= 1` drops a `44x44px` circular floating indicator from `env(safe-area-inset-top)` (single clockwise `RotateRightIcon` rotating with pull progress -> Astryx `<Spinner size="md" aria-label="Refreshing" />` with zero visible text). Disabled while any `dialog[open]` is active and attaches zero listeners on desktop.
 
 ---
 
