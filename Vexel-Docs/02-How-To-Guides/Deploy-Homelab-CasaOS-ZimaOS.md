@@ -179,7 +179,7 @@ Because `COOKIE_SECURE=auto` and same-origin `Host` CSRF resolution are active b
 
 When placing Vexel behind an HTTPS reverse proxy or Cloudflare Tunnel:
 1. Update `APP_URL=https://drive.yourdomain.com`.
-2. Set `TRUST_PROXY=true`.
+2. Set `TRUST_PROXY=true` (and `TRUST_CLOUDFLARE=true` only if traffic enters exclusively via Cloudflare) **and block direct public access to port `8080`** (bind `127.0.0.1:8080:8080` or keep Vexel on an internal Docker network with no published host port). Never enable `TRUST_PROXY=true` on an internet-exposed `:8080` port, as attackers could forge `X-Forwarded-For` headers.
 3. Keep `COOKIE_SECURE=auto` (or `true`) - Vexel automatically upgrades all session and share cookies to `Secure; HttpOnly; SameSite=Lax`.
 
 ---

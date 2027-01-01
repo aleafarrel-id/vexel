@@ -30,6 +30,8 @@ services:
       APP_URL: ${APP_URL:-http://localhost:8080}
       APP_SECRET: ${APP_SECRET:-}
       COOKIE_SECURE: ${COOKIE_SECURE:-auto}
+      # Keep TRUST_PROXY=false if port 8080 is directly reachable (prevents X-Forwarded-For spoofing).
+      # Set true ONLY behind a reverse proxy that blocks direct :8080 access (e.g., bind 127.0.0.1:8080:8080).
       TRUST_PROXY: ${TRUST_PROXY:-false}
       TRUST_CLOUDFLARE: ${TRUST_CLOUDFLARE:-false}
       # Database (defaults to embedded SQLite WAL; set DB_DRIVER=postgres + DATABASE_URL for Supabase/Postgres)

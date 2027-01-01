@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.6.1] - 2027-01-01
+
+### Fixed
+- Attributed `auth.password_reset` audit log events with `targetId` (the affected account's UUIDv7, correlating 1:1 with `admin.password_reset_issued`) while preserving zero secret/token leakage.
+- Clarified Public Share UI copy and reference docs so `Allow downloads` (OFF) accurately notes that supported files remain previewable in the browser and `View & download limit` accurately explains that previews and downloads both count toward the limit.
+- Added explicit direct-exposure `TRUST_PROXY` warnings in `.env.example`, `compose.yaml`, and homelab deployment docs, logged `trustProxy`/`trustCloudflare` in startup telemetry, and corrected stale forwarded-header precedence notes in `Security-and-Access-Control.md`.
+
 ## [1.6.0] - 2026-12-25
 
 > **Upgrade Note (Backup Recommended):** Migration `0007_active_sibling_uniqueness` enforces database-level case-insensitive active sibling uniqueness (`name_lower` + partial unique indexes) on both SQLite and PostgreSQL. Any pre-existing active duplicate filenames within the same folder (including case-only collisions such as `Report.pdf` and `report.pdf`) are automatically renamed with a unique suffix during migration. Back up your database before upgrading.
