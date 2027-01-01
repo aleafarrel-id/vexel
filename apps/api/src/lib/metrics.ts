@@ -1,3 +1,5 @@
+import type { AdminBackupStatusDto } from "@vexel/shared";
+
 /**
  * Constant-memory O(1) runtime metrics registry exposing Prometheus text format (`0.0.4`).
  * Avoids per-path / per-user label cardinality so memory stays fixed (~2 KiB) indefinitely.
@@ -6,6 +8,7 @@ const DURATION_BUCKETS_MS = [50, 200, 500, 1000, 5000] as const;
 
 export interface MetricsSnapshotSources {
   readonly getThumbnailCacheStats?: (() => { bytes: number; items: number }) | undefined;
+  readonly getBackupStatus?: (() => AdminBackupStatusDto) | undefined;
 }
 
 export class MetricsRegistry {
@@ -82,6 +85,24 @@ export class MetricsRegistry {
       lines.push("# HELP vexel_thumbnail_cache_items Current in-memory thumbnail LRU cache items.");
       lines.push("# TYPE vexel_thumbnail_cache_items gauge");
       lines.push(`vexel_thumbnail_cache_items ${thumbStats.items}`);
+    }
+
+    const backupStatus = sources?.getBackupStatus?.();
+    if (backupStatus?.mode === "sqlite") {
+      const lastTimestampSec =
+        backupStatus.latestSnapshotAt !== null
+          ? Math.floor(backupStatus.latestSnapshotAt / 1000)
+          : 0;
+      lines.push(
+        "# HELP vexel_sqlite_backup_last_timestamp_seconds Unix timestamp of the most recent local SQLite snapshot (0 if none).",
+      );
+      lines.push("# TYPE vexel_sqlite_backup_last_timestamp_seconds gauge");
+      lines.push(`vexel_sqlite_backup_last_timestamp_seconds ${lastTimestampSec}`);
+      lines.push(
+        "# HELP vexel_sqlite_backup_last_ok Whether the most recent SQLite backup attempt succeeded (1 = ok, 0 = failed).",
+      );
+      lines.push("# TYPE vexel_sqlite_backup_last_ok gauge");
+      lines.push(`vexel_sqlite_backup_last_ok ${backupStatus.lastRunOk ? 1 : 0}`);
     }
 
     return `${lines.join("\n")}\n`;

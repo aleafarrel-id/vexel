@@ -58,6 +58,9 @@ const LazyAdminUsersPanel = lazy(() =>
 const LazyAdminInvitesPanel = lazy(() =>
   import("./panels/AdminInvitesPanel").then((mod) => ({ default: mod.AdminInvitesPanel })),
 );
+const LazyAdminBackupsPanel = lazy(() =>
+  import("./panels/AdminBackupsPanel").then((mod) => ({ default: mod.AdminBackupsPanel })),
+);
 const LazyMobileSettingsView = lazy(() =>
   import("./MobileSettingsView").then((mod) => ({ default: mod.MobileSettingsView })),
 );
@@ -133,6 +136,8 @@ function SettingsPanelBody({
         return user.role === "ADMIN" ? (
           <LazyAdminInvitesPanel onOpenWorkspaceSettings={() => onSelectPanel("admin-workspace")} />
         ) : null;
+      case "admin-backups":
+        return user.role === "ADMIN" ? <LazyAdminBackupsPanel /> : null;
     }
   };
 

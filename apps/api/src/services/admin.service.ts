@@ -1,5 +1,7 @@
 import type {
   AdminActivityPointDto,
+  AdminBackupEntryDto,
+  AdminBackupsListResponse,
   AdminInviteDto,
   AdminOverviewDto,
   AdminSettingsDto,
@@ -9,6 +11,7 @@ import type {
   DeleteAdminUserRequest,
   ListAdminUsersQuery,
   ResetLinkResponseDto,
+  RestoreAdminBackupResponse,
   UpdateAdminSettingsRequest,
   UpdateAdminUserRequest,
 } from "@vexel/shared";
@@ -17,6 +20,7 @@ import type { AppEnv } from "../config/env";
 import type { DatabaseContext } from "../db";
 import type { DailyUploadActivityRow } from "../db/repositories/node.repo";
 import type { InviteRow, SystemSettingsMap, UserRow } from "../db/schema/types";
+import type { SqliteBackupDownloadHandle, SqliteBackupManager } from "../db/sqlite-backup";
 import { AppError } from "../errors/app-error";
 import type { StorageAdapter } from "../storage/adapter";
 import type { ThumbnailCache } from "../storage/thumbnail-cache";
@@ -168,6 +172,7 @@ export class AdminService {
       storageDriver: this.storage.driverName,
       thumbnailQueueDepth: this.thumbnailService.getQueueDepth(),
       activity: buildDailyActivitySeries(dailyRows, OVERVIEW_ACTIVITY_DAYS, nowMs),
+      backup: this.db.getBackupStatus?.(nowMs) ?? { mode: "external" },
     };
   }
 
@@ -382,5 +387,81 @@ export class AdminService {
     if (!deleted) {
       throw new AppError("NOT_FOUND", 404, "Invite token not found.");
     }
+  }
+
+  // ---- Backups & Staged SQLite Restore -------------------------------------
+
+  private requireSqliteBackups(): SqliteBackupManager {
+    if (!this.db.sqliteBackups) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        409,
+        "Built-in database backups are only available in SQLite mode. PostgreSQL workspaces are backed up externally.",
+      );
+    }
+    return this.db.sqliteBackups;
+  }
+
+  public listBackups(): AdminBackupsListResponse {
+    if (!this.db.sqliteBackups) {
+      return { mode: "external" };
+    }
+    return {
+      mode: "sqlite",
+      status: this.db.sqliteBackups.getStatus(),
+      snapshots: this.db.sqliteBackups.list(),
+    };
+  }
+
+  public async createBackup(): Promise<AdminBackupEntryDto> {
+    const manager = this.requireSqliteBackups();
+    const created = await manager.create({ force: true, origin: "snapshot" });
+    if (!created) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        409,
+        "Database backups are unavailable for in-memory SQLite instances.",
+      );
+    }
+    return created;
+  }
+
+  public openBackupDownload(name: string): SqliteBackupDownloadHandle {
+    return this.requireSqliteBackups().openDownload(name);
+  }
+
+  public async deleteBackup(name: string): Promise<void> {
+    await this.requireSqliteBackups().delete(name);
+  }
+
+  public async uploadBackup(params: {
+    readonly stream: ReadableStream<Uint8Array>;
+    readonly contentLength?: number | undefined;
+  }): Promise<AdminBackupEntryDto> {
+    return this.requireSqliteBackups().importStream(params);
+  }
+
+  public async scheduleBackupRestore(params: {
+    readonly actorUserId: string;
+    readonly name: string;
+    readonly currentPassword: string;
+  }): Promise<RestoreAdminBackupResponse> {
+    const manager = this.requireSqliteBackups();
+    const actor = await this.db.repos.users.findById(params.actorUserId);
+    if (!actor || !actor.isActive || actor.role !== "ADMIN") {
+      throw new AppError("FORBIDDEN", 403, "Administrator access is required.");
+    }
+
+    const passwordValid = await Bun.password.verify(params.currentPassword, actor.passwordHash);
+    if (!passwordValid) {
+      throw new AppError("INVALID_CREDENTIALS", 401, "Current password is incorrect.");
+    }
+
+    const { preRestoreBackupName } = await manager.scheduleRestore(params.name);
+    return {
+      status: "restore_scheduled",
+      preRestoreBackupName,
+      restartRequired: true,
+    };
   }
 }

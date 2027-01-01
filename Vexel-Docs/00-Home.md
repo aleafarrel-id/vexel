@@ -38,7 +38,8 @@ flowchart TD
     Tut --> T1["Quickstart-Development-Setup"]
     HowTo --> H1["Deploy-Homelab-CasaOS-ZimaOS"]
     HowTo --> H2["Deploy-Cloud-Postgres-S3"]
-    HowTo --> H3["Security-Audit-and-Verification"]
+    HowTo --> H3["Backup-and-Restore"]
+    HowTo --> H4["Security-Audit-and-Verification"]
 
     Ref --> R1["Monorepo-and-Tech-Stack"]
     Ref --> R2["Database-Schema-and-Repositories"]
@@ -62,7 +63,7 @@ flowchart TD
 
     Plans --> P0["06-Improvement-Plans/README (Audit Plans)"]
 
-    class Arch,Glossary,T1,H1,H2,H3,R1,R2,R3,R4,R5,R6,R7,R8,E1,E2,E3,A1,A2,A3,A4,A5,A6,P0 internal-link;
+    class Arch,Glossary,T1,H1,H2,H3,H4,R1,R2,R3,R4,R5,R6,R7,R8,E1,E2,E3,A1,A2,A3,A4,A5,A6,P0 internal-link;
 ```
 
 ---
@@ -81,6 +82,7 @@ Practical step-by-step lessons to get a developer or AI agent productive from a 
 Actionable recipes for deployment targets and security verification workflows.
 - [[Deploy-Homelab-CasaOS-ZimaOS|How to Deploy on CasaOS, ZimaOS, and Homelab LAN]]
 - [[Deploy-Cloud-Postgres-S3|How to Deploy on Cloud SaaS with PostgreSQL & S3/R2]]
+- [[Backup-and-Restore|How to Back Up and Restore Vexel (Homelab & Cloud)]]
 - [[Security-Audit-and-Verification|How to Run Security, IDOR, and Quota Verification]]
 
 ### 3. Reference *(Information-Oriented - Binding Contracts)*

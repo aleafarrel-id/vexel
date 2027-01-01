@@ -14,6 +14,67 @@ export const AdminActivityPointDtoSchema = z.object({
 });
 export type AdminActivityPointDto = z.infer<typeof AdminActivityPointDtoSchema>;
 
+export const BACKUP_FILENAME_REGEX =
+  /^vexel-(?:(pre-restore|uploaded)-)?\d{8}-\d{6}-\d{3}\.sqlite$/;
+
+export const BackupOriginSchema = z.enum(["snapshot", "pre-restore", "uploaded"]);
+export type BackupOrigin = z.infer<typeof BackupOriginSchema>;
+
+export const AdminBackupEntryDtoSchema = z.object({
+  name: z.string().regex(BACKUP_FILENAME_REGEX, "Invalid backup filename."),
+  sizeBytes: z.number().int().min(0),
+  createdAt: z.number().int().min(0),
+  origin: BackupOriginSchema,
+});
+export type AdminBackupEntryDto = z.infer<typeof AdminBackupEntryDtoSchema>;
+
+export const AdminBackupStatusDtoSchema = z.discriminatedUnion("mode", [
+  z.object({
+    mode: z.literal("sqlite"),
+    enabled: z.boolean(),
+    intervalHours: z.number().int().min(1),
+    retentionCount: z.number().int().min(1),
+    snapshotCount: z.number().int().min(0),
+    latestSnapshotAt: z.number().int().min(0).nullable(),
+    latestSnapshotBytes: z.number().int().min(0).nullable(),
+    overdue: z.boolean(),
+    lastRunOk: z.boolean(),
+    restoreScheduled: z.boolean().optional(),
+  }),
+  z.object({
+    mode: z.literal("external"),
+  }),
+]);
+export type AdminBackupStatusDto = z.infer<typeof AdminBackupStatusDtoSchema>;
+
+export const AdminBackupsListResponseSchema = z.discriminatedUnion("mode", [
+  z.object({
+    mode: z.literal("sqlite"),
+    status: AdminBackupStatusDtoSchema,
+    snapshots: z.array(AdminBackupEntryDtoSchema),
+  }),
+  z.object({
+    mode: z.literal("external"),
+  }),
+]);
+export type AdminBackupsListResponse = z.infer<typeof AdminBackupsListResponseSchema>;
+
+export const AdminBackupNameParamSchema = z.object({
+  name: z.string().regex(BACKUP_FILENAME_REGEX, "Invalid backup filename."),
+});
+
+export const RestoreAdminBackupRequestSchema = z.object({
+  currentPassword: z.string().min(1, "Current password is required.").max(256),
+});
+export type RestoreAdminBackupRequest = z.infer<typeof RestoreAdminBackupRequestSchema>;
+
+export const RestoreAdminBackupResponseSchema = z.object({
+  status: z.literal("restore_scheduled"),
+  preRestoreBackupName: z.string().nullable(),
+  restartRequired: z.literal(true),
+});
+export type RestoreAdminBackupResponse = z.infer<typeof RestoreAdminBackupResponseSchema>;
+
 export const AdminOverviewDtoSchema = z.object({
   totalUsers: z.number().int().min(0),
   activeUsers: z.number().int().min(0),
@@ -25,6 +86,7 @@ export const AdminOverviewDtoSchema = z.object({
   storageDriver: z.enum(["local", "s3"]),
   thumbnailQueueDepth: z.number().int().min(0),
   activity: z.array(AdminActivityPointDtoSchema),
+  backup: AdminBackupStatusDtoSchema,
 });
 export type AdminOverviewDto = z.infer<typeof AdminOverviewDtoSchema>;
 

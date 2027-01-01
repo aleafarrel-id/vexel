@@ -7,6 +7,7 @@ import {
   PaletteIcon,
   PeopleIcon,
   SettingsIcon,
+  StorageIcon,
   UserIcon,
   UserPlusIcon,
 } from "../../lib/icons";
@@ -19,7 +20,8 @@ export type SettingsPanelId =
   | "admin-overview"
   | "admin-workspace"
   | "admin-users"
-  | "admin-invites";
+  | "admin-invites"
+  | "admin-backups";
 
 export type SettingsGroupId = "account" | "preferences" | "administration";
 
@@ -188,6 +190,34 @@ export const SETTINGS_PANELS: readonly SettingsPanelMeta[] = [
     icon: UserPlusIcon,
     adminOnly: true,
     keywords: ["invite", "invites", "code", "register", "new user", "link", "revoke"],
+  },
+  {
+    id: "admin-backups",
+    group: "administration",
+    label: "Backups",
+    title: "Backups & restore",
+    description: "Create, download, and restore workspace database snapshots.",
+    mobileSubtitle: "Database snapshots & restore",
+    icon: StorageIcon,
+    adminOnly: true,
+    keywords: [
+      "backup",
+      "backups",
+      "restore",
+      "snapshot",
+      "snapshots",
+      "database",
+      "sqlite",
+      "postgres",
+      "pg_dump",
+      "pg_restore",
+      "recovery",
+      "download",
+      "import",
+      "export",
+      "s3",
+      "r2",
+    ],
   },
 ];
 

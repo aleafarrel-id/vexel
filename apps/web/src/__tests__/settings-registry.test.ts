@@ -45,6 +45,7 @@ describe("settings-registry helpers", () => {
       "admin-workspace",
       "admin-users",
       "admin-invites",
+      "admin-backups",
     ]);
     expect(getVisibleSettingsGroups(true).map((g) => g.id)).toEqual([
       "account",
@@ -59,6 +60,9 @@ describe("settings-registry helpers", () => {
     expect(searchSettingsPanels("invite", false)).toEqual([]);
     expect(searchSettingsPanels("invite", true).map((p) => p.id)).toEqual(["admin-invites"]);
     expect(searchSettingsPanels("disk", true).map((p) => p.id)).toEqual(["admin-overview"]);
+    expect(searchSettingsPanels("backup", false)).toEqual([]);
+    expect(searchSettingsPanels("backup", true).map((p) => p.id)).toEqual(["admin-backups"]);
+    expect(searchSettingsPanels("restore", true).map((p) => p.id)).toEqual(["admin-backups"]);
   });
 
   test("mobile settings helpers omit desktop-only panels, enforce RBAC, and clear stale admin panel IDs", () => {
@@ -78,6 +82,7 @@ describe("settings-registry helpers", () => {
       "admin-workspace",
       "admin-users",
       "admin-invites",
+      "admin-backups",
     ]);
 
     expect(searchMobileSettingsPanels("f2", true)).toEqual([]);

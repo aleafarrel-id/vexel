@@ -66,3 +66,4 @@ To prevent accidental ID mix-ups at compile time (see `typescript-best-practices
 - `ShareToken` - URL-safe base64url capability string ($\ge 21$ chars)
 - `UploadSessionId` - UUIDv7 identifying an `upload_sessions.id`
 - `StorageKey` - Validated internal blob/thumbnail key (never user-supplied)
+- `SqliteBackupManager` - Deep module (`apps/api/src/db/sqlite-backup.ts`) encapsulating SQLite `VACUUM INTO` snapshots, hostile-SQLite sandbox validation, symlink-safe downloads, and staged atomic restore-on-restart (`applyStagedSqliteRestore`) behind a narrow interface on `DatabaseContext`

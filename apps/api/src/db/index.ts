@@ -1,18 +1,12 @@
 import { Database } from "bun:sqlite";
-import {
-  chmodSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-} from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { AdminBackupStatusDto } from "@vexel/shared";
 import { drizzle as drizzleSqlite } from "drizzle-orm/bun-sqlite";
 import { migrate as migrateSqlite } from "drizzle-orm/bun-sqlite/migrator";
 import { drizzle as drizzlePg } from "drizzle-orm/postgres-js";
 import { migrate as migratePg } from "drizzle-orm/postgres-js/migrator";
+import type { Logger } from "pino";
 import postgres from "postgres";
 import type { AppEnv } from "../config/env";
 import {
@@ -66,6 +60,11 @@ import {
   createSqliteUserRepository,
 } from "./repositories/user.repo";
 import type { AnyPgDatabase } from "./schema/pg-client";
+import {
+  type SqliteBackupManager,
+  applyStagedSqliteRestore,
+  createSqliteBackupManager,
+} from "./sqlite-backup";
 
 export interface Repositories {
   readonly settings: SettingsRepository;
@@ -89,9 +88,13 @@ export interface DatabaseBackupOptions {
 export interface DatabaseContext {
   readonly driver: "sqlite" | "postgres";
   readonly repos: Repositories;
+  /** Deep SQLite backup & staged-restore manager (undefined on PostgreSQL). */
+  readonly sqliteBackups?: SqliteBackupManager | undefined;
   ping(): Promise<boolean>;
   /** Creates a consistent online database snapshot (SQLite `VACUUM INTO`). Returns path or `null` if skipped. */
   backup?(options?: DatabaseBackupOptions): Promise<string | null>;
+  /** Read-only snapshot health summary for Admin Overview and Prometheus metrics. */
+  getBackupStatus?(nowMs?: number): AdminBackupStatusDto;
   close(): Promise<void>;
 }
 
@@ -199,10 +202,12 @@ async function withStartupRetry<T>(operation: () => Promise<T>, maxAttempts: num
   throw lastError;
 }
 
-export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> {
+export async function initializeDatabase(env: AppEnv, logger?: Logger): Promise<DatabaseContext> {
   if (env.DB_DRIVER === "sqlite") {
     if (env.SQLITE_PATH !== ":memory:") {
       mkdirSync(dirname(resolve(env.SQLITE_PATH)), { recursive: true });
+      // Crash-recovery parity: apply any staged restore BEFORE opening SQLite WAL
+      applyStagedSqliteRestore(env.SQLITE_PATH, logger);
     }
 
     const sqliteClient = new Database(env.SQLITE_PATH, { create: true });
@@ -238,69 +243,30 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
     await repos.settings.seedDefaults();
 
     const backupDir = resolve(env.DATA_DIR, "backups");
-    const backupIntervalMs = env.SQLITE_BACKUP_INTERVAL_HOURS * 60 * 60 * 1000;
-    const backupRetentionCount = env.SQLITE_BACKUP_RETENTION_COUNT;
+    const sqliteBackups = createSqliteBackupManager({
+      sqlitePath: env.SQLITE_PATH,
+      backupDir,
+      enabled: env.SQLITE_BACKUP_ENABLED,
+      intervalHours: env.SQLITE_BACKUP_INTERVAL_HOURS,
+      retentionCount: env.SQLITE_BACKUP_RETENTION_COUNT,
+      migrationsFolder: SQLITE_MIGRATIONS_FOLDER,
+      getLiveDb: () => sqliteClient,
+    });
 
     return {
       driver: "sqlite",
       repos,
+      sqliteBackups,
       async ping() {
         const res = sqliteClient.query("SELECT 1 AS ok").get();
         return Boolean(res);
       },
       async backup(options) {
-        if (env.SQLITE_PATH === ":memory:") return null;
-        if (!env.SQLITE_BACKUP_ENABLED && !options?.force) return null;
-
-        const nowMs = options?.now ?? Date.now();
-        mkdirSync(backupDir, { recursive: true });
-
-        const existingSnapshots = listSqliteBackupFiles(backupDir);
-        if (!options?.force && existingSnapshots.length > 0) {
-          const newest = existingSnapshots[0];
-          if (newest && nowMs - newest.mtimeMs < backupIntervalMs) {
-            return null;
-          }
-        }
-
-        const stamp = formatBackupTimestamp(nowMs);
-        const finalName = `vexel-${stamp}.sqlite`;
-        const tmpPath = join(backupDir, `.tmp-${finalName}`);
-        const finalPath = join(backupDir, finalName);
-
-        try {
-          try {
-            unlinkSync(tmpPath);
-          } catch {
-            // Ignore if temp file does not exist
-          }
-          sqliteClient.query("VACUUM INTO ?").run(tmpPath);
-          renameSync(tmpPath, finalPath);
-          try {
-            chmodSync(finalPath, 0o600);
-          } catch {
-            // chmod may be a no-op on Windows volumes
-          }
-        } catch (err) {
-          try {
-            unlinkSync(tmpPath);
-          } catch {
-            // Best-effort temp cleanup
-          }
-          throw err;
-        }
-
-        // Prune oldest snapshots beyond retention limit
-        const updatedSnapshots = listSqliteBackupFiles(backupDir);
-        for (const stale of updatedSnapshots.slice(backupRetentionCount)) {
-          try {
-            unlinkSync(stale.fullPath);
-          } catch {
-            // Ignore already-removed files
-          }
-        }
-
-        return finalPath;
+        const created = await sqliteBackups.create(options);
+        return created ? join(backupDir, created.name) : null;
+      },
+      getBackupStatus(nowMs = Date.now()): AdminBackupStatusDto {
+        return sqliteBackups.getStatus(nowMs);
       },
       async close() {
         try {
@@ -374,6 +340,9 @@ export async function initializeDatabase(env: AppEnv): Promise<DatabaseContext> 
       const rows = await sqlClient`SELECT 1 AS ok`;
       return rows.length > 0;
     },
+    getBackupStatus(): AdminBackupStatusDto {
+      return { mode: "external" };
+    },
     async close() {
       await sqlClient.end({ timeout: 5 });
     },
@@ -441,51 +410,4 @@ function syncUnicodeNameLowerSqlite(sqliteClient: Database): void {
       }
     }
   })();
-}
-
-interface SqliteBackupEntry {
-  readonly name: string;
-  readonly fullPath: string;
-  readonly mtimeMs: number;
-}
-
-const BACKUP_FILE_REGEX = /^vexel-\d{8}-\d{6}-\d{3}\.sqlite$/;
-
-function formatBackupTimestamp(nowMs: number): string {
-  const d = new Date(nowMs);
-  const yyyy = String(d.getUTCFullYear()).padStart(4, "0");
-  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(d.getUTCDate()).padStart(2, "0");
-  const hh = String(d.getUTCHours()).padStart(2, "0");
-  const min = String(d.getUTCMinutes()).padStart(2, "0");
-  const sec = String(d.getUTCSeconds()).padStart(2, "0");
-  const ms = String(d.getUTCMilliseconds()).padStart(3, "0");
-  return `${yyyy}${mm}${dd}-${hh}${min}${sec}-${ms}`;
-}
-
-function listSqliteBackupFiles(backupDir: string): SqliteBackupEntry[] {
-  let entries: string[];
-  try {
-    entries = readdirSync(backupDir);
-  } catch {
-    return [];
-  }
-
-  const snapshots: SqliteBackupEntry[] = [];
-  for (const name of entries) {
-    if (!BACKUP_FILE_REGEX.test(name)) continue;
-    const fullPath = join(backupDir, name);
-    try {
-      const st = statSync(fullPath);
-      if (st.isFile()) {
-        snapshots.push({ name, fullPath, mtimeMs: st.mtimeMs });
-      }
-    } catch {
-      // Ignore files removed concurrently
-    }
-  }
-
-  // Sort newest first (filename timestamp is UTC-lexicographically ordered; break ties by mtime)
-  snapshots.sort((a, b) => b.name.localeCompare(a.name) || b.mtimeMs - a.mtimeMs);
-  return snapshots;
 }

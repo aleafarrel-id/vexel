@@ -1,5 +1,7 @@
 import { type QueryKey, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type {
+  AdminBackupEntryDto,
+  AdminBackupsListResponse,
   AdminInviteDto,
   AdminOverviewDto,
   AdminSettingsDto,
@@ -9,6 +11,7 @@ import type {
   DeleteAdminUserRequest,
   PublicUser,
   ResetLinkResponseDto,
+  RestoreAdminBackupResponse,
   SystemStatus,
   SystemStorageStatus,
   UpdateAdminSettingsRequest,
@@ -27,6 +30,7 @@ export const adminKeys = {
   users: (params: { readonly q?: string; readonly limit?: number; readonly offset?: number }) =>
     [...adminKeys.all, "users", params] as const,
   invites: () => [...adminKeys.all, "invites"] as const,
+  backups: () => [...adminKeys.all, "backups"] as const,
 };
 
 interface AdminUsersResponse {
@@ -388,6 +392,132 @@ export function useDeleteAdminUser() {
         queryClient.invalidateQueries({ queryKey: adminKeys.usersRoot() }),
         queryClient.invalidateQueries({ queryKey: adminKeys.overview() }),
       ]);
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Admin Backups & Staged SQLite Restore
+// ---------------------------------------------------------------------------
+
+export function getAdminBackupDownloadUrl(name: string): string {
+  return `/api/admin/backups/${encodeURIComponent(name)}`;
+}
+
+export function useAdminBackups(enabled: boolean) {
+  return useQuery({
+    queryKey: adminKeys.backups(),
+    queryFn: async (): Promise<AdminBackupsListResponse> => {
+      const res = await apiClient.api.admin.backups.$get();
+      if (!res.ok) {
+        throw await parseApiError(res, "Unable to load database backups.");
+      }
+      return (await res.json()) as AdminBackupsListResponse;
+    },
+    enabled,
+    staleTime: 10_000,
+  });
+}
+
+export function useCreateAdminBackup() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (): Promise<AdminBackupEntryDto> => {
+      const res = await apiClient.api.admin.backups.$post();
+      if (!res.ok) {
+        throw await parseApiError(res, "Unable to create a database backup.");
+      }
+      const data = (await res.json()) as { readonly snapshot: AdminBackupEntryDto };
+      return data.snapshot;
+    },
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: adminKeys.backups() }),
+        queryClient.invalidateQueries({ queryKey: adminKeys.overview() }),
+      ]);
+    },
+  });
+}
+
+export function useUploadAdminBackup() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (file: File): Promise<AdminBackupEntryDto> => {
+      const res = await fetch("/api/admin/backups/upload", {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/octet-stream",
+        },
+        body: file,
+      });
+      if (!res.ok) {
+        throw await parseApiError(res, "Unable to validate and upload this backup file.");
+      }
+      const data = (await res.json()) as { readonly snapshot: AdminBackupEntryDto };
+      return data.snapshot;
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: adminKeys.backups() });
+    },
+  });
+}
+
+export function useDeleteAdminBackup() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (name: string): Promise<void> => {
+      const res = await apiClient.api.admin.backups[":name"].$delete({
+        param: { name },
+      });
+      if (!res.ok) {
+        throw await parseApiError(res, "Unable to delete this backup snapshot.");
+      }
+    },
+    onMutate: async (name) => {
+      await queryClient.cancelQueries({ queryKey: adminKeys.backups() });
+      const prev = queryClient.getQueryData<AdminBackupsListResponse>(adminKeys.backups());
+      if (prev?.mode === "sqlite") {
+        const next: AdminBackupsListResponse = {
+          mode: "sqlite",
+          status: prev.status,
+          snapshots: prev.snapshots.filter((s) => s.name !== name),
+        };
+        queryClient.setQueryData<AdminBackupsListResponse>(adminKeys.backups(), next);
+      }
+      return { prev };
+    },
+    onError: (_err, _name, context) => {
+      if (context?.prev !== undefined) {
+        queryClient.setQueryData(adminKeys.backups(), context.prev);
+      }
+    },
+    onSettled: () => {
+      void Promise.all([
+        queryClient.invalidateQueries({ queryKey: adminKeys.backups() }),
+        queryClient.invalidateQueries({ queryKey: adminKeys.overview() }),
+      ]);
+    },
+  });
+}
+
+export function useRestoreAdminBackup() {
+  return useMutation({
+    mutationFn: async ({
+      name,
+      currentPassword,
+    }: {
+      readonly name: string;
+      readonly currentPassword: string;
+    }): Promise<RestoreAdminBackupResponse> => {
+      const res = await apiClient.api.admin.backups[":name"].restore.$post({
+        param: { name },
+        json: { currentPassword },
+      });
+      if (!res.ok) {
+        throw await parseApiError(res, "Unable to schedule database restore.");
+      }
+      return (await res.json()) as RestoreAdminBackupResponse;
     },
   });
 }

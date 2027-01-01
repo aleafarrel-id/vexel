@@ -13,7 +13,8 @@ export function shouldBypassCompression(path: string, hasRangeHeader: boolean): 
     path.endsWith("/content") ||
     path.endsWith("/thumbnail") ||
     path.endsWith("/archive") ||
-    path.endsWith("/archive-extract")
+    path.endsWith("/archive-extract") ||
+    path.startsWith("/api/admin/backups/")
   );
 }
 
