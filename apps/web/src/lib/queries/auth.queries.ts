@@ -10,18 +10,33 @@ import type {
   UpdateProfileRequest,
 } from "@vexel/shared/core";
 import { useAuthStore } from "../../stores/auth.store";
+import { useDownloadStore } from "../../stores/download.store";
+import { useUploadStore } from "../../stores/upload.store";
 import { apiClient, parseApiError } from "../api-client";
 import { systemKeys } from "./system.queries";
 
+let sessionCleanupEpoch = 0;
+
 export function cleanupSessionCaches(): void {
+  const epoch = ++sessionCleanupEpoch;
+  // Clear client transfer stores synchronously so a fast account switch never shows stale tasks
+  useUploadStore.getState().clearAll();
+  useDownloadStore.getState().clearAll();
+
   void import("../../features/drive/uploads/upload-engine")
-    .then((mod) => mod.resetAllUploadTasks())
+    .then((mod) => {
+      if (sessionCleanupEpoch === epoch) mod.resetAllUploadTasks();
+    })
     .catch(() => undefined);
   void import("../../features/drive/downloads/download-engine")
-    .then((mod) => mod.resetAllDownloadTasks())
+    .then((mod) => {
+      if (sessionCleanupEpoch === epoch) mod.resetAllDownloadTasks();
+    })
     .catch(() => undefined);
   void import("../../features/preview/client-thumbnail")
-    .then((mod) => mod.clearClientThumbnailCache())
+    .then((mod) => {
+      if (sessionCleanupEpoch === epoch) mod.clearClientThumbnailCache();
+    })
     .catch(() => undefined);
 }
 
@@ -103,9 +118,9 @@ export function useLogout() {
     },
     onSettled: () => {
       cleanupSessionCaches();
+      setUser(null);
       void queryClient.cancelQueries();
       clearPrivateQueries(queryClient);
-      setUser(null);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), null);
     },
   });
@@ -246,9 +261,9 @@ export function useDeleteOwnAccount() {
     },
     onSuccess: () => {
       cleanupSessionCaches();
+      setUser(null);
       void queryClient.cancelQueries();
       clearPrivateQueries(queryClient);
-      setUser(null);
       queryClient.setQueryData<PublicUser | null>(authKeys.me(), null);
     },
   });

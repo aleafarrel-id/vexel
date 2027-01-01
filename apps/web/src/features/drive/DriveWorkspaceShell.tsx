@@ -151,8 +151,11 @@ export function DriveWorkspaceShell() {
     [selectedId, currentFolderId, sortBy, sortDir],
   );
 
-  const listQuery = useInfiniteNodesList(listParams, isNodeView && !isSearchActive);
-  const searchQuery = useNodesSearch(debouncedSearch, isSearchActive);
+  const listQuery = useInfiniteNodesList(
+    listParams,
+    Boolean(currentUser) && isNodeView && !isSearchActive,
+  );
+  const searchQuery = useNodesSearch(debouncedSearch, Boolean(currentUser) && isSearchActive);
 
   const listItems = useMemo(
     () => flattenUniqueNodes(listQuery.data?.pages),
@@ -675,6 +678,7 @@ export function DriveWorkspaceShell() {
                 isInternalDndEnabled={isInternalDndEnabled}
                 isTrashView={isTrashView}
                 isSearchActive={isSearchActive}
+                searchQueryValue={debouncedSearch}
                 isMobileSearchOpen={isMobileSearchOpen}
                 isEmptyTrashDisabled={
                   listQuery.isFetching || Boolean(activeError) || actions.isEmptyingTrash

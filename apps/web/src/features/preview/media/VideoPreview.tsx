@@ -39,7 +39,13 @@ const CONTROLS_IDLE_MS = 2800;
  *   ±10s skip, repeat, playback speed, Picture-in-Picture, and fullscreen.
  * - Safe EOF seek clamping and automatic same-origin `?proxy=1` fallback on error.
  */
-export function VideoPreview({ node }: { readonly node: NodeDto }) {
+export function VideoPreview({
+  node,
+  isActive = true,
+}: {
+  readonly node: NodeDto;
+  readonly isActive?: boolean | undefined;
+}) {
   const mediaSource = useNodeMediaSource();
   const dt = useDesktopTooltip();
   const stageRef = useRef<HTMLElement | null>(null);
@@ -237,6 +243,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
   }, [isPiPSupported]);
 
   useEffect(() => {
+    if (!isActive) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
@@ -278,6 +285,7 @@ export function VideoPreview({ node }: { readonly node: NodeDto }) {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [
     handleVolumeChange,
+    isActive,
     isMuted,
     revealControls,
     skipBy,

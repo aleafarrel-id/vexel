@@ -378,7 +378,11 @@ export function AdminUsersPanel({ currentUserId }: { readonly currentUserId: str
           width={260}
         />
         <Text type="supporting" size="xsm" hasTabularNumbers>
-          {usersQuery.data ? `${total} ${total === 1 ? "member" : "members"}` : "\u00A0"}
+          {usersQuery.data
+            ? total > usersQuery.data.users.length
+              ? `Showing ${usersQuery.data.users.length} of ${total} members`
+              : `${total} ${total === 1 ? "member" : "members"}`
+            : "\u00A0"}
         </Text>
       </HStack>
 

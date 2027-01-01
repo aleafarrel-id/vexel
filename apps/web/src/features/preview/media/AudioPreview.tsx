@@ -28,7 +28,13 @@ import { type AudioTrackMetadata, extractAudioMetadata, formatAudioTime } from "
 const PLAYBACK_RATES = [0.75, 1, 1.25, 1.5, 2] as const;
 const SKIP_SECONDS = 10;
 
-export function AudioPreview({ node }: { readonly node: NodeDto }) {
+export function AudioPreview({
+  node,
+  isActive = true,
+}: {
+  readonly node: NodeDto;
+  readonly isActive?: boolean | undefined;
+}) {
   const mediaSource = useNodeMediaSource();
   const dt = useDesktopTooltip();
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -155,6 +161,7 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
   }, []);
 
   useEffect(() => {
+    if (!isActive) return;
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       const target = event.target as HTMLElement | null;
@@ -177,7 +184,7 @@ export function AudioPreview({ node }: { readonly node: NodeDto }) {
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [toggleMute, togglePlay]);
+  }, [isActive, toggleMute, togglePlay]);
 
   const speedMenuItems = useMemo<DropdownMenuOption[]>(
     () =>

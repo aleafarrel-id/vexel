@@ -263,9 +263,15 @@ export function FilePreviewModal({
       }
       const target = event.target as HTMLElement | null;
       if (
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.shiftKey ||
         target instanceof HTMLInputElement ||
         target instanceof HTMLTextAreaElement ||
-        target?.isContentEditable
+        target instanceof HTMLSelectElement ||
+        target?.isContentEditable ||
+        Boolean(target?.closest('[role="slider"]'))
       ) {
         return;
       }
@@ -513,14 +519,14 @@ export function FilePreviewModal({
               <Suspense
                 fallback={<PreviewLoadingBar label="Loading video player…" placement="center" />}
               >
-                <LazyVideoPreview key={activeNode.id} node={activeNode} />
+                <LazyVideoPreview key={activeNode.id} node={activeNode} isActive={node !== null} />
               </Suspense>
             )}
             {previewKind === "audio" && (
               <Suspense
                 fallback={<PreviewLoadingBar label="Loading audio player…" placement="center" />}
               >
-                <LazyAudioPreview key={activeNode.id} node={activeNode} />
+                <LazyAudioPreview key={activeNode.id} node={activeNode} isActive={node !== null} />
               </Suspense>
             )}
             {previewKind === "text" && (

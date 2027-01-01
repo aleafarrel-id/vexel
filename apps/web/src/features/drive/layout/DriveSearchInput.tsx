@@ -10,6 +10,7 @@ export interface DriveSearchInputHandle {
 
 export interface DriveSearchInputProps {
   readonly width: number | "100%";
+  readonly initialValue?: string | undefined;
   readonly dataAttrMobile?: boolean | undefined;
   readonly onDebouncedChange: (value: string) => void;
   readonly onEscape?: (() => void) | undefined;
@@ -20,12 +21,15 @@ export interface DriveSearchInputProps {
  * Isolates per-keystroke state locally so typing never re-renders the Drive workspace shell.
  */
 export const DriveSearchInput = forwardRef<DriveSearchInputHandle, DriveSearchInputProps>(
-  function DriveSearchInput({ width, dataAttrMobile, onDebouncedChange, onEscape }, ref) {
-    const [value, setValue] = useState("");
+  function DriveSearchInput(
+    { width, initialValue = "", dataAttrMobile, onDebouncedChange, onEscape },
+    ref,
+  ) {
+    const [value, setValue] = useState(initialValue);
     const hostRef = useRef<HTMLDivElement | null>(null);
     const onDebouncedChangeRef = useRef(onDebouncedChange);
     onDebouncedChangeRef.current = onDebouncedChange;
-    const lastEmittedRef = useRef("");
+    const lastEmittedRef = useRef(initialValue.trim());
 
     useEffect(() => {
       const trimmed = value.trim();

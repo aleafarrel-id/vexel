@@ -209,10 +209,12 @@ export function sortOwnerShares(
   });
 }
 
+const shareDateFormatter = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+
 export function formatShareDate(timestampMs: number): string {
-  return new Intl.DateTimeFormat("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  }).format(new Date(timestampMs));
+  return shareDateFormatter.format(new Date(timestampMs));
 }

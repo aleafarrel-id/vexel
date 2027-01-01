@@ -241,11 +241,38 @@ export function AdminOverviewPanel({ onOpenWorkspaceSettings }: AdminOverviewPan
         </SettingsCard>
       )}
 
-      <SettingsCard title="Storage usage by member">
+      <SettingsCard
+        title="Storage usage by member"
+        action={
+          usersQuery.data && usersQuery.data.total > sortedUsersByUsage.length ? (
+            <Text type="supporting" size="xsm" hasTabularNumbers>
+              Showing {sortedUsersByUsage.length} of {usersQuery.data.total}
+            </Text>
+          ) : undefined
+        }
+      >
         {usersQuery.isPending ? (
           <VStack padding={4} gap={2} width="100%">
             <Skeleton width="100%" height={36} />
             <Skeleton width="100%" height={36} index={1} />
+          </VStack>
+        ) : usersQuery.error ? (
+          <VStack padding={4} width="100%">
+            <Banner
+              status="error"
+              title="Unable to load member storage breakdown"
+              description={
+                usersQuery.error instanceof Error ? usersQuery.error.message : "Please try again."
+              }
+              endContent={
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  label="Try again"
+                  onClick={() => void usersQuery.refetch()}
+                />
+              }
+            />
           </VStack>
         ) : sortedUsersByUsage.length === 0 ? (
           <VStack padding={4}>

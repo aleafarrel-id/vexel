@@ -84,6 +84,7 @@ export interface DriveToolbarHeaderProps {
   readonly isInternalDndEnabled: boolean;
   readonly isTrashView: boolean;
   readonly isSearchActive: boolean;
+  readonly searchQueryValue: string;
   readonly isMobileSearchOpen: boolean;
   readonly isEmptyTrashDisabled: boolean;
   readonly searchInputRef: RefObject<DriveSearchInputHandle | null>;
@@ -112,6 +113,7 @@ export function DriveToolbarHeader({
   isInternalDndEnabled,
   isTrashView,
   isSearchActive,
+  searchQueryValue,
   isMobileSearchOpen,
   isEmptyTrashDisabled,
   searchInputRef,
@@ -236,6 +238,7 @@ export function DriveToolbarHeader({
                 <DriveSearchInput
                   ref={searchInputRef}
                   width={220}
+                  initialValue={searchQueryValue}
                   onDebouncedChange={onDebouncedSearchChange}
                 />
               ))}
@@ -273,6 +276,7 @@ export function DriveToolbarHeader({
                 <DriveSearchInput
                   ref={searchInputRef}
                   width="100%"
+                  initialValue={searchQueryValue}
                   dataAttrMobile
                   onDebouncedChange={onDebouncedSearchChange}
                   onEscape={onCloseMobileSearch}
