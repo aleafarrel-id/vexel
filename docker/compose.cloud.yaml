@@ -55,6 +55,11 @@ services:
       dockerfile: docker/Dockerfile
     image: ghcr.io/aleafarrel-id/vexel:1
     logging: *default-logging
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     working_dir: /app/apps/api
     depends_on:
       rustfs:
@@ -80,12 +85,37 @@ services:
           },
         });
         const Bucket = process.env.S3_BUCKET || "vexel";
-        try {
-          await client.send(new HeadBucketCommand({ Bucket }));
-          console.log("S3 bucket ready:", Bucket);
-        } catch {
-          await client.send(new CreateBucketCommand({ Bucket }));
-          console.log("Created S3 bucket:", Bucket);
+        for (let attempt = 1; attempt <= 8; attempt += 1) {
+          try {
+            await client.send(new HeadBucketCommand({ Bucket }));
+            console.log("S3 bucket ready:", Bucket);
+            process.exit(0);
+          } catch (err) {
+            const status = err?.$$metadata?.httpStatusCode;
+            const code = err?.name || err?.Code;
+            if (status === 404 || code === "NotFound" || code === "NoSuchBucket") {
+              try {
+                await client.send(new CreateBucketCommand({ Bucket }));
+                console.log("Created S3 bucket:", Bucket);
+                process.exit(0);
+              } catch (createErr) {
+                const createStatus = createErr?.$$metadata?.httpStatusCode;
+                const createCode = createErr?.name || createErr?.Code;
+                if (
+                  createStatus === 409 ||
+                  createCode === "BucketAlreadyOwnedByYou" ||
+                  createCode === "BucketAlreadyExists"
+                ) {
+                  console.log("S3 bucket already exists:", Bucket);
+                  process.exit(0);
+                }
+                if (attempt === 8) throw createErr;
+              }
+            } else if (attempt === 8) {
+              throw err;
+            }
+            await Bun.sleep(1000 * attempt);
+          }
         }
 
   vexel:
@@ -94,6 +124,7 @@ services:
       dockerfile: docker/Dockerfile
     image: ghcr.io/aleafarrel-id/vexel:1
     restart: unless-stopped
+    stop_grace_period: 20s
     logging: *default-logging
     read_only: true
     cap_drop:
@@ -124,6 +155,7 @@ services:
       TRUST_PROXY: ${TRUST_PROXY:-false}
       TRUST_CLOUDFLARE: ${TRUST_CLOUDFLARE:-false}
       DB_DRIVER: postgres
+      # URL-encode POSTGRES_PASSWORD (or override DATABASE_URL directly) if it contains @ : / # ? %
       DATABASE_URL: postgresql://${POSTGRES_USER:-vexel}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-vexel}
       # Optional: set to a direct (non-pooled) connection URL when using an external
       # connection pooler (e.g. PgBouncer, Supabase Supavisor, Neon pooler) so that
@@ -147,6 +179,9 @@ services:
       ENABLE_WORKERS: ${ENABLE_WORKERS:-true}
       THUMBNAIL_CACHE_MAX_MB: ${THUMBNAIL_CACHE_MAX_MB:-48}
       SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-15000}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ACCESS_LOG_MODE: ${ACCESS_LOG_MODE:-errors-and-slow}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8080/api/health/ready').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s

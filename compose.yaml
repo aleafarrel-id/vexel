@@ -11,6 +11,7 @@ services:
       dockerfile: docker/Dockerfile
     image: ghcr.io/aleafarrel-id/vexel:1
     restart: unless-stopped
+    stop_grace_period: 20s
     read_only: true
     cap_drop:
       - ALL
@@ -59,6 +60,10 @@ services:
       S3_KEY_PREFIX: ${S3_KEY_PREFIX:-}
       MAX_THUMBNAIL_CONCURRENCY: ${MAX_THUMBNAIL_CONCURRENCY:-2}
       TRASH_RETENTION_DAYS: ${TRASH_RETENTION_DAYS:-30}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ACCESS_LOG_MODE: ${ACCESS_LOG_MODE:-errors-and-slow}
+      METRICS_TOKEN: ${METRICS_TOKEN:-}
+      SHUTDOWN_TIMEOUT_MS: ${SHUTDOWN_TIMEOUT_MS:-15000}
     volumes:
       - vexel_data:/data
     # Bound container stdout logs to 50 MB (5 x 10m); remove if using a global Docker daemon log driver or external shipper
