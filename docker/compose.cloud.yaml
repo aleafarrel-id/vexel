@@ -1,10 +1,18 @@
 name: vexel-cloud
 
 # Full Self-Hosted Cloud Stack: Vexel + PostgreSQL 17 + RustFS (Apache-2.0 S3-Compatible Object Storage)
+# Bound per-container stdout logs to 50 MB (5 x 10m); remove if using a global Docker daemon driver or centralized shipper
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   postgres:
     image: postgres:17.4-alpine
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-vexel}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
@@ -21,6 +29,7 @@ services:
   rustfs:
     image: rustfs/rustfs:1.0.7
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "${S3_API_PORT:-9000}:9000"
       # Bind object storage Admin Console to loopback by default so administrative UI is never publicly exposed
@@ -45,6 +54,7 @@ services:
       context: ..
       dockerfile: docker/Dockerfile
     image: ghcr.io/aleafarrel-id/vexel:1
+    logging: *default-logging
     working_dir: /app/apps/api
     depends_on:
       rustfs:
@@ -84,6 +94,7 @@ services:
       dockerfile: docker/Dockerfile
     image: ghcr.io/aleafarrel-id/vexel:1
     restart: unless-stopped
+    logging: *default-logging
     read_only: true
     cap_drop:
       - ALL

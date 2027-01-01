@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+- Added bounded Docker `json-file` log rotation (`max-size: "10m"`, `max-file: "5"`) to `compose.yaml` and `docker/compose.cloud.yaml` (all services) so container stdout logs cannot fill host disks.
+
 ## [1.6.1] - 2027-01-01
 
 ### Fixed

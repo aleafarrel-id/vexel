@@ -122,6 +122,11 @@ services:
       MAX_THUMBNAIL_CONCURRENCY: ${MAX_THUMBNAIL_CONCURRENCY:-2}
     volumes:
       - vexel_data:/data
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     healthcheck:
       test: ["CMD", "bun", "-e", "fetch('http://127.0.0.1:8080/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
