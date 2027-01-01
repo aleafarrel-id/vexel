@@ -83,6 +83,7 @@ services:
         - amd64
         - arm64
       main: vexel
+      icon: https://raw.githubusercontent.com/aleafarrel-id/vexel/main/apps/web/public/vexel-logo.png
       title:
         en_us: Vexel
       tagline:
