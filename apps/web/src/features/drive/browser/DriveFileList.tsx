@@ -11,7 +11,7 @@ import {
   useTableSortable,
 } from "@astryxdesign/core/Table";
 import { Text } from "@astryxdesign/core/Text";
-import { useMediaQuery } from "@astryxdesign/core/hooks";
+import { useMediaQuery, usePressFeedback } from "@astryxdesign/core/hooks";
 import type { NodeDto, NodeSortField, SortDirection } from "@vexel/shared/core";
 import {
   type MouseEvent,
@@ -311,6 +311,33 @@ export const DriveFileList = memo(function DriveFileList({
     return items.slice(firstVisibleIndex, lastVisibleIndex + 1);
   }, [firstVisibleIndex, isListActive, items, lastVisibleIndex]);
 
+  const toggleRowSelection = selection.toggleItem;
+  const hasSelectionRef = useRef(false);
+  hasSelectionRef.current = selection.selectedCount > 0;
+  const rowPressFeedbackProps = usePressFeedback();
+
+  const handleOpenFolderFromCell = useCallback(
+    (folder: NodeDto) => {
+      if (isCoarsePointer && isSelectionEnabled && hasSelectionRef.current) {
+        toggleRowSelection(folder.id);
+        return;
+      }
+      onOpenFolder(folder);
+    },
+    [isCoarsePointer, isSelectionEnabled, onOpenFolder, toggleRowSelection],
+  );
+
+  const handleOpenFileFromCell = useCallback(
+    (file: NodeDto) => {
+      if (isCoarsePointer && isSelectionEnabled && hasSelectionRef.current) {
+        toggleRowSelection(file.id);
+        return;
+      }
+      onOpenFile(file);
+    },
+    [isCoarsePointer, isSelectionEnabled, onOpenFile, toggleRowSelection],
+  );
+
   const columns = useDriveFileColumns({
     activeDragIdSet,
     isDndEnabled,
@@ -319,8 +346,8 @@ export const DriveFileList = memo(function DriveFileList({
     isSelectionEnabled,
     isSharingColumnVisible,
     isTrashView,
-    onOpenFile,
-    onOpenFolder,
+    onOpenFile: handleOpenFileFromCell,
+    onOpenFolder: handleOpenFolderFromCell,
     onShareNode,
     rowDndListenersMapRef,
   });
@@ -373,10 +400,6 @@ export const DriveFileList = memo(function DriveFileList({
     },
   });
 
-  const toggleRowSelection = selection.toggleItem;
-  const hasSelectionRef = useRef(false);
-  hasSelectionRef.current = selection.selectedCount > 0;
-
   const rowClickPlugin = useMemo<TablePlugin<NodeDto>>(
     () => ({
       rowModel: "flat",
@@ -387,6 +410,7 @@ export const DriveFileList = memo(function DriveFileList({
           ...props,
           htmlProps: {
             ...props.htmlProps,
+            ...(isCoarsePointer ? rowPressFeedbackProps : {}),
             "data-vexel-node-row": item.id,
             "data-vexel-draggable": isDndEnabled ? "true" : undefined,
             onMouseDown: (event: MouseEvent<HTMLTableRowElement>) => {
@@ -435,6 +459,7 @@ export const DriveFileList = memo(function DriveFileList({
       isTrashView,
       onOpenFile,
       onOpenFolder,
+      rowPressFeedbackProps,
       toggleRowSelection,
     ],
   );

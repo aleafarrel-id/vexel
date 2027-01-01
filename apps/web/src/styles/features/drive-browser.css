@@ -212,8 +212,10 @@
   background-image: none !important;
 }
 
-[data-vexel-drive-tile] [data-vexel-node-open]:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  [data-vexel-drive-tile] [data-vexel-node-open]:hover {
+    text-decoration: underline;
+  }
 }
 
 /* List table view (virtualized single scroll container + sticky header) */
@@ -367,8 +369,10 @@
   opacity: 1;
 }
 
-[data-vexel-drive-table] [data-vexel-node-open]:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  [data-vexel-drive-table] [data-vexel-node-open]:hover {
+    text-decoration: underline;
+  }
 }
 
 [data-vexel-name-cell],
@@ -449,8 +453,10 @@
   color: var(--color-text-secondary);
 }
 
-[data-vexel-share-cell-btn]:hover {
-  color: var(--color-text-primary);
+@media (hover: hover) and (pointer: fine) {
+  [data-vexel-share-cell-btn]:hover {
+    color: var(--color-text-primary);
+  }
 }
 
 [data-vexel-share-cell-btn]:focus-visible {

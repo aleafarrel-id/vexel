@@ -4,7 +4,7 @@ import { CheckboxInput } from "@astryxdesign/core/CheckboxInput";
 import { Icon } from "@astryxdesign/core/Icon";
 import { HStack, VStack } from "@astryxdesign/core/Stack";
 import { Text } from "@astryxdesign/core/Text";
-import { useMediaQuery } from "@astryxdesign/core/hooks";
+import { useMediaQuery, usePressFeedback } from "@astryxdesign/core/hooks";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { type NodeDto, formatBytes } from "@vexel/shared/core";
 import {
@@ -88,6 +88,19 @@ const DriveTileCard = memo(function DriveTileCard({
   const isFolder = node.type === "FOLDER";
   const hasThumbnail = !isFolder && node.thumbnailStatus === "READY";
   const canDrop = isDndEnabled && isFolder && !isDropDisabled;
+  const tilePressFeedbackProps = usePressFeedback();
+
+  const handleOpenFromName = () => {
+    if (isCoarsePointer && isSelectionEnabled && hasSelectionRef.current) {
+      onToggleSelect(node.id);
+      return;
+    }
+    if (isFolder) {
+      onOpenFolder(node);
+    } else {
+      onOpenFile(node);
+    }
+  };
 
   const handleTileClick = (event: MouseEvent<HTMLElement>) => {
     if (event.target instanceof Element && event.target.closest(INTERACTIVE_TILE_TARGET_SELECTOR)) {
@@ -111,8 +124,11 @@ const DriveTileCard = memo(function DriveTileCard({
     });
   };
 
-  const handleTileDoubleClick = () => {
-    if (isTrashView) return;
+  const handleTileDoubleClick = (event: MouseEvent<HTMLElement>) => {
+    if (isTrashView || isCoarsePointer) return;
+    if (event.target instanceof Element && event.target.closest(INTERACTIVE_TILE_TARGET_SELECTOR)) {
+      return;
+    }
     if (isFolder) {
       onOpenFolder(node);
     } else {
@@ -128,6 +144,7 @@ const DriveTileCard = memo(function DriveTileCard({
 
   const card = (
     <Card
+      {...(isCoarsePointer ? tilePressFeedbackProps : {})}
       data-vexel-node-row={node.id}
       data-vexel-drive-tile=""
       data-selected={isSelected ? "selected" : undefined}
@@ -180,7 +197,7 @@ const DriveTileCard = memo(function DriveTileCard({
                   variant="ghost"
                   size="sm"
                   label={node.name}
-                  onClick={() => onOpenFolder(node)}
+                  onClick={handleOpenFromName}
                 >
                   <MiddleTruncateName name={node.name} isFolder />
                 </Button>
@@ -190,7 +207,7 @@ const DriveTileCard = memo(function DriveTileCard({
                   variant="ghost"
                   size="sm"
                   label={node.name}
-                  onClick={() => onOpenFile(node)}
+                  onClick={handleOpenFromName}
                 >
                   <MiddleTruncateName name={node.name} />
                 </Button>
