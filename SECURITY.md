@@ -6,8 +6,8 @@ Security updates are provided for the latest minor release line of Vexel.
 
 | Version | Supported |
 | :--- | :--- |
-| `1.6.x` | Yes |
-| `< 1.6.0` | No — please upgrade to the latest `1.6.x` release |
+| `1.7.x` | Yes |
+| `< 1.7.0` | No - please upgrade to the latest `1.7.x` release |
 
 ## Reporting a Vulnerability
 

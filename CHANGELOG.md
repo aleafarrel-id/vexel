@@ -6,8 +6,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.7.0] - 2027-01-01
+
+### Added
+- Dedicated **Administration -> Backups** settings page (`AdminBackupsPanel` + `RestoreBackupDialog`) and `SqliteBackupManager` deep module supporting manual `Back up now`, snapshot listing/download/deletion, streamed `.sqlite` upload validation (`PRAGMA trusted_schema = OFF`, `PRAGMA integrity_check(10)`, migration downgrade guard, active-admin anti-lockout), and password-confirmed **Staged Atomic Restore-on-Restart** (with automatic `pre-restore` safety snapshots, drain-window write protection, boot-time crash recovery, and `admin.backup.*` audit events), plus `Managed externally` PostgreSQL copyable `pg_dump`/`pg_restore` guidance.
+- SQLite online backup integrity verification (`PRAGMA quick_check` before atomic publish and retention pruning), Prometheus backup gauges (`vexel_sqlite_backup_last_timestamp_seconds`, `vexel_sqlite_backup_last_ok`), and comprehensive `Vexel-Docs/02-How-To-Guides/Backup-and-Restore.md` guide covering Homelab, Cloud/Multi-Replica, S3 vs R2 tradeoffs, and restore drills.
+
+### Security
+- Closed a cross-user IDOR in `ShareService.revokeShare`: ownership is now verified before claiming active guest `EDITOR` upload sessions, and `claimActiveByShareId` is explicitly scoped by `ownerId`.
+- Hardened `consumePasswordReset` on both SQLite and PostgreSQL to atomically require `users.is_active = true`, preventing suspended accounts from resetting passwords or burning reset tokens.
+- Stripped internal `{ nonReopenable: true }` metadata from serialized API error `details` responses in `createErrorHandler`.
+
+### Fixed
+- Added `stop_grace_period: 20s` to `compose.yaml` and `docker/compose.cloud.yaml` so graceful shutdown (`SHUTDOWN_TIMEOUT_MS=15000`), `job_locks` release, WAL checkpointing, and staged SQLite restores finish cleanly before Docker sends `SIGKILL`.
+- Fenced `ThumbnailService.runJob` updates with `onlyFromStatuses: ["PROCESSING"]` and `expectedAttempts` so stalled replicas cannot overwrite a newer replica's completion or client-uploaded poster frame.
+- Hardened `s3-init` in `docker/compose.cloud.yaml` with retries, `404`-only bucket creation, `BucketAlreadyOwnedByYou` (`409`) tolerance, `read_only: true`, `cap_drop: [ALL]`, and `no-new-privileges:true`.
+- Fixed multi-replica observability & clock consistency: bound `instanceId` and ISO-8601 UTC `time` (`pino.stdTimeFunctions.isoTime`) on all API/audit/access/job logs, wired `logger` into `NodeService`, used PostgreSQL `clock_timestamp()` in `job_locks` leases, guarded `HousekeepingJob` against lost lease renewals, emitted UTC `mtime` on streamed ZIP DOS headers, set `TZ=UTC` for `7zz` RAR inspection, and prevented backward clock jumps / future snapshot timestamps from stalling SQLite auto-backups.
+- Preserved live DB rows on failed `copyNodesSubtree` rollbacks (never deleting `writtenStorageKeys` if DB rollback fails) and added `NoSuchUpload` recognition to `S3CompatibleAdapter`.
+- Fixed frontend state & keyboard edge cases: synchronous upload/download store cleanup + session epoch guard on logout/login, `Boolean(currentUser)` query gating in `DriveWorkspaceShell` (eliminating stray post-logout `401 GET /api/nodes`), modifier-key guard in `FilePreviewModal` (`Shift+Arrow` text selection & `Alt/Cmd+Arrow` navigation), immediate shortcut detach during `AudioPreview`/`VideoPreview` close fade, `AdminOverviewPanel` error banner + >50 member count indicators, `DriveSearchInput` desktop/mobile breakpoint sync, and hoisted `Intl.DateTimeFormat` in `share-form.ts`.
+
 ### Changed
-- Added bounded Docker `json-file` log rotation (`max-size: "10m"`, `max-file: "5"`) to `compose.yaml` and `docker/compose.cloud.yaml` (all services) so container stdout logs cannot fill host disks.
+- Added bounded Docker `json-file` log rotation (`max-size: "10m"`, `max-file: "5"`) and observability env passthrough (`LOG_LEVEL`, `ACCESS_LOG_MODE`, `METRICS_TOKEN`, `SHUTDOWN_TIMEOUT_MS`) to `compose.yaml` and `docker/compose.cloud.yaml`.
 
 ## [1.6.1] - 2027-01-01
 
@@ -21,7 +40,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 > **Upgrade Note (Backup Recommended):** Migration `0007_active_sibling_uniqueness` enforces database-level case-insensitive active sibling uniqueness (`name_lower` + partial unique indexes) on both SQLite and PostgreSQL. Any pre-existing active duplicate filenames within the same folder (including case-only collisions such as `Report.pdf` and `report.pdf`) are automatically renamed with a unique suffix during migration. Back up your database before upgrading.
 
 ### Added
-- Lightweight structured `pino` security & mutation audit logging (`audit: true`) covering authentication, admin actions, share lifecycle, destructive node operations (trash, restore, permanent delete, empty trash), and guest `EDITOR` mutations — zero database overhead and zero secret/token leakage.
+- Lightweight structured `pino` security & mutation audit logging (`audit: true`) covering authentication, admin actions, share lifecycle, destructive node operations (trash, restore, permanent delete, empty trash), and guest `EDITOR` mutations - zero database overhead and zero secret/token leakage.
 - Global OS file-drop navigation guard preventing accidental browser `file://` navigation outside active upload dropzones, plus full OS drag-and-drop folder/file upload parity for Public Share `EDITOR` links.
 - Empty dropped folder creation, OS metadata junk filtering (`.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`), bounded traversal caps, and priority-ordered upload queue rendering.
 
