@@ -181,11 +181,26 @@ export class HousekeepingJob {
       return emptySummary(true);
     }
 
+    let leaseLost = false;
     const renewIntervalMs = Math.max(10_000, Math.floor(this.leaseTtlMs / 3));
     const renewTimer = setInterval(() => {
       void this.repos.jobLocks
         .renewLease(HOUSEKEEPING_LOCK_NAME, this.instanceId, this.leaseTtlMs)
-        .catch(() => undefined);
+        .then((renewed) => {
+          if (!renewed && !leaseLost) {
+            leaseLost = true;
+            this.logger.warn(
+              { instanceId: this.instanceId },
+              "Housekeeping job lease lost during execution; stopping remaining phases",
+            );
+          }
+        })
+        .catch((err: unknown) => {
+          this.logger.warn(
+            { err, instanceId: this.instanceId },
+            "Failed to renew housekeeping job lease",
+          );
+        });
     }, renewIntervalMs);
     if (typeof renewTimer.unref === "function") {
       renewTimer.unref();
@@ -245,7 +260,9 @@ export class HousekeepingJob {
       }
 
       const cutoffMs = now - this.trashRetentionDays * MS_PER_DAY;
-      const expiredTrashRoots = await this.repos.nodes.listExpiredTrashedRoots(cutoffMs, 200);
+      const expiredTrashRoots = leaseLost
+        ? []
+        : await this.repos.nodes.listExpiredTrashedRoots(cutoffMs, 200);
       const rootsByOwner = new Map<string, { ids: string[]; paths: string[] }>();
       for (const root of expiredTrashRoots) {
         const entry = rootsByOwner.get(root.ownerId);
@@ -262,6 +279,7 @@ export class HousekeepingJob {
       const blobsToDelete: string[] = [];
 
       for (const [ownerId, group] of rootsByOwner.entries()) {
+        if (leaseLost) break;
         // Claim active uploads ONLY inside still-trashed subtrees before deleting expired trash.
         const abortedUploads = await this.repos.uploadSessions.claimActiveForNodeSubtrees(
           ownerId,
@@ -341,7 +359,7 @@ export class HousekeepingJob {
       }
 
       let backupCreatedPath: string | null = null;
-      if (this.backupDatabase) {
+      if (this.backupDatabase && !leaseLost) {
         try {
           backupCreatedPath = await this.backupDatabase({ now });
           if (backupCreatedPath) {

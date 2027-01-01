@@ -359,7 +359,11 @@ export class ShareService {
   }
 
   async revokeShare(shareId: string, userId: string): Promise<void> {
-    const activeUploads = await this.repos.uploadSessions.claimActiveByShareId(shareId);
+    const share = await this.repos.shares.findById(shareId);
+    if (!share || share.createdBy !== userId) {
+      throw new AppError("SHARE_NOT_FOUND", 404, "Share link not found.");
+    }
+    const activeUploads = await this.repos.uploadSessions.claimActiveByShareId(shareId, userId);
     const deleted = await this.repos.shares.deleteById(shareId, userId);
     if (!deleted) {
       throw new AppError("SHARE_NOT_FOUND", 404, "Share link not found.");

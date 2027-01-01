@@ -30,6 +30,7 @@ export function buildSanitizedSubprocessEnv(tempDir: string): Record<string, str
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? process.env.Path ?? "/usr/local/bin:/usr/bin:/bin",
     LANG: "C.UTF-8",
+    TZ: "UTC",
     TMPDIR: tempDir,
     TEMP: tempDir,
     TMP: tempDir,

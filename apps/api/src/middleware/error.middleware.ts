@@ -111,6 +111,14 @@ export const securityHeadersMiddleware: MiddlewareHandler = async (c, next) => {
   }
 };
 
+function sanitizeErrorDetails(
+  details: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!details) return undefined;
+  const { nonReopenable: _internal, ...publicDetails } = details;
+  return Object.keys(publicDetails).length > 0 ? publicDetails : undefined;
+}
+
 export function createErrorHandler(logger: Logger): ErrorHandler {
   return (err, c) => {
     if (err instanceof AppError) {
@@ -120,12 +128,13 @@ export function createErrorHandler(logger: Logger): ErrorHandler {
       if (err.status === 503 && err.details && typeof err.details.retryAfterSec === "number") {
         c.header("Retry-After", String(Math.max(1, Math.ceil(err.details.retryAfterSec))));
       }
+      const publicDetails = sanitizeErrorDetails(err.details);
       return c.json(
         {
           error: {
             code: err.code,
             message: err.message,
-            ...(err.details ? { details: err.details } : {}),
+            ...(publicDetails ? { details: publicDetails } : {}),
           },
         },
         err.status,

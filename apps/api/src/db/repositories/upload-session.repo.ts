@@ -85,7 +85,7 @@ export interface UploadSessionRepository {
   getGlobalPendingBytes(now?: number): Promise<GlobalPendingBytes>;
   listActiveByShareId(shareId: string): Promise<ActiveShareUploadRef[]>;
   /** Atomically transitions ACTIVE sessions for a share to ABORTED and returns their storage refs. */
-  claimActiveByShareId(shareId: string): Promise<ActiveShareUploadRef[]>;
+  claimActiveByShareId(shareId: string, ownerId?: string): Promise<ActiveShareUploadRef[]>;
   /** Atomically transitions ACTIVE sessions targeting folders or shares inside `rootPaths` to ABORTED. */
   claimActiveForNodeSubtrees(
     ownerId: string,
@@ -244,14 +244,19 @@ export function createSqliteUploadSessionRepository(
         );
     },
 
-    async claimActiveByShareId(shareId) {
+    async claimActiveByShareId(shareId, ownerId) {
       const status: UploadSessionStatus = "ABORTED";
+      const conditions = [
+        eq(uploadSessionsSqlite.shareId, shareId),
+        eq(uploadSessionsSqlite.status, "ACTIVE"),
+      ];
+      if (ownerId !== undefined) {
+        conditions.push(eq(uploadSessionsSqlite.ownerId, ownerId));
+      }
       return db
         .update(uploadSessionsSqlite)
         .set({ status })
-        .where(
-          and(eq(uploadSessionsSqlite.shareId, shareId), eq(uploadSessionsSqlite.status, "ACTIVE")),
-        )
+        .where(and(...conditions))
         .returning({
           id: uploadSessionsSqlite.id,
           storageKey: uploadSessionsSqlite.storageKey,
@@ -693,12 +698,19 @@ export function createPgUploadSessionRepository(db: AnyPgDatabase): UploadSessio
         .where(and(eq(uploadSessionsPg.shareId, shareId), eq(uploadSessionsPg.status, "ACTIVE")));
     },
 
-    async claimActiveByShareId(shareId) {
+    async claimActiveByShareId(shareId, ownerId) {
       const status: UploadSessionStatus = "ABORTED";
+      const conditions = [
+        eq(uploadSessionsPg.shareId, shareId),
+        eq(uploadSessionsPg.status, "ACTIVE"),
+      ];
+      if (ownerId !== undefined) {
+        conditions.push(eq(uploadSessionsPg.ownerId, ownerId));
+      }
       return db
         .update(uploadSessionsPg)
         .set({ status })
-        .where(and(eq(uploadSessionsPg.shareId, shareId), eq(uploadSessionsPg.status, "ACTIVE")))
+        .where(and(...conditions))
         .returning({
           id: uploadSessionsPg.id,
           storageKey: uploadSessionsPg.storageKey,

@@ -376,6 +376,16 @@ export function buildArchiveZipStream(params: {
             }
           };
 
+          /**
+           * Compensate for fflate's local-TZ DOS header getters so emitted DOS timestamps
+           * represent exact UTC wall-clock time matching `decodeDosDateTime` (`Date.UTC`).
+           */
+          const toFflateUtcMtime = (epochMs: number): Date => {
+            const safeMs = Number.isFinite(epochMs) ? epochMs : Date.now();
+            const d = new Date(safeMs);
+            return new Date(safeMs + d.getTimezoneOffset() * 60_000);
+          };
+
           for (const folderNode of emptyFolderEntries) {
             if (streamAborted) break;
             const rawDirPath = resolveArchiveEntryPath(folderNode).replace(/\/+$/, "");
@@ -385,6 +395,7 @@ export function buildArchiveZipStream(params: {
             usedDirPrefixesLower.add(lower);
             registerDirPrefixes(`${rawDirPath}/_`);
             const dirEntry = new ZipPassThrough(`${rawDirPath}/`);
+            dirEntry.mtime = toFflateUtcMtime(folderNode.updatedAt);
             zip.add(dirEntry);
             dirEntry.push(new Uint8Array(0), true);
           }
@@ -422,6 +433,7 @@ export function buildArchiveZipStream(params: {
             const zipEntry = isCompressibleMime(fileNode.mimeType)
               ? new ZipDeflate(entryPath, { level: 6 })
               : new ZipPassThrough(entryPath);
+            zipEntry.mtime = toFflateUtcMtime(fileNode.updatedAt);
 
             zip.add(zipEntry);
 

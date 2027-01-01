@@ -84,6 +84,7 @@ export function createSqliteInviteRepository(db: BunSQLiteDatabase): InviteRepos
               eq(invitesSqlite.type, "PASSWORD_RESET"),
               gt(invitesSqlite.expiresAt, now),
               lt(invitesSqlite.usedCount, invitesSqlite.maxUses),
+              sql`EXISTS (SELECT 1 FROM ${usersSqlite} WHERE ${usersSqlite.id} = ${invitesSqlite.targetUserId} AND ${usersSqlite.isActive} = 1)`,
             ),
           )
           .returning()
@@ -99,7 +100,7 @@ export function createSqliteInviteRepository(db: BunSQLiteDatabase): InviteRepos
             passwordHash: params.newPasswordHash,
             updatedAt: now,
           })
-          .where(eq(usersSqlite.id, consumed.targetUserId))
+          .where(and(eq(usersSqlite.id, consumed.targetUserId), eq(usersSqlite.isActive, true)))
           .returning({ id: usersSqlite.id })
           .all();
 
@@ -184,6 +185,7 @@ export function createPgInviteRepository(db: AnyPgDatabase): InviteRepository {
               eq(invitesPg.type, "PASSWORD_RESET"),
               gt(invitesPg.expiresAt, nowDate),
               lt(invitesPg.usedCount, invitesPg.maxUses),
+              sql`EXISTS (SELECT 1 FROM ${usersPg} WHERE ${usersPg.id} = ${invitesPg.targetUserId} AND ${usersPg.isActive} = true)`,
             ),
           )
           .returning();
@@ -198,7 +200,7 @@ export function createPgInviteRepository(db: AnyPgDatabase): InviteRepository {
             passwordHash: params.newPasswordHash,
             updatedAt: nowDate,
           })
-          .where(eq(usersPg.id, consumed.targetUserId))
+          .where(and(eq(usersPg.id, consumed.targetUserId), eq(usersPg.isActive, true)))
           .returning({ id: usersPg.id });
 
         if (updatedUsers.length === 0) {

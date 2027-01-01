@@ -40,18 +40,25 @@ export interface AppDependencies {
   readonly rateLimiter?: SlidingWindowRateLimiter | undefined;
   readonly instanceId?: string | undefined;
   readonly isDraining?: (() => boolean) | undefined;
+  readonly onRestoreRestart?: (() => void) | undefined;
 }
 
 export function createApp(deps: AppDependencies) {
-  const logger =
-    deps.logger ??
-    pino({
-      level: deps.env.NODE_ENV === "test" ? "silent" : deps.env.LOG_LEVEL,
-    });
+  const instanceId = deps.instanceId ?? Bun.randomUUIDv7();
+  const logger = deps.logger
+    ? typeof deps.logger.bindings === "function" && deps.logger.bindings().instanceId
+      ? deps.logger
+      : typeof deps.logger.child === "function"
+        ? deps.logger.child({ instanceId })
+        : deps.logger
+    : pino({
+        level: deps.env.NODE_ENV === "test" ? "silent" : deps.env.LOG_LEVEL,
+        base: { instanceId },
+        timestamp: pino.stdTimeFunctions.isoTime,
+      });
 
   const metrics = new MetricsRegistry();
 
-  const instanceId = deps.instanceId ?? Bun.randomUUIDv7();
   let internalDraining = false;
   const isDraining = () => internalDraining || Boolean(deps.isDraining?.());
   const markDraining = () => {
@@ -123,6 +130,7 @@ export function createApp(deps: AppDependencies) {
     thumbnailService,
     thumbnailCache,
     archiveInspector,
+    logger,
   );
   const shareService = new ShareService(
     deps.db.repos,
@@ -184,6 +192,27 @@ export function createApp(deps: AppDependencies) {
     );
   }
 
+  baseApp.use("/api/*", async (c, next) => {
+    if (
+      isDraining() &&
+      c.req.method !== "GET" &&
+      c.req.method !== "HEAD" &&
+      c.req.method !== "OPTIONS"
+    ) {
+      return c.json(
+        {
+          error: {
+            code: "SERVICE_UNAVAILABLE",
+            message: "Vexel is restarting to apply a database restore. Please try again shortly.",
+          },
+        },
+        503,
+        { "Retry-After": "5" },
+      );
+    }
+    await next();
+  });
+
   baseApp.use("/api/*", createCsrfMiddleware(deps.env));
   baseApp.onError(createErrorHandler(logger));
   baseApp.notFound(notFoundHandler);
@@ -213,6 +242,7 @@ export function createApp(deps: AppDependencies) {
             bytes: thumbnailCache.sizeBytes,
             items: thumbnailCache.entryCount,
           }),
+          getBackupStatus: () => deps.db.getBackupStatus?.() ?? { mode: "external" },
         },
         isDraining,
         logger,
@@ -257,6 +287,9 @@ export function createApp(deps: AppDependencies) {
         env: deps.env,
         repos: deps.db.repos,
         adminService,
+        rateLimiter: authRateLimiter,
+        markDraining,
+        onRestoreRestart: deps.onRestoreRestart,
         logger,
       }),
     );

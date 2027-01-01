@@ -130,6 +130,44 @@ describe("Enterprise Resilience, Online Backups, Crash Recovery & Compression", 
     const files = readdirSync(backupDir).filter((f) => f.endsWith(".sqlite"));
     expect(files.length).toBe(2);
     expect(existsSync(firstBackupPath)).toBe(false);
+
+    // 4. Verify read-only backup status (healthy + overdue threshold), Admin Overview DTO, and Prometheus metrics
+    const healthyStatus = db.getBackupStatus?.(baseTime + 10_000);
+    expect(healthyStatus?.mode).toBe("sqlite");
+    if (healthyStatus?.mode === "sqlite") {
+      expect(healthyStatus.enabled).toBe(true);
+      expect(healthyStatus.snapshotCount).toBe(2);
+      expect(healthyStatus.latestSnapshotAt).toBeGreaterThan(0);
+      expect(healthyStatus.latestSnapshotBytes).toBeGreaterThan(0);
+      expect(healthyStatus.overdue).toBe(false);
+      expect(healthyStatus.lastRunOk).toBe(true);
+    }
+
+    const overdueStatus = db.getBackupStatus?.(Date.now() + 72 * 60 * 60 * 1000);
+    expect(overdueStatus?.mode).toBe("sqlite");
+    if (overdueStatus?.mode === "sqlite") {
+      expect(overdueStatus.overdue).toBe(true);
+    }
+
+    const adminCookie = setupRes.headers.get("set-cookie")?.split(";")[0] ?? "";
+    const overviewRes = await app.request(`${APP_ORIGIN}/api/admin/overview`, {
+      headers: { Cookie: adminCookie },
+    });
+    expect(overviewRes.status).toBe(200);
+    const overview = (await overviewRes.json()) as {
+      backup: { mode: string; snapshotCount?: number; lastRunOk?: boolean };
+    };
+    expect(overview.backup.mode).toBe("sqlite");
+    expect(overview.backup.snapshotCount).toBe(2);
+    expect(overview.backup.lastRunOk).toBe(true);
+
+    const metricsRes = await app.request(`${APP_ORIGIN}/api/metrics`, {
+      headers: { Cookie: adminCookie },
+    });
+    expect(metricsRes.status).toBe(200);
+    const metricsBody = await metricsRes.text();
+    expect(metricsBody).toMatch(/vexel_sqlite_backup_last_timestamp_seconds [1-9]\d*/);
+    expect(metricsBody).toContain("vexel_sqlite_backup_last_ok 1");
   });
 
   it("recovers crash-interrupted PENDING thumbnails on startup and marks invalid ones FAILED", async () => {
@@ -503,5 +541,203 @@ describe("Enterprise Resilience, Online Backups, Crash Recovery & Compression", 
       { key: "blobs/01930000-0000-7000-8000-000000000001", providerUploadId: "orphan-mpu-1" },
       { key: "blobs/01930000-0000-7000-8000-000000000002", providerUploadId: "orphan-mpu-2" },
     ]);
+  });
+
+  it("blocks cross-user share revoke upload-abort IDOR, suspended password reset, stale thumbnail overwrite, and backward-clock backup stall", async () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "vexel-audit-regressions-"));
+    cleanupPaths.push(tempDir);
+    const sqlitePath = join(tempDir, "db", "vexel.sqlite");
+    const env = parseEnv({
+      NODE_ENV: "test",
+      APP_URL: APP_ORIGIN,
+      DB_DRIVER: "sqlite",
+      SQLITE_PATH: sqlitePath,
+      STORAGE_DRIVER: "local",
+      DATA_DIR: tempDir,
+      SQLITE_BACKUP_ENABLED: "true",
+      SQLITE_BACKUP_INTERVAL_HOURS: "24",
+    });
+    const db = await initializeDatabase(env);
+    dbsToClose.push(db);
+    const storage = new LocalDiskAdapter(tempDir);
+    const { app } = createApp({ env, db, storage });
+
+    // 1. Setup Admin (User A) + Register User B
+    const setupRes = await app.request(`${APP_ORIGIN}/api/setup`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        name: "Owner Admin",
+        email: "owner@example.com",
+        password: "OwnerPassword123!",
+      }),
+    });
+    expect(setupRes.status).toBe(201);
+    const ownerCookie = extractCookiePair(setupRes.headers.get("set-cookie"));
+    const ownerJson = (await setupRes.json()) as { user: { id: string } };
+
+    // Enable open registration briefly to create User B
+    const settingsRes = await app.request(`${APP_ORIGIN}/api/admin/settings`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: ownerCookie },
+      body: JSON.stringify({ registrationMode: "OPEN" }),
+    });
+    expect(settingsRes.status).toBe(200);
+
+    const regBRes = await app.request(`${APP_ORIGIN}/api/auth/register`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        name: "Other Member",
+        email: "other@example.com",
+        password: "OtherPassword123!",
+      }),
+    });
+    expect(regBRes.status).toBe(201);
+    const otherCookie = extractCookiePair(regBRes.headers.get("set-cookie"));
+    const otherJson = (await regBRes.json()) as { user: { id: string } };
+
+    // 2. Anti-IDOR on revokeShare: User A creates EDITOR folder share + active guest upload session
+    const folderRes = await app.request(`${APP_ORIGIN}/api/nodes/folder`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: ownerCookie },
+      body: JSON.stringify({ name: "SharedUploads", parentId: null }),
+    });
+    expect(folderRes.status).toBe(201);
+    const folderJson = (await folderRes.json()) as { node: { id: string } };
+
+    const shareRes = await app.request(`${APP_ORIGIN}/api/shares`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: ownerCookie },
+      body: JSON.stringify({
+        nodeId: folderJson.node.id,
+        permission: "EDITOR",
+        allowDownload: true,
+      }),
+    });
+    expect(shareRes.status).toBe(201);
+    const shareJson = (await shareRes.json()) as { share: { id: string; token: string } };
+
+    const guestInitRes = await app.request(`${APP_ORIGIN}/api/uploads/init`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        fileName: "guest-file.txt",
+        mimeType: "text/plain",
+        totalSize: 1024,
+        parentId: null,
+        shareToken: shareJson.share.token,
+      }),
+    });
+    expect(guestInitRes.status).toBe(201);
+    const guestUploadJson = (await guestInitRes.json()) as { uploadId: string };
+
+    // User B tries to revoke User A's shareId -> must fail 404 AND keep User A's guest upload ACTIVE
+    const crossRevokeRes = await app.request(`${APP_ORIGIN}/api/shares/${shareJson.share.id}`, {
+      method: "DELETE",
+      headers: { Origin: APP_ORIGIN, Cookie: otherCookie },
+    });
+    expect(crossRevokeRes.status).toBe(404);
+    const stillActive = await db.repos.uploadSessions.findActive(guestUploadJson.uploadId);
+    expect(stillActive).not.toBeNull();
+    expect(stillActive?.status).toBe("ACTIVE");
+
+    // 3. Suspended user cannot consume password reset link (and token is not wasted)
+    const resetIssueRes = await app.request(
+      `${APP_ORIGIN}/api/admin/users/${otherJson.user.id}/reset-link`,
+      {
+        method: "POST",
+        headers: { Origin: APP_ORIGIN, Cookie: ownerCookie },
+      },
+    );
+    expect(resetIssueRes.status).toBe(201);
+    const resetIssueJson = (await resetIssueRes.json()) as { token: string };
+
+    // Suspend User B
+    const suspendRes = await app.request(`${APP_ORIGIN}/api/admin/users/${otherJson.user.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: ownerCookie },
+      body: JSON.stringify({ isActive: false }),
+    });
+    expect(suspendRes.status).toBe(200);
+
+    const resetAttemptRes = await app.request(`${APP_ORIGIN}/api/auth/reset-password`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: APP_ORIGIN },
+      body: JSON.stringify({
+        token: resetIssueJson.token,
+        newPassword: "NewHijackPassword123!",
+      }),
+    });
+    expect(resetAttemptRes.status).toBe(400);
+
+    // 4. Thumbnail expectedAttempts fencing prevents stale replica from overwriting newer claim
+    const fileId = Bun.randomUUIDv7();
+    await db.repos.nodes.insertFileNodeWithQuota({
+      id: fileId,
+      ownerId: ownerJson.user.id,
+      parentId: null,
+      type: "FILE",
+      name: "photo.png",
+      path: `/${fileId}/`,
+      size: 512,
+      mimeType: "image/png",
+      storageKey: `blobs/${fileId}`,
+      thumbnailStatus: "PENDING",
+    });
+    const claim1 = await db.repos.nodes.claimThumbnailJob({
+      ownerId: ownerJson.user.id,
+      nodeId: fileId,
+      leaseMs: 10_000,
+      now: 1_000_000,
+    });
+    expect(claim1.claimed).toBe(true);
+    expect(claim1.attempts).toBe(1);
+
+    // Replica B reclaims after lease expiry (attempts -> 2)
+    const claim2 = await db.repos.nodes.claimThumbnailJob({
+      ownerId: ownerJson.user.id,
+      nodeId: fileId,
+      leaseMs: 10_000,
+      now: 1_020_000,
+    });
+    expect(claim2.claimed).toBe(true);
+    expect(claim2.attempts).toBe(2);
+
+    // Stale Replica A (attempts=1) must be rejected by expectedAttempts
+    const staleUpdate = await db.repos.nodes.updateThumbnailState({
+      ownerId: ownerJson.user.id,
+      nodeId: fileId,
+      thumbnailStatus: "FAILED",
+      onlyFromStatuses: ["PROCESSING"],
+      expectedAttempts: 1,
+    });
+    expect(staleUpdate).toBe(false);
+
+    // Replica B (attempts=2) succeeds
+    const validUpdate = await db.repos.nodes.updateThumbnailState({
+      ownerId: ownerJson.user.id,
+      nodeId: fileId,
+      thumbnailStatus: "READY",
+      thumbnailKey: `thumbs/${fileId}.webp`,
+      onlyFromStatuses: ["PROCESSING"],
+      expectedAttempts: 2,
+    });
+    expect(validUpdate).toBe(true);
+
+    // 5. Backward clock jump in SqliteBackupManager does not pause auto-backups
+    expect(db.backup).toBeDefined();
+    expect(db.getBackupStatus).toBeDefined();
+    const futureNow = Date.now() + 2 * 60 * 60 * 1000;
+    const futureSnap = await db.backup?.({ force: true, now: futureNow });
+    expect(futureSnap).not.toBeNull();
+    const statusBefore = db.getBackupStatus?.(Date.now());
+    expect(statusBefore?.mode).toBe("sqlite");
+    if (statusBefore?.mode === "sqlite") {
+      expect(statusBefore.overdue).toBe(true);
+    }
+    // Auto-backup at real `now` (behind future snapshot) must NOT be skipped
+    const recoverySnap = await db.backup?.({ force: false, now: Date.now() });
+    expect(recoverySnap).not.toBeNull();
   });
 });

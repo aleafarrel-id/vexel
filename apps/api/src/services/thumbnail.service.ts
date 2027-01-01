@@ -315,6 +315,8 @@ export class ThumbnailService {
           ownerId: job.ownerId,
           nodeId: job.nodeId,
           thumbnailStatus: "FAILED",
+          onlyFromStatuses: ["PROCESSING"],
+          expectedAttempts: claimedAttempts,
         });
         return;
       }
@@ -330,6 +332,8 @@ export class ThumbnailService {
           ownerId: job.ownerId,
           nodeId: job.nodeId,
           thumbnailStatus: "FAILED",
+          onlyFromStatuses: ["PROCESSING"],
+          expectedAttempts: claimedAttempts,
         });
         return;
       }
@@ -370,6 +374,8 @@ export class ThumbnailService {
         nodeId: job.nodeId,
         thumbnailStatus: "READY",
         thumbnailKey: thumbKey,
+        onlyFromStatuses: ["PROCESSING"],
+        expectedAttempts: claimedAttempts,
       });
 
       // Clean up orphaned thumbnail if node was trashed/deleted concurrently during generation
@@ -405,6 +411,8 @@ export class ThumbnailService {
           ownerId: job.ownerId,
           nodeId: job.nodeId,
           thumbnailStatus: nextStatus,
+          onlyFromStatuses: ["PROCESSING"],
+          expectedAttempts: claimedAttempts,
         })
         .catch(() => undefined);
     }

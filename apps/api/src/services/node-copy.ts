@@ -537,7 +537,8 @@ export async function copyNodesSubtree(params: {
     } catch (err) {
       // Best-effort rollback so a mid-copy failure never leaves half-copied trees,
       // orphaned storage blobs, or inflated `users.storage_used`.
-      const keysToDelete = new Set<string>(writtenStorageKeys);
+      // Never delete `writtenStorageKeys` if DB rollback fails, or live rows would point to missing blobs.
+      const keysToDelete = new Set<string>();
       if (createdRootIds.length > 0) {
         const rollbackOutcome = await repos.nodes
           .permanentlyDeleteSubtrees({
@@ -547,9 +548,16 @@ export async function copyNodesSubtree(params: {
           })
           .catch(() => null);
         if (rollbackOutcome) {
+          for (const key of writtenStorageKeys) {
+            keysToDelete.add(key);
+          }
           for (const key of rollbackOutcome.blobKeysToDelete) {
             keysToDelete.add(key);
           }
+        }
+      } else {
+        for (const key of writtenStorageKeys) {
+          keysToDelete.add(key);
         }
       }
       if (keysToDelete.size > 0) {

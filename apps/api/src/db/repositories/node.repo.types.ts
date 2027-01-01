@@ -408,6 +408,7 @@ export interface NodeRepository {
     thumbnailStatus: ThumbnailStatus;
     thumbnailKey?: string | null | undefined;
     onlyFromStatuses?: readonly ThumbnailStatus[] | undefined;
+    expectedAttempts?: number | undefined;
     now?: number | undefined;
   }): Promise<boolean>;
   claimThumbnailJob(params: {

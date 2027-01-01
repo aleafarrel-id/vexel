@@ -1,4 +1,4 @@
-import { and, eq, lt, or } from "drizzle-orm";
+import { and, eq, lt, or, sql } from "drizzle-orm";
 import type { BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
 import { jobLocksPg } from "../schema/pg";
 import type { AnyPgDatabase } from "../schema/pg-client";
@@ -91,36 +91,80 @@ export function createSqliteJobLockRepository(db: BunSQLiteDatabase): JobLockRep
 
 export function createPgJobLockRepository(db: AnyPgDatabase): JobLockRepository {
   return {
-    async tryAcquireLease(jobName, instanceId, ttlMs, now = Date.now()) {
-      const lockedUntil = now + Math.max(1_000, ttlMs);
+    async tryAcquireLease(jobName, instanceId, ttlMs, now) {
+      const safeTtlMs = Math.max(1_000, Math.floor(ttlMs));
+      if (now !== undefined) {
+        const lockedUntil = now + safeTtlMs;
+        const rows = await db
+          .insert(jobLocksPg)
+          .values({
+            jobName,
+            lockedBy: instanceId,
+            lockedUntil,
+            updatedAt: now,
+          })
+          .onConflictDoUpdate({
+            target: jobLocksPg.jobName,
+            set: {
+              lockedBy: instanceId,
+              lockedUntil,
+              updatedAt: now,
+            },
+            where: or(lt(jobLocksPg.lockedUntil, now), eq(jobLocksPg.lockedBy, instanceId)),
+          })
+          .returning({ jobName: jobLocksPg.jobName });
+        return rows.length > 0;
+      }
+
+      // Use PostgreSQL server clock_timestamp() so NTP skew across replicas cannot steal leases early
+      const pgNowMs = sql<number>`(EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint`;
+      const pgLockedUntil = sql<number>`((EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint + ${safeTtlMs})`;
       const rows = await db
         .insert(jobLocksPg)
         .values({
           jobName,
           lockedBy: instanceId,
-          lockedUntil,
-          updatedAt: now,
+          lockedUntil: pgLockedUntil,
+          updatedAt: pgNowMs,
         })
         .onConflictDoUpdate({
           target: jobLocksPg.jobName,
           set: {
             lockedBy: instanceId,
-            lockedUntil,
-            updatedAt: now,
+            lockedUntil: pgLockedUntil,
+            updatedAt: pgNowMs,
           },
-          where: or(lt(jobLocksPg.lockedUntil, now), eq(jobLocksPg.lockedBy, instanceId)),
+          where: or(
+            sql`${jobLocksPg.lockedUntil} < ${pgNowMs}`,
+            eq(jobLocksPg.lockedBy, instanceId),
+          ),
         })
         .returning({ jobName: jobLocksPg.jobName });
       return rows.length > 0;
     },
 
-    async renewLease(jobName, instanceId, ttlMs, now = Date.now()) {
-      const lockedUntil = now + Math.max(1_000, ttlMs);
+    async renewLease(jobName, instanceId, ttlMs, now) {
+      const safeTtlMs = Math.max(1_000, Math.floor(ttlMs));
+      if (now !== undefined) {
+        const lockedUntil = now + safeTtlMs;
+        const rows = await db
+          .update(jobLocksPg)
+          .set({
+            lockedUntil,
+            updatedAt: now,
+          })
+          .where(and(eq(jobLocksPg.jobName, jobName), eq(jobLocksPg.lockedBy, instanceId)))
+          .returning({ jobName: jobLocksPg.jobName });
+        return rows.length > 0;
+      }
+
+      const pgNowMs = sql<number>`(EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint`;
+      const pgLockedUntil = sql<number>`((EXTRACT(EPOCH FROM clock_timestamp()) * 1000)::bigint + ${safeTtlMs})`;
       const rows = await db
         .update(jobLocksPg)
         .set({
-          lockedUntil,
-          updatedAt: now,
+          lockedUntil: pgLockedUntil,
+          updatedAt: pgNowMs,
         })
         .where(and(eq(jobLocksPg.jobName, jobName), eq(jobLocksPg.lockedBy, instanceId)))
         .returning({ jobName: jobLocksPg.jobName });

@@ -1366,6 +1366,9 @@ export function createPgNodeRepository(db: AnyPgDatabase): NodeRepository {
       if (params.onlyFromStatuses && params.onlyFromStatuses.length > 0) {
         whereConditions.push(inArray(nodesPg.thumbnailStatus, [...params.onlyFromStatuses]));
       }
+      if (params.expectedAttempts !== undefined) {
+        whereConditions.push(eq(nodesPg.thumbnailAttempts, params.expectedAttempts));
+      }
       const updated = await db
         .update(nodesPg)
         .set(setClause)

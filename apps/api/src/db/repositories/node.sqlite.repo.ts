@@ -1391,6 +1391,9 @@ export function createSqliteNodeRepository(db: BunSQLiteDatabase): NodeRepositor
       if (params.onlyFromStatuses && params.onlyFromStatuses.length > 0) {
         whereConditions.push(inArray(nodesSqlite.thumbnailStatus, [...params.onlyFromStatuses]));
       }
+      if (params.expectedAttempts !== undefined) {
+        whereConditions.push(eq(nodesSqlite.thumbnailAttempts, params.expectedAttempts));
+      }
       const updated = await db
         .update(nodesSqlite)
         .set(setClause)

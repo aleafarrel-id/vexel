@@ -6,22 +6,31 @@ import { createApp } from "./app";
 import { parseEnv } from "./config/env";
 import { hasExplicitAppSecret } from "./config/secret";
 import { initializeDatabase } from "./db";
+import { MAX_BACKUP_UPLOAD_BYTES, applyStagedSqliteRestore } from "./db/sqlite-backup";
 import { createStorageAdapter } from "./storage/factory";
 
 const env = parseEnv();
+const instanceId = Bun.randomUUIDv7();
 const logger = pino({
   level: env.LOG_LEVEL,
+  base: { instanceId },
+  timestamp: pino.stdTimeFunctions.isoTime,
 });
 
-const db = await initializeDatabase(env);
+const db = await initializeDatabase(env, logger);
 const storage = createStorageAdapter(env);
-const { app, instanceId, markDraining, thumbnailService, archiveInspector, housekeepingJob } =
-  createApp({
-    env,
-    db,
-    storage,
-    logger,
-  });
+const { app, markDraining, thumbnailService, archiveInspector, housekeepingJob } = createApp({
+  env,
+  db,
+  storage,
+  logger,
+  instanceId,
+  onRestoreRestart: () => {
+    setTimeout(() => {
+      void shutdown("RESTORE");
+    }, 200);
+  },
+});
 
 // Single-container production static serving (supports STATIC_DIR, ./public, or ./apps/web/dist)
 const candidateStaticDirs = [
@@ -69,6 +78,8 @@ const server = Bun.serve({
   port: env.PORT,
   // Prevent premature connection drops during slow chunked uploads, ZIP streaming, or Range seeks
   idleTimeout: 120,
+  // Match SqliteBackupManager's 512 MiB cap so large backup uploads reach Hono's structured 413 handler
+  maxRequestBodySize: MAX_BACKUP_UPLOAD_BYTES + 1024 * 1024,
   fetch: app.fetch,
 });
 
@@ -111,14 +122,12 @@ if (env.ENABLE_WORKERS) {
   // Prevent API-only replicas from running background sharp thumbnail jobs on upload
   void thumbnailService.stop();
   logger.info(
-    { instanceId },
     "Background workers disabled (ENABLE_WORKERS=false); running in API-only replica mode",
   );
 }
 
 logger.info(
   {
-    instanceId,
     host: env.HOST,
     port: server.port,
     dbDriver: env.DB_DRIVER,
@@ -148,7 +157,7 @@ async function shutdown(signal: string): Promise<void> {
   }
 
   logger.info(
-    { signal, instanceId, timeoutMs: env.SHUTDOWN_TIMEOUT_MS },
+    { signal, timeoutMs: env.SHUTDOWN_TIMEOUT_MS },
     "Draining traffic and shutting down Vexel server gracefully",
   );
 
@@ -156,8 +165,20 @@ async function shutdown(signal: string): Promise<void> {
   markDraining();
   archiveInspector.abortAll();
 
-  // 2. Stop accepting new HTTP connections and wait for active requests to finish before stopping workers
-  await server.stop();
+  // 2. Stop accepting new HTTP connections; bound drain grace so active download/video streams
+  // never stall restore shutdown into forceExitTimer before db.close() & applyStagedSqliteRestore().
+  const httpDrainGraceMs = signal === "RESTORE" ? 2_000 : 5_000;
+  let drainTimer: ReturnType<typeof setTimeout> | null = null;
+  await Promise.race([
+    server.stop(),
+    new Promise<void>((resolveRace) => {
+      drainTimer = setTimeout(() => {
+        void server.stop(true);
+        resolveRace();
+      }, httpDrainGraceMs);
+    }),
+  ]);
+  if (drainTimer) clearTimeout(drainTimer);
 
   // 3. Stop housekeeping scheduler and drain in-flight housekeeping & thumbnail jobs
   const remainingWorkerTimeout = Math.max(
@@ -171,11 +192,25 @@ async function shutdown(signal: string): Promise<void> {
 
   // 4. Release any job_locks leases still held by this instance
   await db.repos.jobLocks.releaseAllForInstance(instanceId).catch((err: unknown) => {
-    logger.warn({ err, instanceId }, "Failed to release job_locks leases during shutdown");
+    logger.warn({ err }, "Failed to release job_locks leases during shutdown");
   });
 
   // 5. Checkpoint SQLite WAL (truncate) / close Postgres pool cleanly
   await db.close();
+
+  // 6. Apply any staged SQLite restore atomically now that all DB handles are closed
+  if (env.DB_DRIVER === "sqlite" && env.SQLITE_PATH !== ":memory:") {
+    try {
+      applyStagedSqliteRestore(resolve(env.SQLITE_PATH), logger);
+    } catch (err: unknown) {
+      logger.error(
+        { err, signal },
+        "Failed to apply staged SQLite restore during shutdown; boot-time recovery will retry",
+      );
+      clearTimeout(forceExitTimer);
+      process.exit(1);
+    }
+  }
 
   clearTimeout(forceExitTimer);
   process.exit(0);

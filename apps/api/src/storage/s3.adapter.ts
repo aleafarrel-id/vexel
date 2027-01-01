@@ -64,8 +64,10 @@ function isS3NotFoundError(err: unknown): boolean {
     record.$metadata?.httpStatusCode === 404 ||
     record.name === "NotFound" ||
     record.name === "NoSuchKey" ||
+    record.name === "NoSuchUpload" ||
     record.Code === "NoSuchKey" ||
-    record.Code === "NotFound"
+    record.Code === "NotFound" ||
+    record.Code === "NoSuchUpload"
   );
 }
 
