@@ -252,6 +252,24 @@ export function createAdminRoutes(deps: AdminRouteDeps) {
         async (c) => {
           const actor = c.get("user");
           const { name } = c.req.valid("param");
+          if (c.req.method === "HEAD") {
+            const stat = adminService.statBackupDownload(name);
+            const disposition = resolveContentDisposition({
+              mimeType: "application/octet-stream",
+              fileName: stat.fileName,
+              forceDownload: true,
+            });
+            return new Response(null, {
+              status: 200,
+              headers: {
+                "Content-Type": disposition.safeContentType,
+                "Content-Disposition": disposition.contentDispositionHeader,
+                "Content-Length": String(stat.sizeBytes),
+                "Cache-Control": "private, no-store",
+                ...disposition.securityHeaders,
+              },
+            });
+          }
           const download = adminService.openBackupDownload(name);
           const disposition = resolveContentDisposition({
             mimeType: "application/octet-stream",

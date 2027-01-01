@@ -1100,12 +1100,19 @@ export class ShareService {
     }
     this.assertWithinScope({ targetNode: node, rootNode: ctx.rootNode, operation: "delete" });
 
-    await this.repos.nodes.trashSubtrees({
+    const trashedCount = await this.repos.nodes.trashSubtrees({
       ownerId: ctx.rootNode.ownerId,
       nodeIds: [nodeId],
       rootPaths: [node.path],
       scopeRootId: ctx.rootNode.id,
     });
+    if (trashedCount === 0) {
+      throw new AppError(
+        "NODE_OUT_OF_SHARE_SCOPE",
+        403,
+        "Item is no longer within the shared scope.",
+      );
+    }
 
     // Abort any active uploads targeting the trashed folder or nested shares inside it.
     const trashed = await this.repos.nodes.findByIdForOwner(ctx.rootNode.ownerId, nodeId);

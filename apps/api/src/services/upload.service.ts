@@ -556,6 +556,14 @@ export class UploadService {
           await this.repos.uploadSessions.reopenClaimed(session.id).catch(() => undefined);
         } else {
           await this.repos.uploadSessions.markAborted(session.id).catch(() => undefined);
+          if (session.providerUploadId) {
+            await this.storage
+              .abortMultipartUpload({
+                key: session.storageKey,
+                providerUploadId: session.providerUploadId,
+              })
+              .catch(() => undefined);
+          }
         }
       }
       throw err;
@@ -586,9 +594,25 @@ export class UploadService {
       // On PostgreSQL, `upload_sessions.parent_id` uses `ON DELETE SET NULL`, so if the target
       // folder was permanently deleted mid-upload, `session.parentId` becomes `null` - reject
       // immediately instead of letting the file escape into the owner's private drive root (`/`).
-      if (params.shareCtx && session.parentId === null) {
-        await cleanupOrphanedBlob();
-        throw new AppError("NODE_NOT_FOUND", 404, "Destination folder is no longer available.");
+      if (params.shareCtx) {
+        if (session.parentId === null) {
+          await cleanupOrphanedBlob();
+          throw new AppError("NODE_NOT_FOUND", 404, "Destination folder is no longer available.");
+        }
+        // Re-verify the share was not revoked or downgraded to VIEWER during multipart assembly.
+        const currentShare = await this.repos.shares.findById(params.shareCtx.share.id);
+        if (
+          !currentShare ||
+          currentShare.permission !== "EDITOR" ||
+          (currentShare.expiresAt !== null && currentShare.expiresAt <= Date.now())
+        ) {
+          await cleanupOrphanedBlob();
+          throw new AppError(
+            "FORBIDDEN",
+            403,
+            "Upload permission is no longer valid for this share link.",
+          );
+        }
       }
 
       // Re-verify destination folder still exists and remains within ShareScope
@@ -670,19 +694,26 @@ export class UploadService {
         );
       }
 
-      if (shouldGenerateThumb && this.thumbnailService) {
-        // Best-effort local enqueue: if this replica has ENABLE_WORKERS=false, is shutting down,
-        // or its local queue is saturated, intentionally leave thumbnailStatus as "PENDING" so
-        // worker replicas and HousekeepingJob's recoverStuckThumbnails can process it.
-        this.thumbnailService.enqueue({
-          nodeId: insertOutcome.node.id,
-          ownerId: params.ownerId,
-          storageKey: session.storageKey,
-          mimeType: session.mimeType,
-        });
+      const committedNode = insertOutcome.node;
+      // Post-commit steps sit outside the orphan-cleanup catch so a committed DB row's blob
+      // can never be deleted after transaction commit.
+      try {
+        if (shouldGenerateThumb && this.thumbnailService) {
+          // Best-effort local enqueue: if this replica has ENABLE_WORKERS=false, is shutting down,
+          // or its local queue is saturated, intentionally leave thumbnailStatus as "PENDING" so
+          // worker replicas and HousekeepingJob's recoverStuckThumbnails can process it.
+          this.thumbnailService.enqueue({
+            nodeId: committedNode.id,
+            ownerId: params.ownerId,
+            storageKey: session.storageKey,
+            mimeType: session.mimeType,
+          });
+        }
+      } catch {
+        // Non-fatal: HousekeepingJob recovers PENDING thumbnails.
       }
 
-      return toNodeDto(insertOutcome.node);
+      return toNodeDto(committedNode);
     } catch (err) {
       await cleanupOrphanedBlob();
       throw err;

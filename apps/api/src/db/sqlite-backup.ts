@@ -92,6 +92,7 @@ export interface SqliteBackupManager {
   isRestoreScheduled(): boolean;
   list(): AdminBackupEntryDto[];
   create(options?: SqliteBackupCreateOptions): Promise<AdminBackupEntryDto | null>;
+  statDownload(name: string): { readonly fileName: string; readonly sizeBytes: number };
   openDownload(name: string): SqliteBackupDownloadHandle;
   delete(name: string): Promise<void>;
   importStream(params: {
@@ -631,7 +632,16 @@ export function createSqliteBackupManager(deps: SqliteBackupManagerDeps): Sqlite
     }
   }
 
-  function createSnapshotUnlocked(options?: SqliteBackupCreateOptions): AdminBackupEntryDto | null {
+  function getLiveDbAndWalSizeBytes(): number {
+    const dbBytes = existsSync(resolvedSqlitePath) ? lstatSync(resolvedSqlitePath).size : 0;
+    const walPath = `${resolvedSqlitePath}-wal`;
+    const walBytes = existsSync(walPath) ? lstatSync(walPath).size : 0;
+    return dbBytes + walBytes;
+  }
+
+  function createSnapshotUnlocked(
+    options?: SqliteBackupCreateOptions & { readonly skipPrune?: boolean | undefined },
+  ): AdminBackupEntryDto | null {
     if (isMemoryDb) return null;
     const origin = options?.origin ?? "snapshot";
     if (!deps.enabled && !options?.force && origin === "snapshot") return null;
@@ -663,7 +673,7 @@ export function createSqliteBackupManager(deps: SqliteBackupManagerDeps): Sqlite
         }
       }
 
-      const currentDbSize = existsSync(resolvedSqlitePath) ? lstatSync(resolvedSqlitePath).size : 0;
+      const currentDbSize = getLiveDbAndWalSizeBytes();
       assertDiskHeadroom(resolvedBackupDir, currentDbSize + DISK_HEADROOM_MIN_BYTES);
 
       finalName = allocateUniqueBackupName(prefix, nowMs);
@@ -717,10 +727,12 @@ export function createSqliteBackupManager(deps: SqliteBackupManagerDeps): Sqlite
       throw err;
     }
 
-    if (origin === "snapshot") {
-      pruneOriginSnapshots("snapshot", deps.retentionCount);
-    } else {
-      pruneOriginSnapshots("pre-restore", MAX_RETAINED_AUXILIARY_SNAPSHOTS);
+    if (!options?.skipPrune) {
+      if (origin === "snapshot") {
+        pruneOriginSnapshots("snapshot", deps.retentionCount);
+      } else {
+        pruneOriginSnapshots("pre-restore", MAX_RETAINED_AUXILIARY_SNAPSHOTS);
+      }
     }
 
     const st = lstatSync(finalPath);
@@ -777,6 +789,15 @@ export function createSqliteBackupManager(deps: SqliteBackupManagerDeps): Sqlite
       if (isMemoryDb) return null;
       if (restoreScheduled) return null;
       return withMutationLock(() => createSnapshotUnlocked(options));
+    },
+
+    statDownload(name) {
+      assertNotMemoryDb();
+      const resolved = resolveSafeSnapshotPath(name);
+      return {
+        fileName: name,
+        sizeBytes: resolved.sizeBytes,
+      };
     },
 
     openDownload(name) {
@@ -980,18 +1001,19 @@ export function createSqliteBackupManager(deps: SqliteBackupManagerDeps): Sqlite
         validateSqliteBackupFile(resolved.fullPath, deps.migrationsFolder);
 
         const dbDir = dirname(resolvedSqlitePath);
-        const currentDbSize = existsSync(resolvedSqlitePath)
-          ? lstatSync(resolvedSqlitePath).size
-          : 0;
+        const currentDbSize = getLiveDbAndWalSizeBytes();
         const combinedRequiredBytes = resolved.sizeBytes + currentDbSize + DISK_HEADROOM_MIN_BYTES;
         assertDiskHeadroom(dbDir, combinedRequiredBytes);
         assertDiskHeadroom(resolvedBackupDir, combinedRequiredBytes);
 
-        // 1. Always create a mandatory pre-restore safety snapshot before touching staging
+        // 1. Always create a mandatory pre-restore safety snapshot before touching staging.
+        // Defer pruning until after `copyFileSync` so restoring the oldest pre-restore snapshot
+        // cannot delete the target file before it is staged.
         const safetySnapshot = createSnapshotUnlocked({
           force: true,
           now,
           origin: "pre-restore",
+          skipPrune: true,
         });
 
         // 2. Stage copy inside dirname(sqlitePath) (same filesystem -> zero EXDEV on atomic swap)
@@ -1021,6 +1043,7 @@ export function createSqliteBackupManager(deps: SqliteBackupManagerDeps): Sqlite
           throw err;
         }
 
+        pruneOriginSnapshots("pre-restore", MAX_RETAINED_AUXILIARY_SNAPSHOTS);
         restoreScheduled = true;
         return { preRestoreBackupName: safetySnapshot?.name ?? null };
       });

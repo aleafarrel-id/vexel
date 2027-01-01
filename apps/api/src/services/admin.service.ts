@@ -426,6 +426,13 @@ export class AdminService {
     return created;
   }
 
+  public statBackupDownload(name: string): {
+    readonly fileName: string;
+    readonly sizeBytes: number;
+  } {
+    return this.requireSqliteBackups().statDownload(name);
+  }
+
   public openBackupDownload(name: string): SqliteBackupDownloadHandle {
     return this.requireSqliteBackups().openDownload(name);
   }
