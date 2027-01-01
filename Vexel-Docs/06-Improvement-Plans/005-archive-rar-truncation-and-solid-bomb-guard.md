@@ -16,7 +16,7 @@ tags:
 
 # Plan 005: Fix RAR Stream Silent Truncation & Solid-Archive Compression Ratio Bypass
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `005` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `005` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 13c3094..HEAD -- apps/api/src/services/archive-rar-reader.ts apps/api/src/__tests__/archive-rar.security.test.ts`
 > *(Note: `archive-rar-reader.ts` and `archive-rar.security.test.ts` were added in the working tree at planning time. Compare the "Current state" excerpts below against live files before editing; on a mismatch, treat it as a STOP condition.)*
@@ -158,7 +158,7 @@ Add tests in `apps/api/src/__tests__/archive-rar.security.test.ts`:
 ## STOP conditions
 
 Stop and report back if:
-- `extractRarEntryStream`'s `proc.exited` hangs on Windows/Linux after `stdout` closes because `stderr` is still open — verify `drainAndDiscardStream(proc.stderr)` completes cleanly and report if not.
+- `extractRarEntryStream`'s `proc.exited` hangs on Windows/Linux after `stdout` closes because `stderr` is still open - verify `drainAndDiscardStream(proc.stderr)` completes cleanly and report if not.
 - A step's verification fails twice after a reasonable fix attempt.
 
 ## Maintenance notes

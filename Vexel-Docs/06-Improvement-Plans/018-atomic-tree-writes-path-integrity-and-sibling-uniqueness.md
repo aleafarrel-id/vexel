@@ -51,11 +51,11 @@ Four severe file-manager tree integrity defects currently allow concurrent opera
 
 ## Current state
 
-- `apps/api/src/db/schema/pg.ts:105-140`, `apps/api/src/db/schema/sqlite.ts:95-118` — `nodes` table has no `name_normalized` column or partial unique index on active siblings.
-- `apps/api/src/db/repositories/node.pg.repo.ts:220-637`, `apps/api/src/db/repositories/node.sqlite.repo.ts:224-639` — only `moveSubtrees` acquires `vexel_move_<ownerId>`; `insertFileNodeWithQuota`, `createFolderNode`, `renameNode`, `trashSubtrees`, `restoreSubtrees`, and `permanentlyDeleteSubtrees` do not unify parent re-verification and path computation inside the lock.
-- `apps/api/src/services/node.service.ts:180-247, 404-476` — sibling conflict check outside tx; `permanentlyDeleteNodes` does not enforce `deletedAt !== null`; post-commit `storage.deleteMany()` is unguarded.
-- `apps/api/src/services/upload.service.ts:520-564` — `completeUpload` trusts pre-read `parentPath` and does not re-check `MAX_FOLDER_DEPTH`.
-- `apps/api/src/services/share.service.ts:873-949` — `createGuestFolder` and `renameGuestNode` perform scope checks outside the DB write transaction.
+- `apps/api/src/db/schema/pg.ts:105-140`, `apps/api/src/db/schema/sqlite.ts:95-118` - `nodes` table has no `name_normalized` column or partial unique index on active siblings.
+- `apps/api/src/db/repositories/node.pg.repo.ts:220-637`, `apps/api/src/db/repositories/node.sqlite.repo.ts:224-639` - only `moveSubtrees` acquires `vexel_move_<ownerId>`; `insertFileNodeWithQuota`, `createFolderNode`, `renameNode`, `trashSubtrees`, `restoreSubtrees`, and `permanentlyDeleteSubtrees` do not unify parent re-verification and path computation inside the lock.
+- `apps/api/src/services/node.service.ts:180-247, 404-476` - sibling conflict check outside tx; `permanentlyDeleteNodes` does not enforce `deletedAt !== null`; post-commit `storage.deleteMany()` is unguarded.
+- `apps/api/src/services/upload.service.ts:520-564` - `completeUpload` trusts pre-read `parentPath` and does not re-check `MAX_FOLDER_DEPTH`.
+- `apps/api/src/services/share.service.ts:873-949` - `createGuestFolder` and `renameGuestNode` perform scope checks outside the DB write transaction.
 
 ## Commands you will need
 
@@ -82,8 +82,8 @@ Four severe file-manager tree integrity defects currently allow concurrent opera
 - `Vexel-Docs/03-Reference/Database-Schema-and-Repositories.md` & `Vexel-Docs/06-Improvement-Plans/README.md`
 
 **Out of scope**:
-- Character-level filename sanitization rules (BiDi, surrogates, Windows names) — handled in [[019-filename-sanitization-unicode-surrogates-bidi-and-copy-safety|Plan 019]].
-- Copy rollback & S3 `CopyObjectCommand` optimization — handled in [[019-filename-sanitization-unicode-surrogates-bidi-and-copy-safety|Plan 019]].
+- Character-level filename sanitization rules (BiDi, surrogates, Windows names) - handled in [[019-filename-sanitization-unicode-surrogates-bidi-and-copy-safety|Plan 019]].
+- Copy rollback & S3 `CopyObjectCommand` optimization - handled in [[019-filename-sanitization-unicode-surrogates-bidi-and-copy-safety|Plan 019]].
 
 ## Git workflow
 
@@ -118,7 +118,7 @@ Work on `main` or branch `fix/018-atomic-tree-and-sibling-uniqueness`. Commit cl
 
 ### Step 3: Enforce Trash-only permanent delete & resilient post-commit storage cleanup
 - In `NodeService.permanentlyDeleteNodes()` (`node.service.ts:431-455`):
-  - Reject or ignore non-trashed nodes (specifically return `400 INVALID_OPERATION` or `404 NODE_NOT_FOUND` if a caller attempts to permanently delete an active node that is not in Trash — match existing API contract and verify frontend Trash flows still work).
+  - Reject or ignore non-trashed nodes (specifically return `400 INVALID_OPERATION` or `404 NODE_NOT_FOUND` if a caller attempts to permanently delete an active node that is not in Trash - match existing API contract and verify frontend Trash flows still work).
 - In `permanentlyDeleteNodes()` and `emptyTrash()` (`node.service.ts:447-476`):
   - Wrap each storage cleanup batch (`storage.deleteMany(...)`) and `thumbnailCache.delete(...)` in resilient error handling: continue cleaning all remaining batches and cache entries even if one batch fails, log structured Pino errors with the exact failed `storageKey`s so operators/housekeeping can reconcile them, and never turn an already-committed DB deletion into a misleading `500` that breaks retries.
 - **Verify**: `bun test apps/api/src/__tests__/backend-hardening.test.ts apps/api/src/__tests__/enterprise-resilience.test.ts`

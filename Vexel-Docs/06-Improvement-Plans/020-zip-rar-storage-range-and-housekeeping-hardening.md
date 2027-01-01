@@ -56,14 +56,14 @@ Several backend streaming, archive, storage-adapter, and background-job edge cas
 
 ## Current state
 
-- `apps/api/src/services/archive-zip.ts:21-33, 112-137, 224-265` — case-sensitive `Range` & `416` on multi-range; case-sensitive `usedEntryNames`, no dir-vs-file check, broken prefix disambiguation, empty folders omitted, unbounded subtree query.
-- `apps/api/src/services/archive-zip-reader.ts:307-311, 367-395` — silent `break` on bad CD signature; `totalUncompressedSize` incremented before dedup; dir/file key collision.
-- `apps/api/src/services/archive-rar-reader.ts:226-269, 690` — missing mixed-attr symlink/hardlink checks; `7zz e -so` concatenates duplicate RAR entry paths; pre-dedup size inflation.
-- `apps/api/src/storage/local.adapter.ts:335-352` — `Bun.write(partPath, ...)` can recreate aborted upload dir and overwrites non-atomically.
-- `apps/api/src/storage/s3.adapter.ts:624-644`, `apps/api/src/services/upload.service.ts:473-482` — unmapped S3 multipart client errors and `reopenClaimed()` on `NoSuchUpload`.
-- `apps/api/src/db/repositories/node.sqlite.repo.ts:965-975`, `apps/api/src/db/repositories/node.pg.repo.ts:960-970` — `listExpiredTrashedRoots` missing `TRASH_ROOT_ONLY_SQL`.
-- `apps/api/src/services/thumbnail.service.ts:154-189, 371-394` — deterministic Sharp failures stay `PENDING`; concurrent client thumbnail writes can orphan the losing key.
-- `apps/api/src/services/share.service.ts:154-160, 606-620` — `assertNodeWithinShareScope` raw `startsWith`; eager `buildArchiveZipStream` before `atomicIncrementDownload()`.
+- `apps/api/src/services/archive-zip.ts:21-33, 112-137, 224-265` - case-sensitive `Range` & `416` on multi-range; case-sensitive `usedEntryNames`, no dir-vs-file check, broken prefix disambiguation, empty folders omitted, unbounded subtree query.
+- `apps/api/src/services/archive-zip-reader.ts:307-311, 367-395` - silent `break` on bad CD signature; `totalUncompressedSize` incremented before dedup; dir/file key collision.
+- `apps/api/src/services/archive-rar-reader.ts:226-269, 690` - missing mixed-attr symlink/hardlink checks; `7zz e -so` concatenates duplicate RAR entry paths; pre-dedup size inflation.
+- `apps/api/src/storage/local.adapter.ts:335-352` - `Bun.write(partPath, ...)` can recreate aborted upload dir and overwrites non-atomically.
+- `apps/api/src/storage/s3.adapter.ts:624-644`, `apps/api/src/services/upload.service.ts:473-482` - unmapped S3 multipart client errors and `reopenClaimed()` on `NoSuchUpload`.
+- `apps/api/src/db/repositories/node.sqlite.repo.ts:965-975`, `apps/api/src/db/repositories/node.pg.repo.ts:960-970` - `listExpiredTrashedRoots` missing `TRASH_ROOT_ONLY_SQL`.
+- `apps/api/src/services/thumbnail.service.ts:154-189, 371-394` - deterministic Sharp failures stay `PENDING`; concurrent client thumbnail writes can orphan the losing key.
+- `apps/api/src/services/share.service.ts:154-160, 606-620` - `assertNodeWithinShareScope` raw `startsWith`; eager `buildArchiveZipStream` before `atomicIncrementDownload()`.
 
 ## Commands you will need
 
@@ -92,7 +92,7 @@ Several backend streaming, archive, storage-adapter, and background-job edge cas
 - `Vexel-Docs/03-Reference/Archive-Preview-Specification.md` & `Vexel-Docs/06-Improvement-Plans/README.md`
 
 **Out of scope**:
-- 0-byte file uploads (requires a separate schema decision on PG `CHECK (total_size > 0)` and frontend empty-file UX — tracked explicitly in "Maintenance notes" below as a deliberate product decision).
+- 0-byte file uploads (requires a separate schema decision on PG `CHECK (total_size > 0)` and frontend empty-file UX - tracked explicitly in "Maintenance notes" below as a deliberate product decision).
 - Frontend UI changes (handled in [[021-frontend-dnd-dropzone-upload-queue-and-share-parity|Plan 021]] and [[022-frontend-dialogs-picker-selection-shortcuts-and-preview-hygiene|Plan 022]]).
 
 ## Git workflow
@@ -105,7 +105,7 @@ Work on `main` or branch `fix/020-archive-storage-range-hardening`. Commit clean
 - In `apps/api/src/services/archive-zip.ts`:
   - Pass a hard SQL `limit` (e.g., `MAX_ARCHIVE_NODES = MAX_ARCHIVE_FILES + 5000`) to `listActiveSubtreeNodes()` so 100k empty folders cannot exhaust RAM.
   - Track both **case-insensitive file paths** (`usedPathsLower`) and **directory prefix paths** (`usedDirPrefixesLower`) so neither `Notes.txt` vs `notes.txt` nor file `docs` vs folder `docs/a.txt` can collide.
-  - Disambiguate colliding root selections cleanly by suffixing the colliding top-level item stem (`Notes (2).txt`, `docs (2)/a.txt`) in a bounded loop until unique case-insensitively — never prepending random hex onto parent folder paths without re-checking.
+  - Disambiguate colliding root selections cleanly by suffixing the colliding top-level item stem (`Notes (2).txt`, `docs (2)/a.txt`) in a bounded loop until unique case-insensitively - never prepending random hex onto parent folder paths without re-checking.
   - Emit empty directory entries (`path + "/"` with 0-byte `fflate` entry) for empty selected folders / empty subfolders so empty folders are preserved in ZIP downloads.
   - In `parseByteRange()`: match `bytes=` case-insensitively (`/^bytes=/i`), and when a multi-range header (contains `,`) is received, return an explicit "ignore range -> serve 200 OK" outcome rather than `416` per RFC 9110 §14.1.2.
 - **Verify**: `bun test apps/api/src/__tests__/backend-hardening.test.ts apps/api/src/__tests__/enterprise-resilience.test.ts`

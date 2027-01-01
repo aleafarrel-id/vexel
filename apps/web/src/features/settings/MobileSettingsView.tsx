@@ -69,7 +69,7 @@ const VIEW_MODE_LABELS = {
 
 /**
  * Isolated leaf subscriber so theme/view changes only re-render the single
- * Appearance subtitle text — never the entire settings tree or closed modal.
+ * Appearance subtitle text - never the entire settings tree or closed modal.
  */
 function MobileAppearanceSubtitle() {
   const themePreference = useThemeStore((s) => s.preference);

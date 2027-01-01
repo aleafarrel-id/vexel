@@ -23,8 +23,8 @@ related:
 # Archive Preview & Single-File Streaming Specification
 
 > [!abstract] Delivery Status
-> - **Phase 1 — Pure-TypeScript `.zip` (ZIP & ZIP64 Range-Read):** **Implemented & Verified** (zero external binaries, zero `/tmp` writes, zero DB migrations).
-> - **Phase 2 — Hardened `.rar` (RAR4 & RAR5 via `7zz`):** **Implemented & Verified (Enabled by Default)** — official standalone `7zz` (`amd64` + `arm64`) is bundled in `docker/Dockerfile` and enabled by default in `system_settings` (`archive_rar_enabled = true`, `archive_rar_max_bytes = 100 MiB`). Administrators can toggle RAR preview and adjust size limits live from **Settings → Administration → Workspace → Archive preview** with zero container restarts or `.env` configuration. If `7zz`/`7z` is absent on a bare-metal host, RAR gracefully degrades to `501 ARCHIVE_FORMAT_DISABLED`.
+> - **Phase 1 - Pure-TypeScript `.zip` (ZIP & ZIP64 Range-Read):** **Implemented & Verified** (zero external binaries, zero `/tmp` writes, zero DB migrations).
+> - **Phase 2 - Hardened `.rar` (RAR4 & RAR5 via `7zz`):** **Implemented & Verified (Enabled by Default)** - official standalone `7zz` (`amd64` + `arm64`) is bundled in `docker/Dockerfile` and enabled by default in `system_settings` (`archive_rar_enabled = true`, `archive_rar_max_bytes = 100 MiB`). Administrators can toggle RAR preview and adjust size limits live from **Settings → Administration → Workspace → Archive preview** with zero container restarts or `.env` configuration. If `7zz`/`7z` is absent on a bare-metal host, RAR gracefully degrades to `501 ARCHIVE_FORMAT_DISABLED`.
 
 ---
 

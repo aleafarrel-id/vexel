@@ -17,7 +17,7 @@ tags:
 
 # Plan 015: Frontend Session Cache Hygiene, Folder Upload Races & Public Share Caching
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `015` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `015` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 42594ff..HEAD -- apps/web/src/features/auth/auth.queries.ts apps/web/src/features/drive/DriveWorkspaceShell.tsx apps/web/src/lib/client-thumbnail.ts apps/web/src/lib/upload-engine.ts apps/web/src/features/uploads/UploadQueueCard.tsx apps/web/src/pages/PublicSharePage.tsx apps/web/src/features/public-share/PublicShareWorkspace.tsx`
 > If any in-scope file changed since `42594ff`, compare "Current state" excerpts against live code before proceeding; on mismatch, treat as a STOP condition.
@@ -45,12 +45,12 @@ Five frontend state-lifecycle and cache-hygiene bugs remain on multi-user browse
 
 ## Current state
 
-- `apps/web/src/features/auth/auth.queries.ts:83-130` — `useLogin` and `useRegister` do not call `cleanupSessionCaches()`.
-- `apps/web/src/features/drive/DriveWorkspaceShell.tsx:280-303` — 401 redirect path does not call `cleanupSessionCaches()`.
-- `apps/web/src/lib/client-thumbnail.ts:102-109, 162-163, 253-260` — `clearClientThumbnailCache()` leaves `inFlightCache` running; `entry.subscribers === 0` does not immediately evict from `inFlightCache`.
-- `apps/web/src/lib/upload-engine.ts:278-289, 522-599` — `createOrLookupSingleFolder` stops after 1 page; `ensureFolderPath` ignores `AbortSignal`; `sharedFolderCache` has no `sessionEpoch` guard.
-- `apps/web/src/features/uploads/UploadQueueCard.tsx:295-302` — `handlePageHide` ignores `event.persisted` and omits `status === "error"` tasks with live `uploadId`.
-- `apps/web/src/pages/PublicSharePage.tsx:28` & `apps/web/src/features/public-share/PublicShareWorkspace.tsx:335-345` — missing `version` arg and missing `publicShareKeys.info(token)` invalidation on `SHARE_NOT_FOUND`.
+- `apps/web/src/features/auth/auth.queries.ts:83-130` - `useLogin` and `useRegister` do not call `cleanupSessionCaches()`.
+- `apps/web/src/features/drive/DriveWorkspaceShell.tsx:280-303` - 401 redirect path does not call `cleanupSessionCaches()`.
+- `apps/web/src/lib/client-thumbnail.ts:102-109, 162-163, 253-260` - `clearClientThumbnailCache()` leaves `inFlightCache` running; `entry.subscribers === 0` does not immediately evict from `inFlightCache`.
+- `apps/web/src/lib/upload-engine.ts:278-289, 522-599` - `createOrLookupSingleFolder` stops after 1 page; `ensureFolderPath` ignores `AbortSignal`; `sharedFolderCache` has no `sessionEpoch` guard.
+- `apps/web/src/features/uploads/UploadQueueCard.tsx:295-302` - `handlePageHide` ignores `event.persisted` and omits `status === "error"` tasks with live `uploadId`.
+- `apps/web/src/pages/PublicSharePage.tsx:28` & `apps/web/src/features/public-share/PublicShareWorkspace.tsx:335-345` - missing `version` arg and missing `publicShareKeys.info(token)` invalidation on `SHARE_NOT_FOUND`.
 
 ## Commands you will need
 

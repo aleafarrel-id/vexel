@@ -16,7 +16,7 @@ tags:
 
 # Plan 009: Close Residual Security & Correctness Gaps from Plans 001–006
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `009` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `009` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 42594ff..HEAD -- apps/api/src/app.ts apps/api/src/routes/shares.route.ts apps/api/src/db/index.ts apps/api/src/storage/s3.adapter.ts apps/api/src/services/archive-rar-reader.ts apps/api/src/services/archive-inspector.service.ts .github/workflows/docker-publish.yml`
 > If any in-scope file changed since `42594ff`, compare "Current state" excerpts against live code before proceeding; on mismatch, treat as a STOP condition.
@@ -42,12 +42,12 @@ A post-remediation adversarial audit of Plans `001`–`006` uncovered six concre
 
 ## Current state
 
-- `apps/api/src/app.ts:62-64` & `apps/api/src/routes/shares.route.ts:56-105` — one `shareRateLimiter` shared across unlock and archive endpoints; archive limiters lack coarse per-IP caps.
-- `apps/api/src/db/index.ts:127-146` — line 133 `if (url.includes("sslmode=require"))` precedes lines 136–138 `PUBLIC_CA_CLOUD_TLS_HOST_SUFFIXES`.
-- `apps/api/src/storage/s3.adapter.ts:201, 239, 540-549` — only `initMultipartUpload` normalizes `ContentType` against `SAFE_INLINE_MIME_TYPES`; `putStream` uses raw `params.mimeType`.
-- `apps/api/src/services/archive-rar-reader.ts:250-290, 717-763` — per-entry ratio only; no `cancelled` boolean guard in `extractRarEntryStream`.
-- `apps/api/src/services/archive-inspector.service.ts:213-221` — `abortAll()` aborts current controllers without setting a `draining` flag.
-- `.github/workflows/docker-publish.yml:113-127` — unconditionally emits `:MAJOR.MINOR`, `:MAJOR`, and `:latest` for all semver tags including prereleases (`* - *`).
+- `apps/api/src/app.ts:62-64` & `apps/api/src/routes/shares.route.ts:56-105` - one `shareRateLimiter` shared across unlock and archive endpoints; archive limiters lack coarse per-IP caps.
+- `apps/api/src/db/index.ts:127-146` - line 133 `if (url.includes("sslmode=require"))` precedes lines 136–138 `PUBLIC_CA_CLOUD_TLS_HOST_SUFFIXES`.
+- `apps/api/src/storage/s3.adapter.ts:201, 239, 540-549` - only `initMultipartUpload` normalizes `ContentType` against `SAFE_INLINE_MIME_TYPES`; `putStream` uses raw `params.mimeType`.
+- `apps/api/src/services/archive-rar-reader.ts:250-290, 717-763` - per-entry ratio only; no `cancelled` boolean guard in `extractRarEntryStream`.
+- `apps/api/src/services/archive-inspector.service.ts:213-221` - `abortAll()` aborts current controllers without setting a `draining` flag.
+- `.github/workflows/docker-publish.yml:113-127` - unconditionally emits `:MAJOR.MINOR`, `:MAJOR`, and `:latest` for all semver tags including prereleases (`* - *`).
 
 ## Commands you will need
 

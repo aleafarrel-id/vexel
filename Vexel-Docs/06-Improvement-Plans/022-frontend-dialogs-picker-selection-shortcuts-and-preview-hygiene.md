@@ -58,14 +58,14 @@ Nine verified frontend file-manager edge cases cause confusing errors, silent da
 
 ## Current state
 
-- `apps/web/src/features/drive/dialogs/FolderPickerDialog.tsx:100-108, 405-429, 517-524` — no ancestor/self destination check; hides selected folders; ignores `listQuery.isError`.
-- `apps/web/src/features/drive/browser/drive-dnd.ts:101-111`, `apps/web/src/features/drive/use-drive-actions.ts:197-230, 300-457` — false `"Moved to ..."` on `movedCount === 0`; Move closes picker + clears selection before server validation; Copy/Delete lack double-submit guards; `isMutating` only checks `isCopying`.
-- `apps/web/src/features/drive/dialogs/DriveDialogs.tsx:31-185`, `apps/web/src/features/public-share/PublicShareDialogs.tsx:39-149`, `apps/web/src/features/drive/dialogs/FolderPickerNewFolderBar.tsx` — no `sanitizeNodeName`; immediate close on Rename; sticky pending freeze; Create lacks pending lock & request-token guard.
-- `apps/web/src/features/drive/DriveWorkspaceShell.tsx:82, 157-163, 462-505, 571` — Search passes stale `currentFolderId` to picker; `canDelete` missing for Starred; `?preview` lacks `!isTrashView` and orphan cleanup; Search transition preserves stale selection.
-- `apps/web/src/features/drive/layout/DriveToolbarHeader.tsx:241-247` — missing `!isSearchActive` guard on desktop **New** menu.
-- `apps/web/src/features/drive/DriveWorkspaceOverlays.tsx:257, 272, 281` — `isPending={false}` hardcoded on `ConfirmDeleteDialog`.
-- `apps/web/src/features/drive/browser/use-drive-selection.ts:116-126, 285-329`, `DriveSelectionBar.tsx:321` — `End`/`Home` DOM query fails when virtualized; `Ctrl+A` doesn't distinguish loaded vs total when `hasNextPage`.
-- `apps/web/src/features/public-share/PublicShareWorkspace.tsx:165-186` — marquee gated on `allowDownload` instead of `canSelectItems`; orphaned `?preview`.
+- `apps/web/src/features/drive/dialogs/FolderPickerDialog.tsx:100-108, 405-429, 517-524` - no ancestor/self destination check; hides selected folders; ignores `listQuery.isError`.
+- `apps/web/src/features/drive/browser/drive-dnd.ts:101-111`, `apps/web/src/features/drive/use-drive-actions.ts:197-230, 300-457` - false `"Moved to ..."` on `movedCount === 0`; Move closes picker + clears selection before server validation; Copy/Delete lack double-submit guards; `isMutating` only checks `isCopying`.
+- `apps/web/src/features/drive/dialogs/DriveDialogs.tsx:31-185`, `apps/web/src/features/public-share/PublicShareDialogs.tsx:39-149`, `apps/web/src/features/drive/dialogs/FolderPickerNewFolderBar.tsx` - no `sanitizeNodeName`; immediate close on Rename; sticky pending freeze; Create lacks pending lock & request-token guard.
+- `apps/web/src/features/drive/DriveWorkspaceShell.tsx:82, 157-163, 462-505, 571` - Search passes stale `currentFolderId` to picker; `canDelete` missing for Starred; `?preview` lacks `!isTrashView` and orphan cleanup; Search transition preserves stale selection.
+- `apps/web/src/features/drive/layout/DriveToolbarHeader.tsx:241-247` - missing `!isSearchActive` guard on desktop **New** menu.
+- `apps/web/src/features/drive/DriveWorkspaceOverlays.tsx:257, 272, 281` - `isPending={false}` hardcoded on `ConfirmDeleteDialog`.
+- `apps/web/src/features/drive/browser/use-drive-selection.ts:116-126, 285-329`, `DriveSelectionBar.tsx:321` - `End`/`Home` DOM query fails when virtualized; `Ctrl+A` doesn't distinguish loaded vs total when `hasNextPage`.
+- `apps/web/src/features/public-share/PublicShareWorkspace.tsx:165-186` - marquee gated on `allowDownload` instead of `canSelectItems`; orphaned `?preview`.
 
 ## Commands you will need
 

@@ -31,7 +31,7 @@
 
 ## Overview
 
-**Vexel** is a self-hosted and cloud-ready file workspace built for both single-container homelabs (CasaOS, ZimaOS, Raspberry Pi, VPS) and horizontally scaled stateless cloud deployments. Under the hood, it enforces atomic SQL storage quotas, dual-dialect persistence (**SQLite WAL + Local Disk** or **PostgreSQL + S3/R2 Direct Transfer**), resumable chunked transfers, and strict anti-IDOR/anti-XSS boundaries — wrapped in a calm, responsive interface built on the **Astryx Design System** (`@astryxdesign/core`).
+**Vexel** is a self-hosted and cloud-ready file workspace built for both single-container homelabs (CasaOS, ZimaOS, Raspberry Pi, VPS) and horizontally scaled stateless cloud deployments. Under the hood, it enforces atomic SQL storage quotas, dual-dialect persistence (**SQLite WAL + Local Disk** or **PostgreSQL + S3/R2 Direct Transfer**), resumable chunked transfers, and strict anti-IDOR/anti-XSS boundaries - wrapped in a calm, responsive interface built on the **Astryx Design System** (`@astryxdesign/core`).
 
 ---
 
@@ -57,7 +57,7 @@ Prebuilt multi-architecture images (`linux/amd64` & `linux/arm64`) are published
 - **Docker Hub:** `aleafarrel/vexel:1` *(or `aleafarrel/vexel:latest`)*
 - **GitHub Container Registry:** `ghcr.io/aleafarrel-id/vexel:1`
 
-### 1. Docker Compose (Homelab / VPS — Zero Config)
+### 1. Docker Compose (Homelab / VPS - Zero Config)
 
 Uses [`compose.yaml`](compose.yaml) with embedded SQLite WAL (automated daily backups in `/data/backups`) and local sharded storage:
 

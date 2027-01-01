@@ -130,6 +130,7 @@ services:
   vexel:
     image: ghcr.io/aleafarrel-id/vexel:1
     restart: unless-stopped
+    stop_grace_period: 20s
     read_only: true
     cap_drop:
       - ALL
@@ -157,6 +158,9 @@ services:
         condition: service_healthy
 ```
 
+> [!TIP]
+> **Multi-Replica Log Correlation & Graceful Draining:** Every Vexel replica automatically stamps all structured JSON logs (startup, HTTP access, audit, error, and background jobs) with its unique `instanceId` (UUIDv7) and ISO-8601 UTC `time`. Keep `stop_grace_period: 20s` (above `SHUTDOWN_TIMEOUT_MS=15000`) so rolling restarts release PostgreSQL `job_locks` cleanly before Docker sends `SIGKILL`. Pass `LOG_LEVEL`, `ACCESS_LOG_MODE`, and `METRICS_TOKEN` via `.env`.
+
 ### Option B: 2 Containers Behind Caddy on One Host
 
 Point Caddy's active health checks at `/api/health/ready` so rolling restarts drain cleanly without dropped requests:
@@ -171,3 +175,11 @@ cloud.yourdomain.com {
   }
 }
 ```
+
+---
+
+## 5. Backups & Disaster Recovery (Cloud & Multi-Replica)
+
+Stateless cloud replicas do not run local SQLite backups (`Admin -> Overview -> Backups` reports **Managed externally**). Back up your PostgreSQL database centrally (Supabase/Neon PITR or a single scheduled `pg_dump -Fc` job), protect object storage against permanent deletions (AWS S3/B2/MinIO Bucket Versioning, or off-site additive `rclone`/`restic` sync for Cloudflare R2), and store `APP_SECRET` in your secret manager.
+
+See [[Backup-and-Restore|How to Back Up and Restore Vexel]] for complete `pg_dump` / `pg_restore` commands and a pre-production restore drill.

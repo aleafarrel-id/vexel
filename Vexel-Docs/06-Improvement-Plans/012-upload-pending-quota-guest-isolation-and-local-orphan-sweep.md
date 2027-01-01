@@ -17,7 +17,7 @@ tags:
 
 # Plan 012: Bound Pending Upload Quota, Isolate Guest Sessions & Sweep Local Orphan Parts
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `012` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `012` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 42594ff..HEAD -- apps/api/src/db/repositories/upload-session.repo.ts apps/api/src/services/upload.service.ts apps/api/src/services/share.service.ts apps/api/src/storage/local.adapter.ts`
 > Compare "Current state" against live files before editing; on mismatch, treat as a STOP condition.
@@ -127,7 +127,7 @@ In `apps/api/src/services/upload.service.ts`:
 ## STOP conditions
 
 Stop and report back if:
-- Any existing test opens >8 concurrent guest uploads per owner and fails on the new guest cap — report before tuning the constant.
+- Any existing test opens >8 concurrent guest uploads per owner and fails on the new guest cap - report before tuning the constant.
 - `LocalDiskAdapter.abortMultipartUpload` requires the real `key` (verify it only uses `providerUploadId` to resolve `tmp/uploads/<providerUploadId>`).
 
 ## Maintenance notes

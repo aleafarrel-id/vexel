@@ -65,7 +65,7 @@ export function safeMarkdownUrlTransform(rawUrl: string): string {
     const parsed = new URL(trimmed);
     return SAFE_URL_PROTOCOLS.has(parsed.protocol) ? trimmed : "";
   } catch {
-    // Relative path without leading `./` or `/` (e.g. `docs/guide.md`) — safe if it has no scheme colon.
+    // Relative path without leading `./` or `/` (e.g. `docs/guide.md`) - safe if it has no scheme colon.
     return trimmed.includes(":") ? "" : trimmed;
   }
 }

@@ -16,7 +16,7 @@ tags:
 
 # Plan 004: Enforce PostgreSQL TLS Verification, Atomic Delete Quota & Anti-Enumeration
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `004` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `004` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 13c3094..HEAD -- apps/api/src/db/index.ts apps/api/src/config/env.ts apps/api/src/db/repositories/node.pg.repo.ts apps/api/src/db/repositories/user.pg.repo.ts`
 > Compare the "Current state" excerpts below against live code before editing; on a mismatch, treat it as a STOP condition.
@@ -166,7 +166,7 @@ Add tests in `apps/api/src/db/repositories/__tests__/repositories.repo.test.ts` 
 
 Stop and report back if:
 - PGlite in `bun test` rejects `.returning()` syntax on `tx.delete(nodesPg)` (unexpected Drizzle/PGlite mismatch).
-- Any existing test in `apps/api/src/__tests__/` asserts `resolvePostgresSsl` returns `"require"` for `.supabase.co` or `sslmode=verify-full` — inspect and report before changing it.
+- Any existing test in `apps/api/src/__tests__/` asserts `resolvePostgresSsl` returns `"require"` for `.supabase.co` or `sslmode=verify-full` - inspect and report before changing it.
 
 ## Maintenance notes
 

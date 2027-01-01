@@ -1310,7 +1310,7 @@ describe("Archive Preview & Single-File Streaming (360-degree Security, Durabili
     expect(ownerGet.status).toBe(200);
     expect(await ownerGet.text()).toBe("hello-from-head-test");
 
-    // 2. Public share with maxDownloads: 1 — 10 HEAD probes must NOT deadlock or burn maxDownloads
+    // 2. Public share with maxDownloads: 1 - 10 HEAD probes must NOT deadlock or burn maxDownloads
     const shareRes = await app.request(`${APP_ORIGIN}/api/shares`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: APP_ORIGIN, Cookie: aliceCookie },

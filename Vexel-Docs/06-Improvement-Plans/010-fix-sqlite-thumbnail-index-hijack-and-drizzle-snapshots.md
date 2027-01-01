@@ -16,7 +16,7 @@ tags:
 
 # Plan 010: Fix SQLite Thumbnail Index Hijack & Sync Drizzle Snapshots
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `010` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `010` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 42594ff..HEAD -- apps/api/src/db/schema/sqlite.ts apps/api/src/db/schema/pg.ts apps/api/src/db/repositories/node.sqlite.repo.ts apps/api/src/db/repositories/node.pg.repo.ts`
 > Compare "Current state" against live files before editing; on mismatch, treat as a STOP condition.
@@ -121,7 +121,7 @@ In `apps/api/src/db/repositories/__tests__/repositories.repo.test.ts`, extend th
 
 Stop and report back if:
 - `drizzle-kit` reports unexpected table recreations or destructive drops beyond the two recreated thumbnail indexes.
-- SQLite `EXPLAIN QUERY PLAN` still picks `idx_nodes_file_created_at` after aligning the partial index predicates — report the exact `EXPLAIN QUERY PLAN` output before adding any `INDEXED BY` hint.
+- SQLite `EXPLAIN QUERY PLAN` still picks `idx_nodes_file_created_at` after aligning the partial index predicates - report the exact `EXPLAIN QUERY PLAN` output before adding any `INDEXED BY` hint.
 
 ## Maintenance notes
 

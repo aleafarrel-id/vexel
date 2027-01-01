@@ -406,7 +406,7 @@ export function PdfPreview({ node }: { readonly node: NodeDto }) {
     }
 
     // Only re-rasterize when the outer reader width changes (window resize / orientation),
-    // never on sidebar open/close — CSS width: 100% scales the canvas smoothly at 60fps.
+    // never on sidebar open/close - CSS width: 100% scales the canvas smoothly at 60fps.
     const rootEl = rootRef.current;
     if (!rootEl) return;
     let lastRootWidth = rootEl.clientWidth;

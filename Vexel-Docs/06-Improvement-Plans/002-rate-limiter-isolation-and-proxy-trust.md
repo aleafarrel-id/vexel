@@ -16,7 +16,7 @@ tags:
 
 # Plan 002: Isolate Rate Limiters, Fix O(N) Prune & Harden Proxy Header Trust
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `002` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `002` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 13c3094..HEAD -- apps/api/src/app.ts apps/api/src/middleware/rate-limit.middleware.ts apps/api/src/middleware/csrf.middleware.ts apps/api/src/config/env.ts apps/api/src/routes/shares.route.ts`
 > Compare the "Current state" excerpts below against live code before editing; on a mismatch, treat it as a STOP condition.
@@ -40,11 +40,11 @@ Four high-severity issues converge in Vexel's rate-limiting and proxy-trust laye
 
 ## Current state
 
-- `apps/api/src/app.ts:60` — creates one shared `rateLimiter` passed to `createAuthRoutes`, `createSystemRoutes`, `createNodesRoutes`, `createUploadsRoutes`, and `createSharesRoutes`.
-- `apps/api/src/middleware/rate-limit.middleware.ts:13-34, 83-108` — `resolveClientIp` checks `x-real-ip` before `x-forwarded-for`; `consume()` calls `this.prune(now)` synchronously on every new key at capacity.
-- `apps/api/src/routes/shares.route.ts:60-94, 145-167` — keys `share-unlock` by `IP + token` and consumes `share-unlock-token:<hash>` before checking whether the share exists, with no IP-only cap across distinct `:token` values.
-- `apps/api/src/middleware/csrf.middleware.ts:20-37` — reads `x-forwarded-host?.split(",")[0]` and `x-forwarded-proto?.split(",")[0]`.
-- `apps/api/src/config/env.ts:145-160` — `resolveCookieSecure` reads `forwardedProtoHeader?.split(",")[0]`.
+- `apps/api/src/app.ts:60` - creates one shared `rateLimiter` passed to `createAuthRoutes`, `createSystemRoutes`, `createNodesRoutes`, `createUploadsRoutes`, and `createSharesRoutes`.
+- `apps/api/src/middleware/rate-limit.middleware.ts:13-34, 83-108` - `resolveClientIp` checks `x-real-ip` before `x-forwarded-for`; `consume()` calls `this.prune(now)` synchronously on every new key at capacity.
+- `apps/api/src/routes/shares.route.ts:60-94, 145-167` - keys `share-unlock` by `IP + token` and consumes `share-unlock-token:<hash>` before checking whether the share exists, with no IP-only cap across distinct `:token` values.
+- `apps/api/src/middleware/csrf.middleware.ts:20-37` - reads `x-forwarded-host?.split(",")[0]` and `x-forwarded-proto?.split(",")[0]`.
+- `apps/api/src/config/env.ts:145-160` - `resolveCookieSecure` reads `forwardedProtoHeader?.split(",")[0]`.
 
 Current `apps/api/src/middleware/rate-limit.middleware.ts:13-34`:
 ```ts
@@ -178,7 +178,7 @@ Add tests in `apps/api/src/__tests__/security-remediations.test.ts` (following e
 ## STOP conditions
 
 Stop and report back if:
-- Any existing test in `apps/api/src/__tests__/` asserts that `X-Real-IP` overrides `X-Forwarded-For` — surface the test assertion and ask before changing its expected behavior.
+- Any existing test in `apps/api/src/__tests__/` asserts that `X-Real-IP` overrides `X-Forwarded-For` - surface the test assertion and ask before changing its expected behavior.
 - A step's verification fails twice after a reasonable fix attempt.
 - The fix appears to require touching an out-of-scope file.
 

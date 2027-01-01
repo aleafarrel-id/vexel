@@ -52,12 +52,12 @@ Five critical/high frontend upload & dropzone edge cases can destroy active user
 
 ## Current state
 
-- `apps/web/src/features/drive/uploads/use-drive-dropzone.ts:55-97` — no `preventDefault()` when disabled; ignores empty folder drops.
-- `apps/web/src/features/drive/uploads/dropped-items.ts:27-79` — drops empty directories; no OS junk filter; no traversal file/depth cap.
-- `apps/web/src/features/drive/uploads/upload-engine.ts:300-304, 425-443, 588-700` — stale `sharedFolderCache`, case-sensitive `pathKey`, non-409 20-page scan, un-aborted 409 upload sessions.
-- `apps/web/src/features/drive/uploads/UploadQueueCard.tsx:148-156, 271-309, 379-441` — `handleDismissAll` skips server abort; `beforeunload` ignores `pausedCount`; unvirtualized/unbounded task rendering; Retry button shown on non-retryable `409 NAME_CONFLICT`.
-- `apps/web/src/stores/upload.store.ts:54-98` — no same-batch duplicate filename check.
-- `apps/web/src/features/public-share/PublicShareWorkspace.tsx` — no OS file dropzone (neither navigation guard for `VIEWER` nor upload dropzone for `EDITOR`).
+- `apps/web/src/features/drive/uploads/use-drive-dropzone.ts:55-97` - no `preventDefault()` when disabled; ignores empty folder drops.
+- `apps/web/src/features/drive/uploads/dropped-items.ts:27-79` - drops empty directories; no OS junk filter; no traversal file/depth cap.
+- `apps/web/src/features/drive/uploads/upload-engine.ts:300-304, 425-443, 588-700` - stale `sharedFolderCache`, case-sensitive `pathKey`, non-409 20-page scan, un-aborted 409 upload sessions.
+- `apps/web/src/features/drive/uploads/UploadQueueCard.tsx:148-156, 271-309, 379-441` - `handleDismissAll` skips server abort; `beforeunload` ignores `pausedCount`; unvirtualized/unbounded task rendering; Retry button shown on non-retryable `409 NAME_CONFLICT`.
+- `apps/web/src/stores/upload.store.ts:54-98` - no same-batch duplicate filename check.
+- `apps/web/src/features/public-share/PublicShareWorkspace.tsx` - no OS file dropzone (neither navigation guard for `VIEWER` nor upload dropzone for `EDITOR`).
 
 ## Commands you will need
 

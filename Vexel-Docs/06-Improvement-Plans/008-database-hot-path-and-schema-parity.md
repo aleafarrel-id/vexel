@@ -16,7 +16,7 @@ tags:
 
 # Plan 008: Optimize Materialized-Path Scans, Chunk Write Amplification & Schema Parity
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `008` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `008` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 13c3094..HEAD -- apps/api/src/db/schema/pg.ts apps/api/src/db/schema/sqlite.ts apps/api/src/db/repositories/node.repo.types.ts apps/api/src/db/repositories/node.sqlite.repo.ts apps/api/src/db/repositories/node.pg.repo.ts apps/api/src/db/repositories/upload-session.repo.ts apps/api/src/services/upload.service.ts`
 > *(Note: Plan `004` modifies `node.pg.repo.ts` first; confirm Plan `004` is `DONE` before starting this plan.)*
@@ -34,12 +34,12 @@ tags:
 
 Three database bottlenecks degrade performance linearly or quadratically as workspaces grow, alongside Drizzle schema/migration drift:
 1. **Full user-drive scans on SQLite subtree ops**: `moveSubtrees`, `trashSubtrees`, `restoreSubtrees`, `permanentlyDeleteSubtrees`, and `listActiveSubtreeNodes` filter with `path LIKE '/uuid/%' ESCAPE '\'`. Because SQLite `case_sensitive_like` is disabled, `EXPLAIN QUERY PLAN` confirms SQLite **completely ignores** `idx_nodes_owner_path` and scans every node owned by the user (`O(total_user_nodes)` per moved/trashed item). Replacing `LIKE` with B-tree range bounds (`path >= prefix AND path < nextPrefix`) uses `idx_nodes_owner_path` directly on both SQLite and PostgreSQL.
-2. **O(P²) DB write/read amplification on chunked uploads**: `upload.service.ts:367` calls `uploadSessions.appendPart()` on every 5 MiB chunk, rewriting the entire growing `uploaded_parts` JSON/JSONB array on every part, while `findByIdScoped` `SELECT *`s and re-stringifies it on every part — yet **zero** production callers ever read `uploadedPartsJson` (`completeUpload` verifies `params.input.parts` directly against storage). A 10 GB upload (2,000 parts) causes ~200 MB of WAL/TOAST churn for unused data.
+2. **O(P²) DB write/read amplification on chunked uploads**: `upload.service.ts:367` calls `uploadSessions.appendPart()` on every 5 MiB chunk, rewriting the entire growing `uploaded_parts` JSON/JSONB array on every part, while `findByIdScoped` `SELECT *`s and re-stringifies it on every part - yet **zero** production callers ever read `uploadedPartsJson` (`completeUpload` verifies `params.input.parts` directly against storage). A 10 GB upload (2,000 parts) causes ~200 MB of WAL/TOAST churn for unused data.
 3. **Drizzle schema/snapshot drift & missing partial indexes**: `idx_nodes_processing_thumbnails` was created in SQL migrations (`pg/0002_multi_container_leases.sql:18` and `sqlite/0003_multi_container_leases.sql:12`) but omitted from `pg.ts` and `sqlite.ts`, risking accidental `DROP INDEX` on the next `drizzle-kit generate`. Additionally, Trash listing (`owner_id = ? AND deleted_at IS NOT NULL`) and daily upload stats (`type = 'FILE' AND created_at >= ?`) lack targeted partial indexes.
 
 ## Current state
 
-- `apps/api/src/db/repositories/node.sqlite.repo.ts:356,369,463,483,504,585` & `node.pg.repo.ts:359,371,461,480,500,580` — all use `sql\`${nodes.path} LIKE ${`${escapeLikePattern(p)}%`} ESCAPE '\\'\``.
+- `apps/api/src/db/repositories/node.sqlite.repo.ts:356,369,463,483,504,585` & `node.pg.repo.ts:359,371,461,480,500,580` - all use `sql\`${nodes.path} LIKE ${`${escapeLikePattern(p)}%`} ESCAPE '\\'\``.
 - `apps/api/src/services/upload.service.ts:362-368`:
 ```ts
     const record: UploadedPartRecord = {
@@ -53,7 +53,7 @@ Three database bottlenecks degrade performance linearly or quadratically as work
 
 ADR constraints:
 - `ADR-0001`: All Drizzle queries use explicit `db.select()`/`db.update()`/`db.delete()` builders only; both SQLite and PG must stay behaviorally identical.
-- `ADR-0002`: Materialized Paths contain strictly `[0-9a-f-/]` and always end with `/` (ASCII 47). Therefore `path >= rootPath AND path < rootPath.slice(0, -1) + "0"` (ASCII 48, immediately following `/` in ASCII) is an exact prefix match under binary/C ordering. *(Note: On PostgreSQL under non-C UTF-8 collation, verify `EXPLAIN` or keep `text_pattern_ops` if needed — check `STOP conditions` below!)*
+- `ADR-0002`: Materialized Paths contain strictly `[0-9a-f-/]` and always end with `/` (ASCII 47). Therefore `path >= rootPath AND path < rootPath.slice(0, -1) + "0"` (ASCII 48, immediately following `/` in ASCII) is an exact prefix match under binary/C ordering. *(Note: On PostgreSQL under non-C UTF-8 collation, verify `EXPLAIN` or keep `text_pattern_ops` if needed - check `STOP conditions` below!)*
 
 ## Commands you will need
 

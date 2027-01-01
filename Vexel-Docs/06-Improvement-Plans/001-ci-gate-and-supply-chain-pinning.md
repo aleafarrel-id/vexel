@@ -16,7 +16,7 @@ tags:
 
 # Plan 001: Add PR/Push CI Gate & Pin Docker/Actions Supply Chain
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `001` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `001` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 13c3094..HEAD -- .github/workflows/docker-publish.yml docker/Dockerfile package.json`
 > *(Note: `docker/Dockerfile` was modified in the working tree at planning time to add Stage 3b `sevenzip`. Compare the "Current state" excerpts below against the live files before editing; on a mismatch, treat it as a STOP condition.)*
@@ -36,9 +36,9 @@ Currently `.github/workflows/` contains only `docker-publish.yml`, which runs ex
 
 ## Current state
 
-- `docker/Dockerfile` — multi-stage `oven/bun:1.4.5-slim` image; Stage 3b fetches standalone `7zz` binary (`lines 46-60`).
-- `.github/workflows/docker-publish.yml` — tag/dispatch multi-arch image publisher (`lines 18-116`).
-- `package.json` — root workspace scripts (`lint`, `typecheck`, `test`, `build`; no unified `verify` script).
+- `docker/Dockerfile` - multi-stage `oven/bun:1.4.5-slim` image; Stage 3b fetches standalone `7zz` binary (`lines 46-60`).
+- `.github/workflows/docker-publish.yml` - tag/dispatch multi-arch image publisher (`lines 18-116`).
+- `package.json` - root workspace scripts (`lint`, `typecheck`, `test`, `build`; no unified `verify` script).
 
 Current `docker/Dockerfile:51-60`:
 ```dockerfile
@@ -106,7 +106,7 @@ Add a `"verify"` script to root `package.json` that chains all 5 mandatory check
 
 ### Step 2: Pin `arm64` `7zz` SHA-256 digest and make verification mandatory in `docker/Dockerfile`
 
-1. Obtain the verified official SHA-256 digest for `https://www.7-zip.org/a/7z2409-linux-arm64.tar.xz` (download once to a temporary path outside the repo or via `curl -fsSL https://www.7-zip.org/a/7z2409-linux-arm64.tar.xz | sha256sum` — if network access is unavailable in the executor environment, STOP and ask the operator for the verified digest rather than guessing).
+1. Obtain the verified official SHA-256 digest for `https://www.7-zip.org/a/7z2409-linux-arm64.tar.xz` (download once to a temporary path outside the repo or via `curl -fsSL https://www.7-zip.org/a/7z2409-linux-arm64.tar.xz | sha256sum` - if network access is unavailable in the executor environment, STOP and ask the operator for the verified digest rather than guessing).
 2. Set `EXPECTED_SHA256="<64-hex-digest>"` for the `arm64)` case in `docker/Dockerfile:53`.
 3. Replace line 57:
    ```dockerfile
@@ -166,7 +166,7 @@ Create `.github/workflows/ci.yml` triggered on `push` to `main` and `pull_reques
 ## STOP conditions
 
 Stop and report back (do not improvise) if:
-- You cannot verify the authentic SHA-256 digest for `7z2409-linux-arm64.tar.xz` or the exact 40-char commit SHAs for the GitHub Actions (e.g., offline sandbox) — never invent or guess cryptographic digests or SHAs.
+- You cannot verify the authentic SHA-256 digest for `7z2409-linux-arm64.tar.xz` or the exact 40-char commit SHAs for the GitHub Actions (e.g., offline sandbox) - never invent or guess cryptographic digests or SHAs.
 - `bun run verify` fails on a pre-existing failure unrelated to this plan.
 - Any file outside the in-scope list appears to require changes.
 

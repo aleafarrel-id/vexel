@@ -17,7 +17,7 @@ tags:
 
 # Plan 011: Harden Client Thumbnail Sharp OOM DoS & Fix Archive Singleflight Poisoning
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `011` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `011` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 42594ff..HEAD -- apps/api/src/services/thumbnail.service.ts apps/api/src/services/archive-inspector.service.ts`
 > Compare "Current state" against live files before editing; on mismatch, treat as a STOP condition.
@@ -35,7 +35,7 @@ tags:
 
 Two high-impact availability/DoS flaws remain in the media and archive pipelines:
 1. **Native libvips OOM DoS (`thumbnail.service.ts:12, 102-133`)**: `PUT /api/nodes/:id/thumbnail` runs `sharp(params.sourceBytes, { limitInputPixels: 100_000_000 })` (~400 MiB RGBA per decode) synchronously inside the HTTP handler, bypassing `this.maxConcurrency` and `this.stopped` (allowing 300 req/5m per user). A few concurrent `<= 512 KiB` high-resolution PNG/WebP uploads can OOM-kill API containers, including `ENABLE_WORKERS=false` API-only replicas.
-2. **Permanent singleflight cache poisoning (`archive-inspector.service.ts:267-368`)**: `await this.zipSemaphore.acquire(internalController.signal)` executes *outside* `try { ... } finally { ... }`. Whenever `acquire()` rejects (`503 ARCHIVE_BUSY` under burst load), `this.inFlight.delete(cacheKey)` never runs — permanently poisoning `this.inFlight` for that archive until process restart and leaking `internalController`. Moreover, `params.signal` is accepted but never wired, so client disconnects never cancel queued semaphore waits or upstream S3/`7zz` work.
+2. **Permanent singleflight cache poisoning (`archive-inspector.service.ts:267-368`)**: `await this.zipSemaphore.acquire(internalController.signal)` executes *outside* `try { ... } finally { ... }`. Whenever `acquire()` rejects (`503 ARCHIVE_BUSY` under burst load), `this.inFlight.delete(cacheKey)` never runs - permanently poisoning `this.inFlight` for that archive until process restart and leaking `internalController`. Moreover, `params.signal` is accepted but never wired, so client disconnects never cancel queued semaphore waits or upstream S3/`7zz` work.
 
 ## Current state
 
@@ -96,7 +96,7 @@ In `apps/api/src/services/archive-inspector.service.ts:267-368`:
 ## Test plan
 
 1. `security-remediations.test.ts`: Upload a valid PNG with huge dimensions (e.g., 3000×3000 = 9 MP, well under 512 KiB compressed) to `PUT /api/nodes/:id/thumbnail` and assert HTTP `400 VALIDATION_ERROR` (rejected by `MAX_CLIENT_THUMBNAIL_PIXELS`).
-2. `archive-preview.integration.test.ts`: Saturate `zipSemaphore` (`zipConcurrency: 1, zipMaxQueue: 0`), trigger a `503 ARCHIVE_BUSY` on archive B, then release archive A and retry archive B — assert archive B **succeeds (200)** instead of returning permanently poisoned `503`! Also test aborting a single waiter cancels `resolveManifest` cleanly.
+2. `archive-preview.integration.test.ts`: Saturate `zipSemaphore` (`zipConcurrency: 1, zipMaxQueue: 0`), trigger a `503 ARCHIVE_BUSY` on archive B, then release archive A and retry archive B - assert archive B **succeeds (200)** instead of returning permanently poisoned `503`! Also test aborting a single waiter cancels `resolveManifest` cleanly.
 
 **Verify**: `bun run verify` → exits 0.
 
@@ -110,7 +110,7 @@ In `apps/api/src/services/archive-inspector.service.ts:267-368`:
 ## STOP conditions
 
 Stop and report back if:
-- Any existing video/document client thumbnail test uploads a test image larger than 2 MP — check dimensions before adjusting the cap.
+- Any existing video/document client thumbnail test uploads a test image larger than 2 MP - check dimensions before adjusting the cap.
 - A step's verification fails twice after a reasonable fix attempt.
 
 ## Maintenance notes

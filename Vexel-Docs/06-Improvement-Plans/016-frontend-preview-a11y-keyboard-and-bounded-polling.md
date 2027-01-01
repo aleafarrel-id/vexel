@@ -17,7 +17,7 @@ tags:
 
 # Plan 016: Frontend Preview Lifecycle, Accessibility, Keyboard Navigation & Bounded Polling
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `016` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `016` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 42594ff..HEAD -- apps/web/src/features/preview/video/VideoPreview.tsx apps/web/src/features/preview/audio/AudioPreview.tsx apps/web/src/features/preview/office/PptxPreview.tsx apps/web/src/features/preview/office/DocxPreview.tsx apps/web/src/features/preview/office/XlsxPreview.tsx apps/web/src/features/preview/pdf/PdfPreview.tsx apps/web/src/lib/document-thumbnail.ts apps/web/src/styles/features/file-preview.css apps/web/src/lib/audio-metadata.ts apps/web/src/features/preview/text/TextPreview.tsx apps/web/src/lib/prism-highlighter.ts apps/web/src/features/drive/nodes.queries.ts apps/web/src/features/preview/archive/ArchivePreview.tsx apps/web/src/lib/dropped-items.ts apps/web/src/lib/download-engine.ts apps/web/src/features/drive/DriveWorkspaceShell.tsx apps/web/src/features/public-share/PublicShareWorkspace.tsx apps/web/src/features/drive/use-drive-keyboard-shortcuts.ts apps/web/src/features/drive/use-drive-selection.ts`
 > If any in-scope file changed since `42594ff`, compare "Current state" excerpts against live code before proceeding; on mismatch, treat as a STOP condition.
@@ -48,12 +48,12 @@ A deep audit of frontend previewers, accessibility, keyboard navigation, and bac
 
 ## Current state
 
-- `apps/web/src/features/preview/video/VideoPreview.tsx:244-278, 382-387` & `apps/web/src/features/preview/audio/AudioPreview.tsx:158` — missing `defaultPrevented` / slider guard and `<video>` Space propagation stop.
-- `apps/web/src/features/preview/office/PptxPreview.tsx:58-84, 162-235, 558-607` — orientation lock not unlocked on fullscreen exit/unmount; double `.destroy()`; sidebar missing `inert`.
-- `apps/web/src/features/preview/office/DocxPreview.tsx:132-194, 517-565`, `XlsxPreview.tsx:128-205`, `PdfPreview.tsx:198-224, 643-694`, `apps/web/src/lib/document-thumbnail.ts:148-186` — double `.destroy()` and missing `inert`.
-- `apps/web/src/styles/features/file-preview.css:287-294` — collapsed sidebar lacks `visibility: hidden`.
-- `apps/web/src/lib/audio-metadata.ts:48-58`, `apps/web/src/features/preview/text/TextPreview.tsx:32-43`, `apps/web/src/lib/prism-highlighter.ts:166-285` — unbounded reads; missing `json5` dep and rejected-promise eviction.
-- `apps/web/src/features/drive/nodes.queries.ts:100-130` — fixed-interval polling without backoff or cap.
+- `apps/web/src/features/preview/video/VideoPreview.tsx:244-278, 382-387` & `apps/web/src/features/preview/audio/AudioPreview.tsx:158` - missing `defaultPrevented` / slider guard and `<video>` Space propagation stop.
+- `apps/web/src/features/preview/office/PptxPreview.tsx:58-84, 162-235, 558-607` - orientation lock not unlocked on fullscreen exit/unmount; double `.destroy()`; sidebar missing `inert`.
+- `apps/web/src/features/preview/office/DocxPreview.tsx:132-194, 517-565`, `XlsxPreview.tsx:128-205`, `PdfPreview.tsx:198-224, 643-694`, `apps/web/src/lib/document-thumbnail.ts:148-186` - double `.destroy()` and missing `inert`.
+- `apps/web/src/styles/features/file-preview.css:287-294` - collapsed sidebar lacks `visibility: hidden`.
+- `apps/web/src/lib/audio-metadata.ts:48-58`, `apps/web/src/features/preview/text/TextPreview.tsx:32-43`, `apps/web/src/lib/prism-highlighter.ts:166-285` - unbounded reads; missing `json5` dep and rejected-promise eviction.
+- `apps/web/src/features/drive/nodes.queries.ts:100-130` - fixed-interval polling without backoff or cap.
 - `apps/web/src/features/preview/archive/ArchivePreview.tsx:215-287`, `apps/web/src/lib/dropped-items.ts:14-40`, `apps/web/src/lib/download-engine.ts:62-74`, `apps/web/src/features/drive/DriveWorkspaceShell.tsx:476, 605`, `apps/web/src/features/public-share/PublicShareWorkspace.tsx:686-687, 799`, `apps/web/src/features/drive/use-drive-keyboard-shortcuts.ts:288-292, 413-422`, `apps/web/src/features/drive/use-drive-selection.ts:131-148, 311-325`.
 
 ## Commands you will need

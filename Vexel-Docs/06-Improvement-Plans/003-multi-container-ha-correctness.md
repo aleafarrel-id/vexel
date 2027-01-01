@@ -16,7 +16,7 @@ tags:
 
 # Plan 003: Fix Multi-Container HA Thumbnail Poisoning, Health 500, Shutdown & Leases
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `003` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `003` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 13c3094..HEAD -- apps/api/src/services/upload.service.ts apps/api/src/index.ts apps/api/src/routes/system.route.ts apps/api/src/jobs/housekeeping.job.ts`
 > Compare the "Current state" excerpts below against live code before editing; on a mismatch, treat it as a STOP condition.
@@ -128,7 +128,7 @@ This matches `GET /api/health/ready` on line 100 so DB/storage outages reliably 
 
 In `apps/api/src/index.ts:153-176`, reorder shutdown to:
 1. `markDraining()` (so `/api/health/ready` immediately returns `503`).
-2. `await server.stop()` (stop accepting new connections and wait for active HTTP requests to finish — or abort active long-lived archive streams via `archiveInspector.abortAll()` *if* `server.stop()` is racing against long-running downloads; specifically, call `archiveInspector.abortAll()` right after `markDraining()` ONLY if you want to sever streaming downloads immediately, OR call `server.stop(false)` first with a bounded wait and then `archiveInspector.abortAll()` + stop workers so normal short HTTP requests like `/uploads/:id/complete` finish cleanly before `thumbnailService.stop()`).
+2. `await server.stop()` (stop accepting new connections and wait for active HTTP requests to finish - or abort active long-lived archive streams via `archiveInspector.abortAll()` *if* `server.stop()` is racing against long-running downloads; specifically, call `archiveInspector.abortAll()` right after `markDraining()` ONLY if you want to sever streaming downloads immediately, OR call `server.stop(false)` first with a bounded wait and then `archiveInspector.abortAll()` + stop workers so normal short HTTP requests like `/uploads/:id/complete` finish cleanly before `thumbnailService.stop()`).
    - Recommended exact sequence:
      1. `markDraining()`
      2. `archiveInspector.abortAll()` (releases streaming archive connections that could otherwise block `server.stop()` until `idleTimeout`)
@@ -168,7 +168,7 @@ Add tests in `apps/api/src/__tests__/multi-container-readiness.test.ts`:
 ## STOP conditions
 
 Stop and report back if:
-- Any existing test explicitly asserts `thumbnailStatus === "FAILED"` when `thumbnailService` is stopped or queue is full — surface it and confirm with the operator before updating that test.
+- Any existing test explicitly asserts `thumbnailStatus === "FAILED"` when `thumbnailService` is stopped or queue is full - surface it and confirm with the operator before updating that test.
 - A step's verification fails twice after a reasonable fix attempt.
 
 ## Maintenance notes

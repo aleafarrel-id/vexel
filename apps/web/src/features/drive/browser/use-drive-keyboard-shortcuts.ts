@@ -268,7 +268,7 @@ export function resolveDriveShortcutAction(
   const selectedCount = selectedNodes.length;
   const singleSelected = selectedCount === 1 ? (selectedNodes[0] ?? null) : null;
 
-  // Browser-safe Ctrl+Alt+D / Cmd+Option+D (Download) — avoids Ctrl/Cmd+D browser bookmark conflict.
+  // Browser-safe Ctrl+Alt+D / Cmd+Option+D (Download) - avoids Ctrl/Cmd+D browser bookmark conflict.
   // Checks `event.code === "KeyD"` as well so macOS Option+D (`∂`) resolves reliably.
   const isAccelAltOnly = (event.ctrlKey || event.metaKey) && event.altKey && !event.shiftKey;
   if (isAccelAltOnly) {

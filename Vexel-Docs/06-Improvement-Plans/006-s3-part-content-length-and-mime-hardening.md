@@ -16,7 +16,7 @@ tags:
 
 # Plan 006: Enforce Presigned S3 Part ContentLength & Inline PDF/MIME Hardening
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `006` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `006` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 13c3094..HEAD -- apps/api/src/storage/adapter.ts apps/api/src/storage/s3.adapter.ts apps/api/src/services/upload.service.ts packages/shared/src/mime.ts`
 > Compare the "Current state" excerpts below against live code before editing; on a mismatch, treat it as a STOP condition.
@@ -33,7 +33,7 @@ tags:
 ## Why this matters
 
 Two security boundaries have concrete gaps:
-1. **Unbounded uncompleted S3/R2 multipart storage abuse**: `S3CompatibleAdapter.getPresignedPartUploadUrl` (`s3.adapter.ts:712-729`) signs `UploadPartCommand` *without* `ContentLength`. A low-quota user or anonymous `EDITOR` share guest can initialize an upload declaring `totalSize: 1` byte (passing quota & `maxFileSizeBytes` checks), fetch a presigned part URL, and upload up to 5 GiB per part directly to S3/R2 across 32 concurrent sessions (up to 160 GiB) without ever calling `/complete` — persisting for 24 hours until housekeeping sweeps it.
+1. **Unbounded uncompleted S3/R2 multipart storage abuse**: `S3CompatibleAdapter.getPresignedPartUploadUrl` (`s3.adapter.ts:712-729`) signs `UploadPartCommand` *without* `ContentLength`. A low-quota user or anonymous `EDITOR` share guest can initialize an upload declaring `totalSize: 1` byte (passing quota & `maxFileSizeBytes` checks), fetch a presigned part URL, and upload up to 5 GiB per part directly to S3/R2 across 32 concurrent sessions (up to 160 GiB) without ever calling `/complete` - persisting for 24 hours until housekeeping sweeps it.
 2. **Inline PDF/text without CSP sandbox & denylist-based attachment MIME**: `resolveContentDisposition` (`packages/shared/src/mime.ts:212-269`) serves `application/pdf` and `text/plain` inline from Vexel's authenticated origin with no `Content-Security-Policy` header, and only normalizes 7 denylisted attachment MIME types (`DANGEROUS_ATTACHMENT_MIME_TYPES`), letting active XML/script types (`application/mathml+xml`, `application/xslt+xml`, `text/xsl`, `multipart/related`, etc.) pass through to S3 `ResponseContentType` and object `ContentType`.
 
 ## Current state
@@ -163,7 +163,7 @@ In `packages/shared/src/mime.ts`:
 ## STOP conditions
 
 Stop and report back if:
-- Any existing test expects `resolveContentDisposition` for an attachment MIME (e.g., `application/zip` or `application/vnd.openxmlformats-...`) to preserve its original `safeContentType` instead of `application/octet-stream` — surface those tests before changing them.
+- Any existing test expects `resolveContentDisposition` for an attachment MIME (e.g., `application/zip` or `application/vnd.openxmlformats-...`) to preserve its original `safeContentType` instead of `application/octet-stream` - surface those tests before changing them.
 - AWS SDK v3 `getSignedUrl` fails to sign `ContentLength` cleanly or rejects in `s3.adapter.test.ts`.
 
 ## Maintenance notes

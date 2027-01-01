@@ -16,7 +16,7 @@ tags:
 
 # Plan 013: Backend Concurrency & Data Integrity (Admin Lock, Upload Orphan/Abort, Move Cycles, Restore Siblings)
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `013` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `013` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 42594ff..HEAD -- apps/api/src/services/admin.service.ts apps/api/src/db/repositories/user.pg.repo.ts apps/api/src/db/repositories/user.sqlite.repo.ts apps/api/src/services/upload.service.ts apps/api/src/storage/s3.adapter.ts apps/api/src/storage/local.adapter.ts apps/api/src/db/repositories/upload-session.repo.ts apps/api/src/services/node.service.ts apps/api/src/services/share.service.ts apps/api/src/db/repositories/node.sqlite.repo.ts apps/api/src/db/repositories/node.pg.repo.ts`
 > If any in-scope file changed since `42594ff`, compare "Current state" excerpts against live code before proceeding; on mismatch, treat as a STOP condition.
@@ -44,14 +44,14 @@ Four high-impact backend concurrency and crash-recovery defects remain in multi-
 
 ## Current state
 
-- `apps/api/src/services/admin.service.ts:211-230` — calls `countActiveAdmins()` outside the update transaction.
-- `apps/api/src/db/repositories/user.pg.repo.ts:353-368` — `deleteUserAccount` counts active admins without `pg_advisory_xact_lock`.
-- `apps/api/src/db/repositories/user.sqlite.repo.ts` — `updateUserAdmin` does not enforce the last-active-admin invariant inside its `BEGIN IMMEDIATE` transaction.
-- `apps/api/src/services/upload.service.ts:436-581` — post-`completeMultipartUpload` code lacks `try/catch` orphan cleanup; `abortUpload` calls `storage.abortMultipartUpload` before atomically transitioning `ACTIVE -> ABORTED`.
-- `apps/api/src/storage/s3.adapter.ts:517-533, 606-628` — `deleteMany` ignores `response.Errors`; `completeMultipartUpload` does not delete the finalized object if `this.stat()` fails.
-- `apps/api/src/storage/local.adapter.ts:306-308` — `uploadPart` calls `mkdir(dir, { recursive: true })`, which can recreate an aborted upload directory.
-- `apps/api/src/services/node.service.ts:272-376`, `apps/api/src/services/share.service.ts:843-876`, `apps/api/src/db/repositories/node.sqlite.repo.ts:341-364`, `apps/api/src/db/repositories/node.pg.repo.ts:337-364` — `moveSubtrees` trusts precomputed paths from outside the transaction.
-- `apps/api/src/db/repositories/node.sqlite.repo.ts:451-481` & `apps/api/src/db/repositories/node.pg.repo.ts:451-485` — `restoreSubtrees` lacks `gte(nodes.deletedAt, node.deletedAt)`.
+- `apps/api/src/services/admin.service.ts:211-230` - calls `countActiveAdmins()` outside the update transaction.
+- `apps/api/src/db/repositories/user.pg.repo.ts:353-368` - `deleteUserAccount` counts active admins without `pg_advisory_xact_lock`.
+- `apps/api/src/db/repositories/user.sqlite.repo.ts` - `updateUserAdmin` does not enforce the last-active-admin invariant inside its `BEGIN IMMEDIATE` transaction.
+- `apps/api/src/services/upload.service.ts:436-581` - post-`completeMultipartUpload` code lacks `try/catch` orphan cleanup; `abortUpload` calls `storage.abortMultipartUpload` before atomically transitioning `ACTIVE -> ABORTED`.
+- `apps/api/src/storage/s3.adapter.ts:517-533, 606-628` - `deleteMany` ignores `response.Errors`; `completeMultipartUpload` does not delete the finalized object if `this.stat()` fails.
+- `apps/api/src/storage/local.adapter.ts:306-308` - `uploadPart` calls `mkdir(dir, { recursive: true })`, which can recreate an aborted upload directory.
+- `apps/api/src/services/node.service.ts:272-376`, `apps/api/src/services/share.service.ts:843-876`, `apps/api/src/db/repositories/node.sqlite.repo.ts:341-364`, `apps/api/src/db/repositories/node.pg.repo.ts:337-364` - `moveSubtrees` trusts precomputed paths from outside the transaction.
+- `apps/api/src/db/repositories/node.sqlite.repo.ts:451-481` & `apps/api/src/db/repositories/node.pg.repo.ts:451-485` - `restoreSubtrees` lacks `gte(nodes.deletedAt, node.deletedAt)`.
 
 ## Commands you will need
 
@@ -118,7 +118,7 @@ Run from `main` (or branch `fix/013-backend-concurrency-integrity`). Commit clea
 - In `apps/api/src/db/repositories/node.repo.ts`, `node.sqlite.repo.ts` (`lines 341-364`), and `node.pg.repo.ts` (`lines 337-364`):
   - Update `moveSubtrees` to accept `(ownerId, nodeIds, targetParentId, options?: { scopeRootId?: NodeId })` (or resolve `targetParent` and each `node` *inside* the transaction).
   - On PostgreSQL, acquire a per-owner transactional advisory lock at the start of the transaction: `await tx.execute(sql\`SELECT pg_advisory_xact_lock(hashtext('vexel_move_' || ${ownerId}))\`)`. SQLite's `BEGIN IMMEDIATE` already serializes writers.
-  - Inside the transaction, re-read `targetParent` (verifying it exists, is a non-deleted folder owned by `ownerId`, and — if `scopeRootId` is set — is within `scopeRoot.path`) and re-read each source node (verifying it is not deleted, not an ancestor of `targetParent` using fresh `path`, and not `scopeRootId`), then compute `oldPath`/`newPath` and execute the subtree path rewrite atomically.
+  - Inside the transaction, re-read `targetParent` (verifying it exists, is a non-deleted folder owned by `ownerId`, and - if `scopeRootId` is set - is within `scopeRoot.path`) and re-read each source node (verifying it is not deleted, not an ancestor of `targetParent` using fresh `path`, and not `scopeRootId`), then compute `oldPath`/`newPath` and execute the subtree path rewrite atomically.
 - Update `NodeService.moveNodes()` (`node.service.ts:272-376`) and `ShareService.moveNodes()` (`share.service.ts:843-876`) to delegate the atomic validation + move to `moveSubtrees`.
 - **Verify**: `bun test apps/api/src/db/repositories/__tests__/repositories.repo.test.ts apps/api/src/__tests__/backend-hardening.test.ts`
 

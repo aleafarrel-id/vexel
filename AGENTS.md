@@ -4,6 +4,8 @@ This repository builds **Vexel**: a self-hosted & cloud-ready file workspace pow
 
 > **Mandatory Language Rule:** All UI copy, error messages, TypeScript identifiers, JSDoc comments, commit messages, and documentation in `Vexel-Docs/` **must be written in professional English**.
 >
+> **Mandatory Punctuation Rule (No Em-Dashes):** Never use Unicode em-dashes (`\u2014`) in UI copy, error messages, code comments, JSDoc, commit messages, or documentation. Always use standard ASCII hyphens (`-`) instead (e.g., ` - ` for inline breaks, `-` for empty table placeholders). Only preserve `\u2014` inside explicit Unicode filename/text test fixtures that verify user-uploaded content.
+>
 > **Core Product Philosophy (Advanced Engineering, Effortless Client UX):** Under the hood, enforce rigorous enterprise engineering (atomic SQL quotas, dual-dialect seams, resumable chunking, strict security boundaries). On the surface, keep the client UI **calm, effortless, and consumer-simple** - zero technical jargon (`UUIDv7`, `Multipart`, `Presigned URL`, `Materialized Path`) in user-facing copy, progressive disclosure for advanced options, and one obvious primary action per screen.
 
 ---

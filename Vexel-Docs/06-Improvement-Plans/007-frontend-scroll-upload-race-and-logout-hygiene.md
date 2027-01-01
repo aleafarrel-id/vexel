@@ -16,7 +16,7 @@ tags:
 
 # Plan 007: Fix List Scroll-Snap, Upload Pause/Resume Race, Logout Cache Leak & UI Bugs
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `007` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `007` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 13c3094..HEAD -- apps/web/src/features/drive/browser/DriveFileList.tsx apps/web/src/features/drive/uploads/upload-engine.ts apps/web/src/lib/queries/auth.queries.ts apps/web/src/lib/queries/admin.queries.ts apps/web/src/features/share/ShareDialog.tsx apps/web/src/features/preview/pdf/PdfPageSlot.tsx apps/web/src/features/preview/text/markdown-safety.ts apps/web/src/features/preview/text/MarkdownRenderedPane.tsx`
 > Compare the "Current state" excerpts below against live files before editing; on a mismatch, treat it as a STOP condition.
@@ -53,7 +53,7 @@ Seven concrete, user-visible frontend correctness and security bugs degrade ever
   }, [scrollResetKey, syncListWindow, tableScrollEl]);
 ```
 - `apps/web/src/features/drive/uploads/upload-engine.ts:423-467`: `activeControllers.delete(taskId)` runs unconditionally in `finally` (even if overwritten by a resumed run), and `retryUploadTask` does not clear stale `uploadId` on 404/410.
-- `apps/web/src/lib/queries/auth.queries.ts:96-101`: calls `cleanupSessionCaches()`, `queryClient.cancelQueries()`, `setUser(null)`, `queryClient.setQueryData(authKeys.me(), null)` — never clears other queries.
+- `apps/web/src/lib/queries/auth.queries.ts:96-101`: calls `cleanupSessionCaches()`, `queryClient.cancelQueries()`, `setUser(null)`, `queryClient.setQueryData(authKeys.me(), null)` - never clears other queries.
 - `apps/web/src/features/share/ShareDialog.tsx:93-96`: `useEffect(() => { ... setDraft(...); }, [activeNode, activeShare, isOpen]);`
 - `apps/web/src/features/preview/pdf/PdfPageSlot.tsx:37,128-129`: `renderedSize` is never reset when `scale` or `pdfDoc` changes.
 - `apps/web/src/lib/queries/admin.queries.ts:92-109`: `onMutate` patches 5 fields, omitting the 3 archive fields.
@@ -142,7 +142,7 @@ In `apps/web/src/lib/queries/auth.queries.ts`:
 
 ### Step 4: Fix `ShareDialog`, `PdfPageSlot`, `admin.queries.ts`, and Markdown URL safety
 
-1. **`ShareDialog.tsx:93-96`**: Track a stable key (`const syncKey = isOpen && activeNode ? `${activeNode.id}:${activeShare?.id ?? "new"}:${activeShare?.updatedAt ?? ""}` : null`) or only reset `draft` when `isOpen` transitions `false -> true`, `activeNode.id` changes, or `activeShare?.id` changes — NOT on every object-reference refetch when `hasUnsavedChanges` is true.
+1. **`ShareDialog.tsx:93-96`**: Track a stable key (`const syncKey = isOpen && activeNode ? `${activeNode.id}:${activeShare?.id ?? "new"}:${activeShare?.updatedAt ?? ""}` : null`) or only reset `draft` when `isOpen` transitions `false -> true`, `activeNode.id` changes, or `activeShare?.id` changes - NOT on every object-reference refetch when `hasUnsavedChanges` is true.
 2. **`PdfPageSlot.tsx:37,128-129`**: Reset `renderedSize` to `null` inside a `useEffect` whenever `pdfDoc` or `scale` changes (or store `{ width, height, scale }` in `renderedSize` and ignore it when `renderedSize.scale !== scale`) so off-screen pages immediately use the new `placeholderWidth`/`placeholderHeight`.
 3. **`admin.queries.ts:92-122`**: Include `archiveMaxExtractBytes`, `archiveRarEnabled`, and `archiveRarMaxBytes` in the optimistic `prevSettings` update (and update `prevStatus.capabilities.archivePreview` if present).
 4. **`markdown-safety.ts:53-63` & `MarkdownRenderedPane.tsx:24`**:

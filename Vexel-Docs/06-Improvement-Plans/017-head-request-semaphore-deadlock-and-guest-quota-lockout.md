@@ -26,7 +26,7 @@ tags:
 - **Priority**: P0
 - **Effort**: M
 - **Risk**: MED
-- **Depends on**: —
+- **Depends on**: -
 - **Category**: security, availability, file-manager
 - **Planned at**: commit `7037d48` (`v1.5.0`), 2026-12-24
 
@@ -48,12 +48,12 @@ Three high-impact availability and security edge cases can be triggered remotely
 
 ## Current state
 
-- `apps/api/src/services/archive-inspector.service.ts:560-601` — `extractArchiveEntry` acquires semaphore and returns `managedStream` that only releases on `pull()` EOF/error or `cancel()`.
-- `apps/api/src/routes/nodes.route.ts:280-296`, `apps/api/src/routes/shares.route.ts:261-311, 357-380` — `.get()` handlers do not short-circuit `c.req.method === "HEAD"`.
-- `apps/api/src/services/share.service.ts:505-525, 672, 747, 790` — `unlockShare` omits rootNode/owner liveness checks; `streamShareFile` & `extractShareArchiveEntry` increment download counts on `HEAD`; `updateShare` (`310-361`) does not abort active guest uploads when downgrading `EDITOR -> VIEWER`.
-- `apps/api/src/services/upload.service.ts:25, 46-59, 116-146, 217-226` — guest pending bytes are not isolated/capped separately; `initUpload` quota/session check and insert are non-atomic.
-- `apps/api/src/db/repositories/upload-session.repo.ts:118-153, 350-385` — `getActiveUsageForOwner` aggregates pending bytes without distinguishing owner vs guest or locking creation; no helper to list/abort active sessions under trashed/deleted folder subtrees.
-- `apps/api/src/services/node.service.ts:403-416, 436-483` — trash and permanent delete do not abort active upload sessions targeting affected folders/shares.
+- `apps/api/src/services/archive-inspector.service.ts:560-601` - `extractArchiveEntry` acquires semaphore and returns `managedStream` that only releases on `pull()` EOF/error or `cancel()`.
+- `apps/api/src/routes/nodes.route.ts:280-296`, `apps/api/src/routes/shares.route.ts:261-311, 357-380` - `.get()` handlers do not short-circuit `c.req.method === "HEAD"`.
+- `apps/api/src/services/share.service.ts:505-525, 672, 747, 790` - `unlockShare` omits rootNode/owner liveness checks; `streamShareFile` & `extractShareArchiveEntry` increment download counts on `HEAD`; `updateShare` (`310-361`) does not abort active guest uploads when downgrading `EDITOR -> VIEWER`.
+- `apps/api/src/services/upload.service.ts:25, 46-59, 116-146, 217-226` - guest pending bytes are not isolated/capped separately; `initUpload` quota/session check and insert are non-atomic.
+- `apps/api/src/db/repositories/upload-session.repo.ts:118-153, 350-385` - `getActiveUsageForOwner` aggregates pending bytes without distinguishing owner vs guest or locking creation; no helper to list/abort active sessions under trashed/deleted folder subtrees.
+- `apps/api/src/services/node.service.ts:403-416, 436-483` - trash and permanent delete do not abort active upload sessions targeting affected folders/shares.
 
 ## Commands you will need
 
@@ -102,7 +102,7 @@ Work on `main` or branch `fix/017-head-deadlock-and-guest-quota`. Commit cleanly
 - In `apps/api/src/db/repositories/upload-session.repo.ts` and `apps/api/src/services/upload.service.ts`:
   - Separate owner vs guest pending-byte accounting in `getActiveUsageForOwner` (return `{ ownerActiveSessions, ownerPendingBytes, guestActiveSessions, guestPendingBytes }`).
   - Enforce a strict bounded guest pending-byte budget per owner (e.g., `guestPendingBytes` never blocks the *owner*'s own uploads; guest uploads still respect remaining owner quota + workspace plan, and cap total concurrent guest pending bytes per share/owner, e.g., `MAX_GUEST_PENDING_BYTES_PER_OWNER` or percentage of remaining quota + shorter guest session TTL such as 2 hours instead of 24 hours).
-  - Serialize `initUpload` quota/session check + `uploadSessions.create()` atomically (via `BEGIN IMMEDIATE` transaction on SQLite and `pg_advisory_xact_lock('vexel_upload_init_' || ownerId)` — plus workspace lock when `workspacePlanBytes > 0` — on PostgreSQL) so concurrent `initUpload` bursts cannot bypass session caps or pending-byte ceilings.
+  - Serialize `initUpload` quota/session check + `uploadSessions.create()` atomically (via `BEGIN IMMEDIATE` transaction on SQLite and `pg_advisory_xact_lock('vexel_upload_init_' || ownerId)` - plus workspace lock when `workspacePlanBytes > 0` - on PostgreSQL) so concurrent `initUpload` bursts cannot bypass session caps or pending-byte ceilings.
 - **Verify**: `bun test apps/api/src/__tests__/enterprise-resilience.test.ts apps/api/src/__tests__/security-remediations.test.ts`
 
 ### Step 3: Abort active upload sessions on share downgrade, folder trash, and permanent delete

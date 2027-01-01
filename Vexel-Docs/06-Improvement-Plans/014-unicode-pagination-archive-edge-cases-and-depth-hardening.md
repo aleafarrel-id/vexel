@@ -17,7 +17,7 @@ tags:
 
 # Plan 014: Unicode Pagination, Archive ZIP/ZIP64 Edge Cases, Share maxDownloads & Depth/Auth Hardening
 
-> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report — do not improvise. When done, update the status row for Plan `014` in `Vexel-Docs/06-Improvement-Plans/README.md`.
+> **Executor instructions**: Follow this plan step by step. Run every verification command and confirm the expected result before moving to the next step. If anything in the "STOP conditions" section occurs, stop and report - do not improvise. When done, update the status row for Plan `014` in `Vexel-Docs/06-Improvement-Plans/README.md`.
 >
 > **Drift check (run first)**: `git diff --stat 42594ff..HEAD -- apps/api/src/db/repositories/node.repo.types.ts apps/api/src/db/repositories/node.sqlite.repo.ts apps/api/src/db/repositories/node.pg.repo.ts apps/api/src/services/share.service.ts apps/api/src/services/node.service.ts apps/api/src/services/node-copy.ts apps/api/src/services/archive-zip.ts apps/api/src/services/archive-zip-reader.ts apps/api/src/services/auth.service.ts apps/api/src/routes/auth.route.ts apps/api/src/routes/shares.route.ts apps/api/src/middleware/error.middleware.ts apps/api/src/db/schema/pg.ts`
 > If any in-scope file changed since `42594ff`, compare "Current state" excerpts against live code before proceeding; on mismatch, treat as a STOP condition.
@@ -48,12 +48,12 @@ This plan closes two clusters of medium-surface backend correctness and defense-
 
 ## Current state
 
-- `apps/api/src/db/repositories/node.repo.types.ts:118-129, 307-308` — `buildNextCursor` lowercases in JS; `buildCopyName` does not clamp extreme extensions to `<= 255`.
-- `apps/api/src/db/repositories/node.sqlite.repo.ts:100-117, 623-644` & `node.pg.repo.ts:100-117, 623-644` — cursor comparison uses raw `cursor.v` instead of `LOWER(${cursor.v})`; `updateThumbnailState` has no `onlyFromStatuses` guard.
-- `apps/api/src/services/share.service.ts:572-590, 643-661` — increments download count before archive validation/stream open.
-- `apps/api/src/services/node.service.ts:670-697` — `markClientThumbnailUnavailable` does not restrict transition to `["NONE"]`.
-- `apps/api/src/db/schema/pg.ts:192` — `upload_sessions.parent_id` has `onDelete: "set null"` (diverges from `sqlite.ts:170`).
-- `apps/api/src/services/archive-zip.ts:90-245` & `archive-zip-reader.ts:22, 180-236, 466-479, 536-676` — missing error teardown, concurrency cap, 65,577 EOCD window, ZIP64 bounds, and `onAbort` cleanup.
+- `apps/api/src/db/repositories/node.repo.types.ts:118-129, 307-308` - `buildNextCursor` lowercases in JS; `buildCopyName` does not clamp extreme extensions to `<= 255`.
+- `apps/api/src/db/repositories/node.sqlite.repo.ts:100-117, 623-644` & `node.pg.repo.ts:100-117, 623-644` - cursor comparison uses raw `cursor.v` instead of `LOWER(${cursor.v})`; `updateThumbnailState` has no `onlyFromStatuses` guard.
+- `apps/api/src/services/share.service.ts:572-590, 643-661` - increments download count before archive validation/stream open.
+- `apps/api/src/services/node.service.ts:670-697` - `markClientThumbnailUnavailable` does not restrict transition to `["NONE"]`.
+- `apps/api/src/db/schema/pg.ts:192` - `upload_sessions.parent_id` has `onDelete: "set null"` (diverges from `sqlite.ts:170`).
+- `apps/api/src/services/archive-zip.ts:90-245` & `archive-zip-reader.ts:22, 180-236, 466-479, 536-676` - missing error teardown, concurrency cap, 65,577 EOCD window, ZIP64 bounds, and `onAbort` cleanup.
 - `apps/api/src/routes/shares.route.ts:357-404`, `auth.service.ts:353-372`, `auth.route.ts:138-154`, `error.middleware.ts:38-54`, `node-copy.ts:31-35, 86-192, 289-332`.
 
 ## Commands you will need

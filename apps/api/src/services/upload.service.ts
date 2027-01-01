@@ -584,7 +584,7 @@ export class UploadService {
 
       // Guest uploads must always resolve to a non-null folder inside ShareScope.
       // On PostgreSQL, `upload_sessions.parent_id` uses `ON DELETE SET NULL`, so if the target
-      // folder was permanently deleted mid-upload, `session.parentId` becomes `null` — reject
+      // folder was permanently deleted mid-upload, `session.parentId` becomes `null` - reject
       // immediately instead of letting the file escape into the owner's private drive root (`/`).
       if (params.shareCtx && session.parentId === null) {
         await cleanupOrphanedBlob();

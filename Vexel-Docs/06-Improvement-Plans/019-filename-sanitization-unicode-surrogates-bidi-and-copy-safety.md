@@ -37,7 +37,7 @@ Four high-severity filename, encoding, and copy-engine defects can permanently c
 
 1. **Lone UTF-16 surrogates permanently break downloads (`500 URIError`)**:
    - `sanitizeNodeName()` (`packages/shared/src/sanitize.ts:13-36`) accepts unpaired UTF-16 surrogates (`\uD800–\uDFFF`), and Copy/Restore name truncation (`node-copy.ts:36-38`, `node.repo.types.ts:139-149`) slices by UTF-16 code units, splitting 4-byte emoji near 255 chars into a lone surrogate.
-   - `resolveContentDisposition()` (`packages/shared/src/mime.ts:249`) calls `encodeURIComponent(params.fileName)`, which throws an unhandled `URIError` (`500`) on any lone surrogate — permanently bricking downloads for that file.
+   - `resolveContentDisposition()` (`packages/shared/src/mime.ts:249`) calls `encodeURIComponent(params.fileName)`, which throws an unhandled `URIError` (`500`) on any lone surrogate - permanently bricking downloads for that file.
 2. **Unicode BiDi RTLO spoofing & Windows-illegal names**:
    - `sanitizeNodeName()` allows BiDi override/isolate controls (`U+202A–U+202E`, `U+2066–U+2069`, `U+200E`, `U+200F`, `U+061C`) and C1 controls (`U+0080–U+009F`), letting attackers upload `invoice_\u202Efdp.exe` (visually renders as `invoice_exe.pdf`).
    - Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`), trailing dots (`"folder."`, `"..."`), and Windows-illegal chars (`: < > " | ? *`, e.g. `C:evil.txt`) are accepted and break Windows ZIP extraction.
@@ -52,11 +52,11 @@ Four high-severity filename, encoding, and copy-engine defects can permanently c
 
 ## Current state
 
-- `packages/shared/src/sanitize.ts:4, 13-36, 68-86` — only blocks `/[\x00-\x1F\x7F/\\]/`; no BiDi, C1, surrogate, Windows device name, trailing-dot, or Windows-illegal char checks; `preserveFileExtension` trailing-dot fallback bug.
-- `packages/shared/src/mime.ts:249` — bare `encodeURIComponent(params.fileName)` with no surrogate sanitization.
-- `apps/api/src/services/node-copy.ts:36-38, 154-195, 285-446` — UTF-16 `.slice()`, ignored `updateThumbnailState` boolean, unbounded `listActiveSubtreeNodes`, no concurrency/byte cap, no partial-failure rollback.
-- `apps/api/src/db/repositories/node.repo.types.ts:139-149` — UTF-16 `.slice()` in `resolveRestoredName`.
-- `packages/shared/src/schemas/node.schema.ts:34-38` — `SearchNodesQuerySchema` trims `q` without `.normalize("NFC")`.
+- `packages/shared/src/sanitize.ts:4, 13-36, 68-86` - only blocks `/[\x00-\x1F\x7F/\\]/`; no BiDi, C1, surrogate, Windows device name, trailing-dot, or Windows-illegal char checks; `preserveFileExtension` trailing-dot fallback bug.
+- `packages/shared/src/mime.ts:249` - bare `encodeURIComponent(params.fileName)` with no surrogate sanitization.
+- `apps/api/src/services/node-copy.ts:36-38, 154-195, 285-446` - UTF-16 `.slice()`, ignored `updateThumbnailState` boolean, unbounded `listActiveSubtreeNodes`, no concurrency/byte cap, no partial-failure rollback.
+- `apps/api/src/db/repositories/node.repo.types.ts:139-149` - UTF-16 `.slice()` in `resolveRestoredName`.
+- `packages/shared/src/schemas/node.schema.ts:34-38` - `SearchNodesQuerySchema` trims `q` without `.normalize("NFC")`.
 
 ## Commands you will need
 
