@@ -1,6 +1,11 @@
 import { AppShell } from "@astryxdesign/core/AppShell";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Button } from "@astryxdesign/core/Button";
+import { Dialog } from "@astryxdesign/core/Dialog";
+import { Heading } from "@astryxdesign/core/Heading";
 import { Layout, LayoutContent } from "@astryxdesign/core/Layout";
-import { VStack } from "@astryxdesign/core/Stack";
+import { HStack, VStack } from "@astryxdesign/core/Stack";
+import { Text } from "@astryxdesign/core/Text";
 import { useMediaQuery } from "@astryxdesign/core/hooks";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import {
@@ -15,17 +20,26 @@ import {
   lazy,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { MobileCreateFab } from "../../components/MobileCreateFab";
+import { PullToRefreshSurface } from "../../components/PullToRefreshSurface";
 import { ApiClientError } from "../../lib/api-client";
+import {
+  canPopPreviewEntry,
+  resolveDriveTabNavigation,
+  useMobileExitGuard,
+  useSafeHistoryBack,
+} from "../../lib/history-navigation";
 import { authKeys, cleanupSessionCaches, useLogout, useMe } from "../../lib/queries/auth.queries";
 import { useInfiniteNodesList, useNodesSearch } from "../../lib/queries/nodes.queries";
 import { useSystemStatus, useSystemStorage } from "../../lib/queries/system.queries";
 import { queryClient } from "../../lib/query-client";
 import { useAppToast } from "../../lib/toast";
+import { handleDialogActionsKeyDown, useDialogAutoFocus } from "../../lib/use-dialog-auto-focus";
 import { useAuthStore } from "../../stores/auth.store";
 import { useDownloadStore } from "../../stores/download.store";
 import { useUploadStore } from "../../stores/upload.store";
@@ -90,6 +104,15 @@ export function DriveWorkspaceShell() {
   const hasUploadTasks = useUploadStore((s) => s.tasks.length > 0);
   const hasDownloadTasks = useDownloadStore((s) => s.tasks.length > 0);
   const hasActiveTransfers = hasUploadTasks || hasDownloadTasks;
+  const hasUnfinishedUploads = useUploadStore((s) =>
+    s.tasks.some(
+      (task) => task.status === "uploading" || task.status === "queued" || task.status === "paused",
+    ),
+  );
+  const hasUnfinishedDownloads = useDownloadStore((s) =>
+    s.tasks.some((task) => task.status === "preparing" || task.status === "downloading"),
+  );
+  const hasUnfinishedTransfers = hasUnfinishedUploads || hasUnfinishedDownloads;
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const [isMobileSearchOpen, setIsMobileSearchOpen] = useState(false);
   const isCompactViewport = useMediaQuery("(max-width: 1023px)");
@@ -99,6 +122,7 @@ export function DriveWorkspaceShell() {
   const isNarrowDetailsViewport = useMediaQuery("(max-width: 1024px)");
 
   const navigate = useNavigate();
+  const { locationState, canGoBack, popCurrentEntry } = useSafeHistoryBack();
   const showToast = useAppToast();
 
   const storeUser = useAuthStore((s) => s.user);
@@ -139,6 +163,31 @@ export function DriveWorkspaceShell() {
   const isNodeView = selectedId !== "shared";
   const isTrashView = selectedId === "trash";
   const isSearchActive = selectedId === "my-files" && debouncedSearch.length > 0;
+
+  const exitTitleId = useId();
+  const exitDescId = useId();
+  const { isExitConfirmOpen, handleStayInApp, handleConfirmLeave, bypassExitGuard } =
+    useMobileExitGuard({
+      enabled: Boolean(currentUser) && isCoarsePointer,
+      isAtRoot: selectedId === "my-files" && currentFolderId === null && !search.preview,
+      onToastPressBackAgain: () => {
+        showToast({
+          title: `Press Back again to leave ${instanceName}`,
+          description: hasUnfinishedTransfers
+            ? "Transfers in progress will be cancelled."
+            : undefined,
+          uniqueID: "drive-exit-back-again",
+        });
+      },
+      onBeforeConfirmedLeave: () => {
+        if (hasUnfinishedUploads) {
+          void import("./uploads/upload-engine")
+            .then((mod) => mod.abortActiveUploadsOnPageHide())
+            .catch(() => undefined);
+        }
+      },
+    });
+  const stayButtonRef = useDialogAutoFocus<HTMLButtonElement>(isExitConfirmOpen);
 
   const listParams = useMemo(
     () => ({
@@ -296,6 +345,7 @@ export function DriveWorkspaceShell() {
       activeError.status === 401
     ) {
       sessionRedirectingRef.current = true;
+      bypassExitGuard();
       setIsSettingsOpen(false);
       setIsMobileNavOpen(false);
       cleanupSessionCaches();
@@ -313,7 +363,7 @@ export function DriveWorkspaceShell() {
         });
       });
     }
-  }, [activeError, navigate, showToast]);
+  }, [activeError, bypassExitGuard, navigate, showToast]);
 
   // Fall back to My Files root cleanly if a refreshed/bookmarked folder was deleted.
   useEffect(() => {
@@ -332,10 +382,30 @@ export function DriveWorkspaceShell() {
   }, [currentFolderId, listQuery.error, navigate, showToast]);
 
   const handleSelectDestination = (id: DriveDestinationId) => {
-    void navigate({
-      to: "/drive",
-      search: id === "my-files" ? {} : { tab: id },
+    const plan = resolveDriveTabNavigation({
+      currentTab: selectedId,
+      nextTab: id,
+      currentFolderId,
+      isSearchActive,
+      tabOrigin: locationState?.vexelTabOrigin,
+      canGoBack,
     });
+    if (plan.kind === "pop") {
+      popCurrentEntry();
+    } else if (plan.kind === "push") {
+      void navigate({
+        to: "/drive",
+        search: plan.search,
+        ...(plan.state ? { state: plan.state } : {}),
+      });
+    } else if (plan.kind === "replace") {
+      void navigate({
+        to: "/drive",
+        search: plan.search,
+        replace: true,
+        ...(plan.state ? { state: plan.state } : {}),
+      });
+    }
     searchInputRef.current?.clear();
     setDebouncedSearch("");
     setIsMobileSearchOpen(false);
@@ -438,6 +508,9 @@ export function DriveWorkspaceShell() {
 
   const handleNavigateFolder = useCallback(
     (folderId: string | null) => {
+      if (selectedId === "my-files" && currentFolderId === folderId && !isSearchActive) {
+        return;
+      }
       void navigate({
         to: "/drive",
         search: folderId ? { folder: folderId } : {},
@@ -446,17 +519,29 @@ export function DriveWorkspaceShell() {
       setDebouncedSearch("");
       clearSelection();
     },
-    [clearSelection, navigate],
+    [clearSelection, currentFolderId, isSearchActive, navigate, selectedId],
   );
 
   const handleOpenFile = useCallback(
     (file: NodeDto) => {
+      if (search.preview) {
+        void navigate({
+          to: "/drive",
+          search: (prev) => ({ ...prev, preview: file.id }),
+          replace: true,
+          state: true,
+          resetScroll: false,
+        });
+        return;
+      }
       void navigate({
         to: "/drive",
         search: (prev) => ({ ...prev, preview: file.id }),
+        state: { vexelPreviewPushed: true },
+        resetScroll: false,
       });
     },
-    [navigate],
+    [navigate, search.preview],
   );
 
   const handleSelectPreviewFile = useCallback(
@@ -465,17 +550,26 @@ export function DriveWorkspaceShell() {
         to: "/drive",
         search: (prev) => ({ ...prev, preview: file.id }),
         replace: true,
+        state: true,
+        resetScroll: false,
       });
     },
     [navigate],
   );
 
   const handleClosePreview = useCallback(() => {
+    if (!search.preview) return;
+    if (canPopPreviewEntry(locationState, canGoBack)) {
+      popCurrentEntry();
+      return;
+    }
     void navigate({
       to: "/drive",
       search: ({ preview: _omitted, ...rest }) => rest,
+      replace: true,
+      resetScroll: false,
     });
-  }, [navigate]);
+  }, [canGoBack, locationState, navigate, popCurrentEntry, search.preview]);
 
   const handleOpenFolder = useCallback(
     (folder: NodeDto) => {
@@ -497,6 +591,7 @@ export function DriveWorkspaceShell() {
 
   const navigateToLoginAndClearCache = useCallback(() => {
     sessionRedirectingRef.current = true;
+    bypassExitGuard();
     setIsSettingsOpen(false);
     setIsMobileNavOpen(false);
     void navigate({ to: "/login", replace: true }).then(() => {
@@ -504,7 +599,7 @@ export function DriveWorkspaceShell() {
         predicate: (query) => query.queryKey[0] !== "system" || query.queryKey[1] !== "status",
       });
     });
-  }, [navigate]);
+  }, [bypassExitGuard, navigate]);
 
   const handleSignOut = () => {
     logout(undefined, {
@@ -766,7 +861,13 @@ export function DriveWorkspaceShell() {
                         />
                       )}
                     </VStack>
-                    <VStack data-vexel-drive-viewport="" gap={0} width="100%">
+                    <PullToRefreshSurface
+                      isEnabled={isCoarsePointer || isPhoneViewport}
+                      isRefreshing={isSearchActive ? searchQuery.isFetching : listQuery.isFetching}
+                      onRefresh={() =>
+                        isSearchActive ? searchQuery.refetch() : listQuery.refetch()
+                      }
+                    >
                       <DriveContextMenu
                         selection={selection}
                         isDisabled={actions.activeDragIds.length > 0}
@@ -834,7 +935,7 @@ export function DriveWorkspaceShell() {
                           scrollToIndexRef={scrollToIndexRef}
                         />
                       </DriveContextMenu>
-                    </VStack>
+                    </PullToRefreshSurface>
                     <VStack ref={marqueeBoxRef} data-vexel-marquee-box="" aria-hidden="true" />
                   </VStack>
                 ) : (
@@ -931,6 +1032,63 @@ export function DriveWorkspaceShell() {
           onFilesSelected={actions.handleFilesSelected}
           onFolderSelected={actions.handleFolderSelected}
         />
+        <Dialog
+          isOpen={isExitConfirmOpen}
+          onOpenChange={(open) => {
+            if (!open) handleStayInApp();
+          }}
+          role="alertdialog"
+          purpose="info"
+          width={360}
+          padding={4}
+          aria-labelledby={exitTitleId}
+          aria-describedby={exitDescId}
+        >
+          <VStack gap={4} width="100%">
+            <VStack gap={2} width="100%">
+              <Heading id={exitTitleId} level={2}>
+                Leave {instanceName}?
+              </Heading>
+              {hasUnfinishedTransfers ? (
+                <Banner
+                  id={exitDescId}
+                  status="warning"
+                  title="Transfers in progress"
+                  description={
+                    hasUnfinishedUploads && hasUnfinishedDownloads
+                      ? "Uploads and downloads are still running. Leaving now will stop them."
+                      : hasUnfinishedUploads
+                        ? "Uploads are still in progress. Leaving now will cancel them."
+                        : "Downloads are still in progress. Leaving now will stop them."
+                  }
+                />
+              ) : (
+                <Text id={exitDescId} type="body" color="secondary">
+                  You stay signed in and can return to your files anytime.
+                </Text>
+              )}
+            </VStack>
+            <HStack
+              gap={2}
+              hAlign="end"
+              wrap="wrap"
+              width="100%"
+              onKeyDown={handleDialogActionsKeyDown}
+            >
+              <Button
+                variant={hasUnfinishedTransfers ? "destructive" : "secondary"}
+                label={hasUnfinishedTransfers ? "Leave anyway" : "Leave"}
+                onClick={handleConfirmLeave}
+              />
+              <Button
+                ref={stayButtonRef}
+                variant="primary"
+                label="Stay"
+                onClick={handleStayInApp}
+              />
+            </HStack>
+          </VStack>
+        </Dialog>
       </AppShell>
     </DriveDndProvider>
   );

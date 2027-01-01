@@ -37,7 +37,9 @@ import { buildPublicShareContextMenuItems } from "../drive/browser/context-menu-
 import "../../styles/features/share-workspace.css";
 import { MobileCreateFab } from "../../components/MobileCreateFab";
 import { NodePreview } from "../../components/NodePreview";
+import { PullToRefreshSurface } from "../../components/PullToRefreshSurface";
 import { ApiClientError } from "../../lib/api-client";
+import { canPopPreviewEntry, useSafeHistoryBack } from "../../lib/history-navigation";
 import {
   ChevronRightIcon,
   DownloadIcon,
@@ -106,6 +108,7 @@ export interface PublicShareWorkspaceProps {
 export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps) {
   const search = useSearch({ from: "/s/$token" });
   const navigate = useNavigate();
+  const { locationState, canGoBack, popCurrentEntry } = useSafeHistoryBack();
   const queryClient = useQueryClient();
   const showToast = useAppToast();
 
@@ -262,6 +265,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   });
 
   const handleNavigateFolder = (folderId: string | null) => {
+    if (currentFolderId === folderId) return;
     void navigate({
       to: "/s/$token",
       params: { token },
@@ -271,10 +275,23 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
   };
 
   const handleOpenFile = (file: NodeDto) => {
+    if (search.preview) {
+      void navigate({
+        to: "/s/$token",
+        params: { token },
+        search: (prev) => ({ ...prev, preview: file.id }),
+        replace: true,
+        state: true,
+        resetScroll: false,
+      });
+      return;
+    }
     void navigate({
       to: "/s/$token",
       params: { token },
       search: (prev) => ({ ...prev, preview: file.id }),
+      state: { vexelPreviewPushed: true },
+      resetScroll: false,
     });
   };
 
@@ -284,14 +301,23 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
       params: { token },
       search: (prev) => ({ ...prev, preview: file.id }),
       replace: true,
+      state: true,
+      resetScroll: false,
     });
   };
 
   const handleClosePreview = () => {
+    if (!search.preview) return;
+    if (canPopPreviewEntry(locationState, canGoBack)) {
+      popCurrentEntry();
+      return;
+    }
     void navigate({
       to: "/s/$token",
       params: { token },
       search: ({ preview: _omitted, ...rest }) => rest,
+      replace: true,
+      resetScroll: false,
     });
   };
 
@@ -709,7 +735,11 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                   )}
                 </VStack>
 
-                <VStack data-vexel-drive-viewport="" gap={0} width="100%">
+                <PullToRefreshSurface
+                  isEnabled={isCoarsePointer || isPhoneViewport}
+                  isRefreshing={nodesQuery.isFetching}
+                  onRefresh={() => nodesQuery.refetch()}
+                >
                   <DriveContextMenu
                     selection={selection}
                     isSelectionEnabled={canSelectItems}
@@ -767,7 +797,7 @@ export function PublicShareWorkspace({ token, info }: PublicShareWorkspaceProps)
                       scrollToIndexRef={scrollToIndexRef}
                     />
                   </DriveContextMenu>
-                </VStack>
+                </PullToRefreshSurface>
                 {canSelectItems && (
                   <VStack ref={marqueeBoxRef} data-vexel-marquee-box="" aria-hidden="true" />
                 )}

@@ -45,18 +45,19 @@ export function RegisterPage() {
   const [hadUrlInvite, setHadUrlInvite] = useState(() => inviteParam.length > 0);
   const [fieldErrors, setFieldErrors] = useState<RegisterFieldErrors>({});
 
+  const navigate = useNavigate();
+
   useEffect(() => {
     if (inviteParam) {
       setInviteToken(inviteParam);
       setHadUrlInvite(true);
-      // Strip one-time invite token from browser address bar & history once captured
+      // Strip one-time invite token from browser address bar & history while preserving TanStack state
       if (typeof window !== "undefined" && window.location.search.includes("invite=")) {
-        window.history.replaceState(null, "", window.location.pathname);
+        void navigate({ to: "/register", search: {}, replace: true });
       }
     }
-  }, [inviteParam]);
+  }, [inviteParam, navigate]);
 
-  const navigate = useNavigate();
   const showToast = useAppToast();
   const { data: systemStatus } = useSystemStatus();
   const { mutate: register, isPending, isSuccess, error, reset: resetMutation } = useRegister();

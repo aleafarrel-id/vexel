@@ -322,6 +322,38 @@
     transition: none;
     touch-action: manipulation;
     contain: layout style;
+    -webkit-touch-callout: none;
+  }
+
+  [data-vexel-node-thumb] {
+    -webkit-touch-callout: none;
+  }
+
+  /* On touch devices, suppress separate text-button press/pill/scale feedback so
+     tapping a file or folder name feels calm and native while desktop stays unchanged. */
+  [data-vexel-node-open],
+  [data-vexel-node-open][data-astryx-press="on"],
+  [data-vexel-node-open][data-astryx-press="fading"] {
+    transform: none !important;
+    background-color: transparent !important;
+    background-image: none !important;
+    text-decoration: none !important;
+  }
+
+  [data-vexel-node-open]::before,
+  [data-vexel-node-open]::after {
+    display: none !important;
+  }
+
+  /* Unified, scroll-safe whole-row / whole-tile press tint driven by Astryx usePressFeedback */
+  [data-vexel-drive-table] tbody tr[data-astryx-press="on"],
+  [data-vexel-drive-table] tbody tr:has([data-vexel-node-open][data-astryx-press="on"]),
+  [data-vexel-drive-tile][data-astryx-press="on"],
+  [data-vexel-drive-tile]:has([data-vexel-node-open][data-astryx-press="on"]) {
+    background-image: linear-gradient(
+      color-mix(in srgb, var(--color-text-primary) 6%, transparent),
+      color-mix(in srgb, var(--color-text-primary) 6%, transparent)
+    );
   }
 
   [data-vexel-command-slot] {
@@ -345,7 +377,33 @@
   }
 }
 
+/* Mobile Pull-to-Refresh (Flutter RefreshIndicator dropping from top of screen) */
+[data-vexel-ptr-host] {
+  position: relative !important;
+  overscroll-behavior-y: contain;
+}
+
+[data-vexel-ptr-circle] {
+  position: fixed !important;
+  inset-block-start: env(safe-area-inset-top, 0px);
+  inset-inline-start: 50%;
+  width: 2.75rem;
+  height: 2.75rem;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  border-radius: var(--radius-full);
+  background-color: var(--color-background-card);
+  border: 1px solid var(--color-border-subtle);
+  box-shadow: var(--shadow-medium);
+  transform: translate3d(-50%, -56px, 0) scale(0.75);
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  [data-vexel-ptr-circle],
+  [data-vexel-ptr-icon],
   [data-vexel-drive-table] .astryx-checkbox-indicator,
   [data-vexel-drive-tile] .astryx-checkbox-indicator,
   [data-vexel-drive-table] [data-resize-handle]::after,

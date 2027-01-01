@@ -246,4 +246,10 @@ declare module "@tanstack/react-router" {
   interface Register {
     router: typeof router;
   }
+  interface HistoryState {
+    readonly vexelPreviewPushed?: boolean | undefined;
+    readonly vexelTabOrigin?: "my-files-root" | "my-files-folder" | undefined;
+    readonly vexelExitSentinel?: boolean | undefined;
+    readonly vexelExitArmed?: boolean | undefined;
+  }
 }

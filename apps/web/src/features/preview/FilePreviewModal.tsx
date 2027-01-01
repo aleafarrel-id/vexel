@@ -163,6 +163,12 @@ export function FilePreviewModal({
         swipeStateRef.current = null;
         return;
       }
+      // Leave a 24px OS edge-gesture margin so horizontal image swipes never fight
+      // iOS Safari swipe-back or Android edge-back gestures.
+      if (touch.clientX < 24 || touch.clientX > window.innerWidth - 24) {
+        swipeStateRef.current = null;
+        return;
+      }
       const target = event.target as HTMLElement | null;
       const isZoomedImage = Boolean(target?.closest('[data-zoomed="true"]'));
       swipeStateRef.current = {

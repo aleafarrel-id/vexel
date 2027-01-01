@@ -45,18 +45,19 @@ export function ResetPasswordPage() {
   const [confirmPassword, setConfirmPassword] = useState("");
   const [fieldErrors, setFieldErrors] = useState<ResetFieldErrors>({});
 
+  const navigate = useNavigate();
+
   useEffect(() => {
     if (tokenParam) {
       setTokenInput(tokenParam);
       setHasUrlToken(true);
-      // Strip sensitive one-time reset token from the browser address bar and history
+      // Strip sensitive one-time reset token from address bar & history while preserving TanStack state
       if (typeof window !== "undefined" && window.location.search.includes("token=")) {
-        window.history.replaceState(null, "", window.location.pathname);
+        void navigate({ to: "/reset-password", search: {}, replace: true });
       }
     }
-  }, [tokenParam]);
+  }, [navigate, tokenParam]);
 
-  const navigate = useNavigate();
   const showToast = useAppToast();
   const {
     mutate: resetPassword,

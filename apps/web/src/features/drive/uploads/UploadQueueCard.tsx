@@ -8,6 +8,7 @@ import { formatBytes } from "@vexel/shared/core";
 import { useEffect, useState } from "react";
 import "../../../styles/features/upload-queue.css";
 import { FileTypeIcon } from "../../../components/FileTypeIcon";
+import { isTransferBeforeUnloadSuppressed } from "../../../lib/history-navigation";
 import {
   CheckCircleIcon,
   ChevronDownIcon,
@@ -314,6 +315,7 @@ export function UploadQueueCard() {
   useEffect(() => {
     if (activeTotalCount === 0 && pausedCount === 0) return;
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (isTransferBeforeUnloadSuppressed()) return;
       event.preventDefault();
       event.returnValue = "";
     };
